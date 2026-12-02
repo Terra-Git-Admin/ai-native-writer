@@ -52,6 +52,7 @@ const workspace = await readFile(new URL("../src/components/labs/PredefinedBulkW
 const stageWorkspace = await readFile(new URL("../src/components/labs/PredefinedLabStageWorkspace.tsx", import.meta.url), "utf8");
 const editRoute = await readFile(new URL("../src/app/api/ai/edit/route.ts", import.meta.url), "utf8");
 const migration = await readFile(new URL("../drizzle/0018_glorious_king_cobra.sql", import.meta.url), "utf8");
+const enhancementMigration = await readFile(new URL("../drizzle/0019_predefined_bulk_enhancement.sql", import.meta.url), "utf8");
 
 assert.match(service, /previousEpisodePolicy: "all_earlier"/);
 assert.match(service, /predef_lab_beats[\s\S]*predef_lab_dialogue_design[\s\S]*predef_lab_draft/);
@@ -59,12 +60,20 @@ assert.match(service, /captureTextSnapshot/);
 assert.match(service, /capturePredefinedTiptapSnapshots/);
 assert.match(service, /SOURCE_CHANGED/);
 assert.match(service, /status: "paused"/);
+assert.match(service, /createPredefinedBulkEnhancementRun/);
+assert.match(service, /run\.runKind === "enhance"/);
+assert.match(service, /validateDialogueEnhancement/);
+assert.match(service, /validateVisualEnhancement/);
+assert.match(service, /getLatestGeminiModel/);
+assert.match(service, /replaceEpisodeSectionContent/);
 assert.match(service, /onError: \(\{ error \}\)/, "Streaming provider failures must be captured instead of becoming empty-output errors.");
 assert.match(service, /API key is invalid\. Update it in Admin Settings/, "Invalid Gemini credentials must produce an actionable paused-run message.");
 assert.match(workspace, /Generate missing episodes/);
 assert.match(workspace, /role="status" aria-atomic="true"/);
 assert.match(workspace, /Retry episode/);
 assert.match(workspace, /Stop bulk generation/);
+assert.match(workspace, /Enhance generated episodes/);
+assert.match(workspace, /Gemini 4 Argon/);
 assert.match(stageWorkspace, /Single episode/);
 assert.match(stageWorkspace, /Bulk generate/);
 assert.match(editRoute, /PREDEFINED_BULK_ACTIVE/);
@@ -72,5 +81,8 @@ assert.match(migration, /CREATE TABLE `predefined_bulk_runs`/);
 assert.match(migration, /CREATE TABLE `predefined_bulk_run_items`/);
 assert.doesNotMatch(migration, /CREATE TABLE `ad_/);
 assert.doesNotMatch(migration, /ALTER TABLE `plot_lab_/);
+assert.match(enhancementMigration, /ALTER TABLE `predefined_bulk_runs` ADD `run_kind`/);
+assert.match(enhancementMigration, /ALTER TABLE `predefined_bulk_runs` ADD `source_run_id`/);
+assert.doesNotMatch(enhancementMigration, /ALTER TABLE `tabs`/);
 
 console.log("Predefined bulk generation regression checks passed.");

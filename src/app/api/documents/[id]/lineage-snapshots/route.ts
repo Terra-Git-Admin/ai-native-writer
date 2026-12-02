@@ -61,12 +61,13 @@ export async function POST(
     writerInstruction?: unknown;
     modelId?: unknown;
     promptMode?: unknown;
+    enhancementStage?: unknown;
   };
 
   if (data.sourceSurface !== "predefined_lab") {
     return NextResponse.json({ error: "Unsupported source surface" }, { status: 400 });
   }
-  if (data.snapshotKind !== "first_generation") {
+  if (data.snapshotKind !== "first_generation" && data.snapshotKind !== "interim_generation") {
     return NextResponse.json({ error: "Unsupported snapshot kind" }, { status: 400 });
   }
   if (typeof data.textRaw !== "string") {
@@ -102,7 +103,7 @@ export async function POST(
       documentId: id,
       artifactType: "predefined_episode",
       sourceSurface: "predefined_lab",
-      snapshotKind: "first_generation",
+      snapshotKind: data.snapshotKind,
       createdBy: session.user.id,
       textRaw: data.textRaw,
       episodeNumber: safeEpisodeNumber,
@@ -114,13 +115,20 @@ export async function POST(
       labTurnId: typeof data.labTurnId === "string" ? data.labTurnId : null,
       turnIndex: typeof data.turnIndex === "number" ? data.turnIndex : null,
       matchConfidence: run.generationRunId ? "high" : "none",
-      matchReason: run.generationRunId ? "generation_run_created" : "no_generation_run",
+      matchReason:
+        data.snapshotKind === "interim_generation"
+          ? `predefined_${typeof data.enhancementStage === "string" ? data.enhancementStage : "enhancement"}`
+          : run.generationRunId
+            ? "generation_run_created"
+            : "no_generation_run",
       metadata: {
         captureRoute: "lineage-snapshots",
         selectedPreviousEpisodes: data.selectedPreviousEpisodes ?? null,
         targetPlotSectionUid:
           typeof data.targetPlotSectionUid === "string" ? data.targetPlotSectionUid : null,
         targetPlot: inputTextFingerprint(data.targetPlotText),
+        enhancementStage:
+          typeof data.enhancementStage === "string" ? data.enhancementStage : null,
       },
     });
     return NextResponse.json({ ok: true, result });

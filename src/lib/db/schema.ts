@@ -813,6 +813,10 @@ export const predefinedBulkRuns = sqliteTable(
   "predefined_bulk_runs",
   {
     id: text("id").primaryKey(),
+    runKind: text("run_kind", { enum: ["generate", "enhance"] })
+      .notNull()
+      .default("generate"),
+    sourceRunId: text("source_run_id"),
     documentId: text("document_id")
       .notNull()
       .references(() => documents.id, { onDelete: "cascade" }),
@@ -875,7 +879,7 @@ export const predefinedBulkRunItems = sqliteTable(
       .notNull()
       .default("pending"),
     currentStage: text("current_stage", {
-      enum: ["pending", "beats", "dialogue", "draft", "save", "complete"],
+      enum: ["pending", "beats", "dialogue", "draft", "dialogue_enhance", "visual_enhance", "save", "complete"],
     })
       .notNull()
       .default("pending"),
