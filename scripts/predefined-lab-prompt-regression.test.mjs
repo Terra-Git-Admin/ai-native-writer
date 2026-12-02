@@ -62,17 +62,25 @@ assert.match(iterate, /draft reviser v1\.3/);
 assert.match(iterate, /replace neutral waiting/);
 assert.match(iterate, /Preserve approximate duration, not a dialogue quota/);
 
-assert.match(dialoguePass, /Dialogue Enhancer v1\.4/);
+assert.match(dialoguePass, /Dialogue Enhancer v1\.5/);
 assert.match(dialoguePass, /No character waits neutrally/);
 assert.match(dialoguePass, /listener reveal something visible/);
 assert.match(dialoguePass, /meaning ledger/);
 assert.match(dialoguePass, /A-B-A-B accounts for only 29%/);
 assert.match(dialoguePass, /same answer meaning still lands inside the same exchange/);
+assert.match(dialoguePass, /Enhancement does not mean maximum change/);
+assert.match(dialoguePass, /Protect comic payoffs, shocked reaction lines/);
+assert.match(dialoguePass, /A-B-A-B is not a defect/);
+assert.match(dialoguePass, /return the Current Draft unchanged/);
 
-assert.match(visualPass, /Visual Enhancer v1\.0/);
+assert.match(visualPass, /Visual Enhancer v1\.1/);
 assert.match(visualPass, /Hard dialogue lock/);
 assert.match(visualPass, /stimulus -> involuntary leak -> attempted control -> chosen tactic/);
 assert.match(visualPass, /characters standing idle/);
+assert.match(visualPass, /The best pass may be shorter/);
+assert.match(visualPass, /broadly stable or reduce them/);
+assert.match(visualPass, /Establish ongoing business once/);
+assert.match(visualPass, /Literal filmability test/);
 
 assert.match(runtime, /Locked Plot Intent:/);
 assert.match(runtime, /Permitted Dramatization:/);
@@ -82,10 +90,11 @@ assert.match(runtime, /Do not name an unnamed character/);
 assert.match(runtime, /silent gesture or nonverbal response stays nonverbal/);
 assert.match(runtime, /Preserve specificity boundaries/);
 assert.match(workspace, /buildPredefinedLabContext/);
-assert.match(workspace, />\s*Dialogue Enhancer\s*</);
+assert.match(workspace, />\s*Enhance Dialogue \+ Visuals\s*</);
 assert.match(workspace, /runVisualEnhancer/);
+assert.match(workspace, /Dialogue \+ Visual Enhancer/);
 
-assert.match(guide, /Dialogue Quality Guide v1\.2/);
+assert.match(guide, /Dialogue Quality Guide v1\.3/);
 assert.match(guide, /116 accepted final episodes/);
 assert.match(guide, /listener's microreaction changes the speaker's next tactic/);
 
@@ -98,7 +107,7 @@ assert.match(seeds, /Predefined Lab: Build Key Beats v1\.2/);
 assert.match(seeds, /Predefined Lab: Dialogue Design v1\.6/);
 assert.match(seeds, /Predefined Lab: Write Episode Draft v1\.4/);
 assert.match(seeds, /Predefined Lab: Iterate Draft v1\.3/);
-assert.match(seeds, /Predefined Lab: Dialogue Enhancer v1\.4/);
-assert.match(seeds, /Predefined Lab: Visual Enhancer v1\.0/);
+assert.match(seeds, /Predefined Lab: Dialogue Enhancer v1\.5/);
+assert.match(seeds, /Predefined Lab: Visual Enhancer v1\.1/);
 
 console.log("Predefined Lab prompt regression checks passed.");

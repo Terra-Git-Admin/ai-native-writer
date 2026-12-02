@@ -440,7 +440,15 @@ export default function PredefinedLabStageWorkspace({
           turn.sourceTurnId === latestDialogueEnhancement.id
       )
     : false;
-  const visibleTurns = turns.filter((turn) => turn.stage === stage);
+  const visibleTurns = turns.filter(
+    (turn) =>
+      turn.stage === stage &&
+      !(turn.mode === "predef_lab_dialogue_pass" && turn.status === "complete")
+  );
+  const visibleRunningLabel =
+    runningLabel === "Dialogue Enhancer" || runningLabel === "Visual Enhancer"
+      ? "Dialogue + Visual Enhancer"
+      : runningLabel;
   const existingPredefForPlot =
     selectedPlot?.episodeNumber != null
       ? predefOptions.find((p) => p.episodeNumber === selectedPlot.episodeNumber) ?? null
@@ -683,7 +691,7 @@ export default function PredefinedLabStageWorkspace({
         : mode === "predef_lab_dialogue_pass"
           ? "Dialogue Enhancer"
           : mode === "predef_lab_visual_pass"
-            ? "Visual Enhancer"
+            ? "Dialogue + Visual Enhancer"
           : mode === "predef_lab_iterate"
           ? "Draft Reviser"
           : "Episode Writer";
@@ -1469,7 +1477,7 @@ export default function PredefinedLabStageWorkspace({
             className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isStreaming
-              ? `Running ${runningLabel || "Pipeline"}...`
+              ? `Running ${visibleRunningLabel || "Pipeline"}...`
               : autoRunToDraft
                 ? "Generate Draft"
                 : "Build Key Beats"}
@@ -1543,12 +1551,14 @@ export default function PredefinedLabStageWorkspace({
           const visibleOutput = isEditing ? editingText : turn.output;
           return (
           <div key={turn.id} className="space-y-3">
-            <article className="rounded-lg border border-border bg-muted p-4">
-              <h2 className="mb-2 text-sm font-semibold text-foreground">User</h2>
-              <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-foreground">
-                {turn.userInstruction}
-              </pre>
-            </article>
+            {turn.mode !== "predef_lab_visual_pass" && (
+              <article className="rounded-lg border border-border bg-muted p-4">
+                <h2 className="mb-2 text-sm font-semibold text-foreground">User</h2>
+                <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-foreground">
+                  {turn.userInstruction}
+                </pre>
+              </article>
+            )}
 
             <article
               className={`rounded-lg border p-4 ${
@@ -1728,7 +1738,7 @@ export default function PredefinedLabStageWorkspace({
       },
       complete: {
         title: "Base draft ready.",
-        detail: "Review it, then press Dialogue Enhancer to run dialogue and visual enhancement.",
+        detail: "Review it, then press Enhance Dialogue + Visuals to run both passes and return one final result.",
       },
       failed: {
         title: "Auto-run stopped.",
@@ -1866,10 +1876,10 @@ export default function PredefinedLabStageWorkspace({
                     type="button"
                     disabled={!latestBaseDraft || isStreaming}
                     onClick={() => void runDialogueEnhancer()}
-                    title="Runs Dialogue Enhance and Visual Enhance with Gemini 4 Argon"
+                    title="Runs dialogue and visual enhancement together with Gemini 4 Argon and returns one final result"
                     className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
-                    Dialogue Enhancer
+                    Enhance Dialogue + Visuals
                   </button>
                   {visualEnhancementFailed && latestDialogueEnhancement && !latestVisualEnhancement && (
                     <button
@@ -1901,7 +1911,7 @@ export default function PredefinedLabStageWorkspace({
                 className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isStreaming
-                  ? `Running ${runningLabel}...`
+                  ? `Running ${visibleRunningLabel}...`
                   : isFirstDialogue
                     ? "Build Dialogue Design"
                     : isFirstDraft
