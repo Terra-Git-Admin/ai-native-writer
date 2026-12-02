@@ -98,9 +98,6 @@ export function validateDialogueEnhancement(before: string, after: string): Enha
   const errors = [...baseErrors(after), ...preservationErrors(before, after)];
   const beforeDialogue = dialogueFingerprint(before);
   const afterDialogue = dialogueFingerprint(after);
-  if (beforeDialogue.length > 0 && JSON.stringify(beforeDialogue) === JSON.stringify(afterDialogue)) {
-    errors.push("Dialogue did not materially change.");
-  }
   if (beforeDialogue.length > 0 && afterDialogue.length === 0) {
     errors.push("Dialogue was removed.");
   }
@@ -111,9 +108,6 @@ export function validateVisualEnhancement(before: string, after: string): Enhanc
   const errors = [...baseErrors(after), ...preservationErrors(before, after)];
   if (JSON.stringify(dialogueFingerprint(before)) !== JSON.stringify(dialogueFingerprint(after))) {
     errors.push("Visual Enhance changed dialogue words, speakers, modality, or turn order.");
-  }
-  if (performanceFingerprint(before) === performanceFingerprint(after)) {
-    errors.push("Visual performance did not materially change.");
   }
   return { ok: errors.length === 0, errors };
 }

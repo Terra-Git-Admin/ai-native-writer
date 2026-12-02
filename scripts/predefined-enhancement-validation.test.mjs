@@ -32,8 +32,9 @@ A (setting the cloth down between them): "That wasn't my question." [controlled]
 assert.deepEqual(dialogueFingerprint(visualEnhanced), dialogueFingerprint(dialogueEnhanced));
 assert.equal(dialogueFingerprint('A (V.O.): "Keep moving." [afraid]')[0]?.modality, "V.O.");
 assert.equal(validateDialogueEnhancement(base, dialogueEnhanced).ok, true);
-assert.equal(validateDialogueEnhancement(base, base).ok, false);
+assert.equal(validateDialogueEnhancement(base, base).ok, true);
 assert.equal(validateVisualEnhancement(dialogueEnhanced, visualEnhanced).ok, true);
+assert.equal(validateVisualEnhancement(dialogueEnhanced, dialogueEnhanced).ok, true);
 
 const changedDialogue = visualEnhanced.replace("I had to.", "I wanted to.");
 assert.equal(validateVisualEnhancement(dialogueEnhanced, changedDialogue).ok, false);

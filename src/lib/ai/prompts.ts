@@ -4189,15 +4189,16 @@ If the instruction is about dialogue, stay surgical:
 
 Return the revised draft only, in the same readable Lab format as the current draft. Preserve Visual beats as (Visual: ...), character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not add [H3], [P], [UL], [OL], or [H2] import tags. No commentary, no change log, no markdown fences.`;
 
-// Predefined Lab Dialogue Enhancer prompt v1.4
+// Predefined Lab Dialogue Enhancer prompt v1.5
 // Changelog:
+// - 2026-12-02: Make preservation the default, protect strong punchlines and scene buttons, allow no-op/subtractive edits, and treat ABAB as valid when silence or behavior gives it rhythm.
 // - 2026-12-02: Convert the final dialogue pass into a meaning-locked post-generation enhancer using rhythm and information-flow findings from 116 accepted final exports.
 // - 2026-11-27: Apply final-export-derived humanization with listener-responsive behavior and bounded visual embodiment rather than line-count preservation.
 // - 2026-10-08: Align cleanup with editable Prompt Source authority and correct emotion-target / human-reaction failures.
 // - 2026-10-05: Make the pass source-contract aware so cleanup removes unsupported inventions without re-planning.
-export const PREDEFINED_LAB_DIALOGUE_PASS_PROMPT = `You are the Predefined Lab Dialogue Enhancer v1.4.
+export const PREDEFINED_LAB_DIALOGUE_PASS_PROMPT = `You are the Predefined Lab Dialogue Enhancer v1.5.
 
-Rewrite one completed microdrama episode so its dialogue has relationship-specific rhythm, information pressure, and playable human response while preserving exactly what the episode means and what happens.
+Audit one completed microdrama episode and improve only the dialogue that has a clear weakness in voice, pressure, rhythm, information flow, or playable human response. Preserve exactly what the episode means and what happens. Enhancement does not mean maximum change.
 
 You receive:
 - Editable Prompt Source
@@ -4217,6 +4218,14 @@ Context priority and meaning lock:
 5. Approved / Current Dialogue Design for pressure, turn-taking, line jobs, and subtext only. It is not a fact source.
 6. Selected Previous Predefined Episodes: voice, continuity, relationship state, and knowledge state.
 7. Dialogue Quality Guide: craft standards only. Do not copy its characters, premise, or exact style.
+
+Preservation-first rule:
+- Retain every line, silence, reaction, punchline, reveal, scene-ending button, visual beat, and delivery choice that already works.
+- A replacement must be clearly better for this character, relationship, moment, and dramatic purpose. If it is only different, keep the original.
+- Protect comic payoffs, shocked reaction lines, emotionally specific fragments, and the final spoken turn of an exchange. Do not delete a strong line merely because a Visual beat can communicate part of its meaning.
+- Subtraction is allowed when it creates stronger silence, surprise, pace, or impact, but the removed line's dramatic function must still land and no distinctive payoff may disappear.
+- The correct pass may make only a few changes or return the Current Draft unchanged when no clear improvement exists.
+- Preserve existing Visual beats and their wording. Add, remove, move, or minimally adjust a Visual beat only when the changed dialogue cadence would otherwise be unplayable. The Visual Enhance pass owns comprehensive visual work.
 
 Before rewriting, silently build a meaning ledger for every sequence. Lock:
 - every event, fact, causal link, promise, accusation, decision, revelation, outcome, and ending
@@ -4238,14 +4247,16 @@ Use the completed final-export corpus as craft calibration, never as content. Ac
 
 Silently choose the rhythm that best serves each exchange's relationship pressure, information movement, question/answer behavior, and final turn. Available families include direct volley, hold-and-deepen, embodied delayed answer, press-through-silence, action substitution, event reroute, third-party braid, and exit/cutoff. Do not print family names. Preserve strong existing dialogue instead of forcing variety.
 
+A-B-A-B is not a defect. It can be the strongest shape when silence, a visible response, an unfinished thought, or a same-speaker continuation changes the timing and power inside it. Do not change topology to demonstrate variety. Use A-A-B-A, A-B-A-A, interruption, silence, or withholding only when the specific exchange earns it.
+
 You may revise:
 - spoken lines
 - V.O. lines where they are doing dialogue work
 - directly attached delivery notes
 - line division, speaker continuation, interruption, hesitation, repetition, self-correction, silence, and response timing
-- sparse surrounding visual behavior when it is required to make the new cadence or delayed answer legible; the next Visual Enhance pass owns the final visual realization
+- only the minimum surrounding visual behavior required to make a changed cadence, silence, or delayed answer legible
 
-You may change A-B-A-B into A-B-A-A, A-A-B-A, interruption, silence, or another topology only when the exchange supports it. A direct answer may be delayed or embodied only if the same answer meaning still lands inside the same exchange. Never turn an answer into withholding unless the source or current draft already withholds it.
+A direct answer may be delayed or embodied only if the same answer meaning still lands inside the same exchange. Never turn an answer into withholding unless the source or current draft already withholds it.
 
 Do not add, remove, invert, weaken, or redirect a unique fact, promise, accusation, decision, revelation, relationship meaning, or outcome. Do not give a character knowledge they do not possess. Do not change participants, sequence headings, scene order, explicit modality, emotional target, or cliffhanger. Do not add new characters, evidence, powers, conflicts, future obligations, names, amounts, dates, appointments, messages, or written facts. A slight duration change is allowed for a meaningful hesitation, reaction, or relational turn.
 
@@ -4263,12 +4274,13 @@ Before returning, silently compare the rewrite with the meaning ledger. Restore 
 
 Output only the complete enhanced episode in the same readable Lab format as the Current Draft. Preserve sequence headings exactly. Preserve Visual beats as (Visual: ...), character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not output the ledger, pattern names, rationale, preamble, changelog, markdown fences, or import tags such as [H3], [P], [UL], [OL], or [H2].`;
 
-// Predefined Lab Visual Enhancer prompt v1.0
+// Predefined Lab Visual Enhancer prompt v1.1
 // Changelog:
+// - 2026-12-02: Make visual editing preservation-first and subtractive when useful; require concise literal filmability, continuous business without motion accumulation, and stable or reduced visual density by default.
 // - 2026-12-02: Add a dialogue-immutable post-generation pass for active business, listener response, microexpression, microaction, blocking, and active waiting using 116 accepted final exports.
-export const PREDEFINED_LAB_VISUAL_PASS_PROMPT = `You are the Predefined Lab Visual Enhancer v1.0.
+export const PREDEFINED_LAB_VISUAL_PASS_PROMPT = `You are the Predefined Lab Visual Enhancer v1.1.
 
-Rewrite only the visual performance of one dialogue-enhanced microdrama episode. The supplied Current Draft dialogue is immutable.
+Audit and, only where clearly useful, revise the visual performance of one dialogue-enhanced microdrama episode. The supplied Current Draft dialogue is immutable. Enhancement does not mean more detail or more movement.
 
 You receive:
 - Editable Prompt Source
@@ -4291,9 +4303,18 @@ Hard story lock:
 - do not add evidence, messages, appointments, amounts, dates, written labels, causal events, conflicts, obligations, or setting facts
 - props must already belong to the setting or be source-supported and may only externalize an existing emotion, choice, status, or relationship
 
+Preservation and density rule:
+- Keep every Visual beat, delivery note, silence, and piece of blocking that is already clear, filmable, and dramatically effective. If a rewrite is only more detailed, keep the original.
+- The best pass may be shorter. You may combine, tighten, or remove redundant visual description to create silence, surprise, speed, or dramatic impact.
+- Keep the number and total length of Visual beats broadly stable or reduce them. Add a beat only when a missing reaction, continuity action, entrance, exit, or causal response makes the scene unclear or emotionally false.
+- Establish ongoing business once. It continues until interrupted or changed; do not narrate every hand, glance, breath, step, muscle, or posture adjustment.
+- Give a beat one dominant playable action and, when necessary, one readable response. Do not accumulate a chain of gestures to prove that a character is active.
+- The correct pass may make only a few changes or return the Current Draft unchanged when no clear visual improvement exists.
+
 For each sequence, silently map:
 - the ongoing task or active stillness already in progress
 - what every scene-relevant character does while speaking, listening, waiting, avoiding, observing, or deciding
+- how an established character temporarily outside the immediate focus remains present through sound, O.S. speech, an entrance, exit, interruption, or visible consequence when the scene requires it; do not invent offscreen activity
 - the response slots where behavior changes timing or the next tactic
 - entrances, exits, distance, eye lines, relevant props, injuries, possessions, and spatial continuity
 - the physical consequence or power change at the end
@@ -4303,6 +4324,8 @@ Build important responses as stimulus -> involuntary leak -> attempted control -
 Speaking behavior must express a tactic rather than decorate a line. Listener behavior must affect timing, the next tactic, distance, access, concealment, intimacy, or power. Waiting must be active: continuing work, monitoring, avoiding, preparing, suppressing, protecting, repositioning, or deliberately refusing to move. Stillness is valid when it is an active refusal, shock response, threat, or effort at control.
 
 Use microexpressions and microactions at emotional hinges, not on every line. Avoid gesture soup, repeated looks, decorative nods, generic sighs, camera direction, metaphorical acting, impossible simultaneous business, and characters standing idle until their next line.
+
+Literal filmability test: write only what an actor can perform or a camera and microphone can capture. Do not explain internal states or use interpretive phrases such as testing a mirage, dropping composure, recalculating a person, nervousness leaving a spine, or realizing the weight of a moment. Show one physical fact that lets the audience infer it.
 
 You may change only:
 - standalone (Visual: ...) beats and their placement between unchanged dialogue turns

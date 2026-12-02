@@ -5,15 +5,18 @@ import { prompts } from "@/lib/db/schema";
 export const PREDEFINED_LAB_DIALOGUE_GUIDE_PROMPT_ID = "predefined_lab_dialogue_quality_guide";
 export const PREDEFINED_LAB_DIALOGUE_REFERENCE_PACK_PROMPT_ID = "predefined_lab_dialogue_reference_pack";
 
-// Predefined Lab Dialogue Quality Guide v1.2
+// Predefined Lab Dialogue Quality Guide v1.3
 // Changelog:
+// - 2026-12-02: Make preservation and subtraction explicit, protect strong payoffs, allow ABAB when behavior creates rhythm, and require concise literal visuals rather than accumulated motion.
 // - 2026-12-02: Add corpus-grounded rhythm, information-flow, and active-response calibration from 116 accepted final exports.
 // - 2026-11-27: Ground dialogue in active business, listener response, and human imperfection learned from 56 plot-to-first-to-final lineage triples.
-export const DEFAULT_PREDEFINED_LAB_DIALOGUE_GUIDE = `Predefined Lab Dialogue Quality Guide v1.2. Use this as hidden dialogue craft calibration, not visible output.
+export const DEFAULT_PREDEFINED_LAB_DIALOGUE_GUIDE = `Predefined Lab Dialogue Quality Guide v1.3. Use this as hidden dialogue craft calibration, not visible output.
 
 Good microdrama dialogue is compressed, playable, and pressure-bearing.
 
 Prioritize:
+- preservation before intervention: keep strong lines, silences, punchlines, reaction buttons, blocking, and visuals; change only what becomes clearly better
+- subtraction when it improves timing or impact; the best enhancement may be shorter or may leave an already-good passage unchanged
 - short exchanges where each line changes the power dynamic
 - subtext: characters protect, test, accuse, deflect, or reveal without explaining feelings
 - continuity-aware voice from the selected previous predefined episodes
@@ -29,10 +32,13 @@ Prioritize:
 - specificity fidelity: never invent or concretize names, amounts, currencies, dates, deadlines, appointments, messages, addresses, or written labels that the source leaves vague
 - placeholder discipline: never emit [amount], [name], [sum], or another planning token; phrase the source's vagueness naturally without filling the missing fact
 - identity through behavior, speech rhythm, restraint, status, and what the character refuses to say
-- the best conversation shape for the relationship pressure, information reveal or withholding, question/answer path, and ending power turn; never default mechanically to A-B-A-B
+- the best conversation shape for the relationship pressure, information reveal or withholding, question/answer path, and ending power turn; ABAB is valid when silence, visible response, interruption, or continuation gives it specific rhythm
 - active waiting and listening: continuing a task, monitoring, suppressing, protecting, avoiding, repositioning, or deliberately holding still
+- concise, literal performance: establish ongoing business once, then describe only meaningful changes; do not accumulate movements or explain internal states
 
 Avoid:
+- rewriting a good line or visual merely to make it different, longer, or more detailed
+- deleting a strong comic payoff, shocked reaction, emotionally specific fragment, or scene-ending button because its information also appears visually
 - generic greetings and repeated reactions
 - explaining emotions already visible in action
 - adding new story events during a dialogue polish pass
