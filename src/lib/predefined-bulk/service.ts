@@ -11,11 +11,13 @@ import {
   prompts,
   tabs,
 } from "@/lib/db/schema";
-import { getAIModel } from "@/lib/ai/providers";
+import { getAIModel, getLatestGeminiModel } from "@/lib/ai/providers";
 import {
   PREDEFINED_LAB_BEATS_PROMPT,
   PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT,
+  PREDEFINED_LAB_DIALOGUE_PASS_PROMPT,
   PREDEFINED_LAB_DRAFT_PROMPT,
+  PREDEFINED_LAB_VISUAL_PASS_PROMPT,
 } from "@/lib/ai/prompts";
 import {
   getActivePredefinedLabDialogueGuide,
@@ -25,7 +27,6 @@ import {
   DEFAULT_DIALOGUE_DESIGN_INSTRUCTION,
   buildPredefinedLabContext,
   buildPredefinedPromptBoxValue,
-  type PredefinedLabMode,
 } from "@/lib/ai/predefined-lab-runtime";
 import { composePromptForOrientation } from "@/lib/ai/content-profile";
 import { parseDocumentOrientation } from "@/lib/document-orientation";
@@ -36,14 +37,23 @@ import {
 } from "@/lib/lineage/content-lineage";
 import { logEvent, warnTrace } from "@/lib/saveTrace";
 import { buildBulkPreview, parseEpisodeSections, type BulkPreview } from "@/lib/predefined-bulk/catalog";
+import {
+  validateDialogueEnhancement,
+  validateVisualEnhancement,
+} from "@/lib/ai/predefined-lab-enhancement-validation";
 
 type BulkRun = typeof predefinedBulkRuns.$inferSelect;
 type BulkItem = typeof predefinedBulkRunItems.$inferSelect;
 
-const FALLBACK_PROMPTS: Record<Extract<PredefinedLabMode, "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft">, string> = {
+type GenerationMode = "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft";
+type EnhancementMode = "predef_lab_dialogue_pass" | "predef_lab_visual_pass";
+
+const FALLBACK_PROMPTS: Record<GenerationMode | EnhancementMode, string> = {
   predef_lab_beats: PREDEFINED_LAB_BEATS_PROMPT,
   predef_lab_dialogue_design: PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT,
   predef_lab_draft: PREDEFINED_LAB_DRAFT_PROMPT,
+  predef_lab_dialogue_pass: PREDEFINED_LAB_DIALOGUE_PASS_PROMPT,
+  predef_lab_visual_pass: PREDEFINED_LAB_VISUAL_PASS_PROMPT,
 };
 
 const workersGlobal = globalThis as unknown as {
@@ -86,6 +96,8 @@ export async function getPredefinedBulkPreview(documentId: string): Promise<{
 function publicRun(run: BulkRun, items: BulkItem[]) {
   return {
     id: run.id,
+    runKind: run.runKind,
+    sourceRunId: run.sourceRunId,
     documentId: run.documentId,
     status: run.status,
     modelId: run.modelId,
@@ -168,6 +180,8 @@ export async function createPredefinedBulkRun(input: {
   db.transaction((tx) => {
     tx.insert(predefinedBulkRuns).values({
       id: runId,
+      runKind: "generate",
+      sourceRunId: null,
       documentId: input.documentId,
       plotTabId: plotTab.id,
       predefinedTabId: predefinedTab.id,
@@ -205,18 +219,145 @@ export async function createPredefinedBulkRun(input: {
   return getPredefinedBulkRun(input.documentId, runId);
 }
 
-async function resolveSystemPrompt(mode: "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft", orientation: ReturnType<typeof parseDocumentOrientation>) {
+function episodeSectionToDraft(section: ReturnType<typeof parseEpisodeSections>[number]): string {
+  const body = section.content
+    .split(/\r?\n/)
+    .filter((line) => !/^\[H\d\]/.test(line))
+    .map((line) => line.replace(/^\[(?:P|UL|OL)\]\s*/, ""))
+    .join("\n")
+    .trim();
+  return `Episode ${section.episodeNumber}\n\n${body}`;
+}
+
+function normalizeDraftText(value: string): string {
+  return value
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\s+/g, " "))
+    .filter(Boolean)
+    .join("\n");
+}
+
+export async function createPredefinedBulkEnhancementRun(input: {
+  documentId: string;
+  userId: string;
+  sourceRunId: string;
+}) {
+  const { doc, predefinedTab } = await loadDocumentTabs(input.documentId);
+  if (doc.ownerId !== input.userId) throw new PredefinedBulkError("FORBIDDEN", "Forbidden.", 403);
+  const sourceRun = await db.query.predefinedBulkRuns.findFirst({
+    where: and(
+      eq(predefinedBulkRuns.id, input.sourceRunId),
+      eq(predefinedBulkRuns.documentId, input.documentId)
+    ),
+  });
+  if (!sourceRun || sourceRun.runKind !== "generate") {
+    throw new PredefinedBulkError("SOURCE_RUN_NOT_FOUND", "The completed generation run is unavailable.", 404);
+  }
+  if (sourceRun.status !== "completed") {
+    throw new PredefinedBulkError("SOURCE_RUN_INCOMPLETE", "Finish Bulk Generate before enhancing its episodes.", 409);
+  }
+  const sourceItems = await db.query.predefinedBulkRunItems.findMany({
+    where: and(
+      eq(predefinedBulkRunItems.runId, sourceRun.id),
+      eq(predefinedBulkRunItems.status, "completed")
+    ),
+    orderBy: [asc(predefinedBulkRunItems.positionIndex)],
+  });
+  const liveSections = parseEpisodeSections(predefinedTab.content);
+  const targets = sourceItems.flatMap((item) => {
+    if (!item.savedSectionUid) return [];
+    const section = liveSections.find((candidate) => candidate.sectionUid === item.savedSectionUid);
+    return section ? [{ item, section }] : [];
+  });
+  if (!targets.length) {
+    throw new PredefinedBulkError("NOTHING_TO_ENHANCE", "This run has no saved episodes available to enhance.", 409);
+  }
+  if (targets.length !== sourceItems.filter((item) => item.savedSectionUid).length) {
+    throw new PredefinedBulkError(
+      "SOURCE_CHANGED",
+      "One or more generated episodes were removed or lost their section identity. Review Predefined Episodes before enhancing.",
+      409
+    );
+  }
+  const [activeRun, activeJob] = await Promise.all([
+    db.query.predefinedBulkRuns.findFirst({
+      where: and(
+        eq(predefinedBulkRuns.documentId, input.documentId),
+        inArray(predefinedBulkRuns.status, ["pending", "running", "paused"])
+      ),
+    }),
+    db.query.aiJobs.findFirst({
+      where: and(eq(aiJobs.documentId, input.documentId), inArray(aiJobs.status, ["pending", "running"])),
+    }),
+  ]);
+  if (activeRun) throw new PredefinedBulkError("RUN_ACTIVE", "A bulk run is already active for this document.", 409);
+  if (activeJob) throw new PredefinedBulkError("AI_BUSY", "Another document generation is already running.", 409);
+
+  const runId = `pbulk_${nanoid(12)}`;
+  const now = new Date();
+  db.transaction((tx) => {
+    tx.insert(predefinedBulkRuns).values({
+      id: runId,
+      runKind: "enhance",
+      sourceRunId: sourceRun.id,
+      documentId: input.documentId,
+      plotTabId: sourceRun.plotTabId,
+      predefinedTabId: sourceRun.predefinedTabId,
+      status: "pending",
+      modelId: "gemini-4-argon",
+      thinking: true,
+      planHash: `enhance:${sourceRun.id}:${targets.map(({ section }) => section.hash).join(":")}`,
+      totalItems: targets.length,
+      completedItems: 0,
+      skippedItems: 0,
+      createdBy: input.userId,
+      createdAt: now,
+      updatedAt: now,
+    }).run();
+    tx.insert(predefinedBulkRunItems).values(
+      targets.map(({ item, section }, index) => ({
+        id: `pbi_${nanoid(12)}`,
+        runId,
+        episodeNumber: item.episodeNumber,
+        episodeTitle: item.episodeTitle,
+        positionIndex: index,
+        plotSectionUid: item.plotSectionUid,
+        plotText: item.plotText,
+        plotHash: section.hash,
+        promptText: item.promptText,
+        status: "pending" as const,
+        currentStage: "pending" as const,
+        beatsOutput: episodeSectionToDraft(section),
+        generationRunId: item.generationRunId,
+        savedSectionUid: item.savedSectionUid,
+        attemptCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      }))
+    ).run();
+  });
+  startPredefinedBulkRun(runId);
+  return getPredefinedBulkRun(input.documentId, runId);
+}
+
+async function resolveSystemPrompt(mode: GenerationMode | EnhancementMode, orientation: ReturnType<typeof parseDocumentOrientation>) {
   const stored = await db.query.prompts.findFirst({ where: eq(prompts.id, mode) });
   const base = composePromptForOrientation(stored?.content || FALLBACK_PROMPTS[mode], mode, orientation);
   if (mode === "predef_lab_dialogue_design") return base;
   if (mode === "predef_lab_draft") {
     return `${base}\n\n## Final-Export Performance Guide\n${await getActivePredefinedLabDialogueGuide()}`;
   }
+  if (mode === "predef_lab_dialogue_pass") {
+    return `${base}\n\n## Dialogue Quality Guide\n${await getActivePredefinedLabDialogueGuide()}\n\n## Dialogue Reference Pack\n${await getActivePredefinedLabDialogueReferencePack()}`;
+  }
+  if (mode === "predef_lab_visual_pass") {
+    return `${base}\n\n## Final-Export Performance Guide\n${await getActivePredefinedLabDialogueGuide()}`;
+  }
   return base;
 }
 
 async function generateStage(input: {
-  mode: "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft";
+  mode: GenerationMode;
   modelId: string;
   orientation: ReturnType<typeof parseDocumentOrientation>;
   context: string;
@@ -263,6 +404,41 @@ async function generateStage(input: {
   return output.trim();
 }
 
+async function generateEnhancementStage(input: {
+  mode: EnhancementMode;
+  orientation: ReturnType<typeof parseDocumentOrientation>;
+  context: string;
+  signal: AbortSignal;
+}): Promise<string> {
+  let streamError: unknown = null;
+  const result = streamText({
+    model: await getLatestGeminiModel(),
+    system: await resolveSystemPrompt(input.mode, input.orientation),
+    messages: [{ role: "user", content: input.context }],
+    abortSignal: input.signal,
+    providerOptions: { google: { thinkingConfig: { thinkingLevel: "high" } } },
+    onError: ({ error }) => {
+      streamError = error;
+    },
+  });
+  let output = "";
+  try {
+    for await (const chunk of result.textStream) output += chunk;
+  } catch (error) {
+    if (input.signal.aborted) throw error;
+    streamError = error;
+  }
+  if (streamError) {
+    const message = streamError instanceof Error ? streamError.message : String(streamError);
+    if (/API key not valid|API_KEY_INVALID/i.test(message)) {
+      throw new Error("Gemini API key is invalid. Update it in Admin Settings, then retry this episode.");
+    }
+    throw new Error(`Gemini 4 Argon request failed: ${message.slice(0, 300)}`);
+  }
+  if (!output.trim()) throw new Error("No output returned from Gemini 4 Argon.");
+  return output.trim();
+}
+
 function validateDraft(draft: string): string | null {
   if (draft.trim().length < 400) return "The generated draft was incomplete.";
   if (!/^\s*Episode\s+\d+\b/im.test(draft)) return "The generated draft did not identify its episode.";
@@ -305,6 +481,47 @@ function appendDraftToTiptap(input: {
   for (const line of bodyLines) {
     doc.content.push({ type: "paragraph", content: [{ type: "text", text: line }] });
   }
+  return JSON.stringify(doc);
+}
+
+function replaceEpisodeSectionContent(input: {
+  contentJson: string | null;
+  sectionUid: string;
+  draft: string;
+}): string {
+  let doc: { type: "doc"; content: Array<Record<string, unknown>> };
+  try {
+    const parsed = JSON.parse(input.contentJson ?? "") as typeof doc;
+    if (parsed?.type !== "doc" || !Array.isArray(parsed.content)) throw new Error("Invalid document");
+    doc = parsed;
+  } catch {
+    throw new PredefinedBulkError("SOURCE_CHANGED", "Predefined Episodes could not be read safely.", 409);
+  }
+  const start = doc.content.findIndex((node) => {
+    if (node.type !== "heading") return false;
+    const attrs = node.attrs as Record<string, unknown> | undefined;
+    return attrs?.anwSectionUid === input.sectionUid;
+  });
+  if (start < 0) {
+    throw new PredefinedBulkError("SOURCE_CHANGED", "The generated episode section is no longer available.", 409);
+  }
+  let end = doc.content.length;
+  for (let index = start + 1; index < doc.content.length; index += 1) {
+    if (doc.content[index]?.type === "heading") {
+      end = index;
+      break;
+    }
+  }
+  const bodyLines = input.draft
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (/^Episode\s+\d+\b/i.test(bodyLines[0] ?? "")) bodyLines.shift();
+  const replacement = bodyLines.map((line) => ({
+    type: "paragraph",
+    content: [{ type: "text", text: line }],
+  }));
+  doc.content.splice(start + 1, end - start - 1, ...replacement);
   return JSON.stringify(doc);
 }
 
@@ -471,6 +688,193 @@ async function processItem(run: BulkRun, item: BulkItem, signal: AbortSignal) {
   }).where(eq(predefinedBulkRunItems.id, item.id));
 }
 
+async function captureEnhancementSnapshot(
+  run: BulkRun,
+  item: BulkItem,
+  textRaw: string,
+  stage: "dialogue" | "visual"
+) {
+  await captureTextSnapshot({
+    documentId: run.documentId,
+    tabId: run.predefinedTabId,
+    artifactType: "predefined_episode",
+    sourceSurface: "predefined_lab",
+    snapshotKind: "interim_generation",
+    textRaw,
+    episodeNumber: item.episodeNumber,
+    episodeTitle: item.episodeTitle,
+    labRunId: item.generationRunId ?? run.id,
+    labTurnId: `${item.id}:${stage}`,
+    generationRunId: item.generationRunId,
+    matchConfidence: item.generationRunId ? "high" : "medium",
+    matchReason: `predefined_bulk_${stage}_enhancement`,
+    createdBy: run.createdBy,
+    metadata: {
+      bulkRunId: run.id,
+      bulkItemId: item.id,
+      sourceRunId: run.sourceRunId,
+      enhancementStage: stage,
+      modelId: "gemini-4-argon",
+    },
+  });
+}
+
+async function processEnhancementItem(run: BulkRun, item: BulkItem, signal: AbortSignal) {
+  if (!item.savedSectionUid) throw new Error("Enhancement target has no saved section identity.");
+  const target = await db.query.tabs.findFirst({ where: eq(tabs.id, run.predefinedTabId) });
+  const liveSection = parseEpisodeSections(target?.content ?? null).find(
+    (episode) => episode.sectionUid === item.savedSectionUid
+  );
+  if (
+    target &&
+    liveSection &&
+    liveSection.hash !== item.plotHash &&
+    item.draftOutput &&
+    normalizeDraftText(episodeSectionToDraft(liveSection)) === normalizeDraftText(item.draftOutput)
+  ) {
+    await capturePredefinedTiptapSnapshots({
+      documentId: run.documentId,
+      tabId: target.id,
+      contentJson: target.content ?? "",
+      sourceSurface: "predefined_tab",
+      snapshotKind: "final_saved",
+      createdBy: run.createdBy,
+    });
+    const completedAt = new Date();
+    await db.update(predefinedBulkRunItems).set({
+      status: "completed",
+      currentStage: "complete",
+      failureReason: null,
+      completedAt,
+      updatedAt: completedAt,
+    }).where(eq(predefinedBulkRunItems.id, item.id));
+    return;
+  }
+  if (!target || !liveSection || liveSection.hash !== item.plotHash) {
+    throw new PredefinedBulkError(
+      "SOURCE_CHANGED",
+      `Episode ${item.episodeNumber} changed after enhancement was confirmed. The saved episode was not overwritten.`,
+      409
+    );
+  }
+  const previous = parseEpisodeSections(target.content)
+    .filter((episode) => episode.episodeNumber < item.episodeNumber)
+    .sort((a, b) => a.episodeNumber - b.episodeNumber);
+  const doc = await db.query.documents.findFirst({ where: eq(documents.id, run.documentId) });
+  const orientation = parseDocumentOrientation(doc?.orientation);
+  await db.update(predefinedBulkRunItems).set({
+    status: "running",
+    attemptCount: item.attemptCount + 1,
+    failureReason: null,
+    updatedAt: new Date(),
+  }).where(eq(predefinedBulkRunItems.id, item.id));
+
+  const rawDraft = item.beatsOutput ?? episodeSectionToDraft(liveSection);
+  let dialogueDraft = item.dialogueOutput ?? "";
+  let visualDraft = item.draftOutput ?? "";
+  if (!dialogueDraft) {
+    await db.update(predefinedBulkRunItems).set({
+      currentStage: "dialogue_enhance",
+      updatedAt: new Date(),
+    }).where(eq(predefinedBulkRunItems.id, item.id));
+    dialogueDraft = await generateEnhancementStage({
+      mode: "predef_lab_dialogue_pass",
+      orientation,
+      signal,
+      context: buildPredefinedLabContext({
+        mode: "predef_lab_dialogue_pass",
+        selectedPredefs: previous,
+        promptText: item.promptText,
+        turnInstruction: "Enhance dialogue rhythm and human response without changing meaning, facts, knowledge, order, outcome, or ending.",
+        beatPlan: "",
+        dialogueDesign: "",
+        draft: rawDraft,
+      }),
+    });
+    const validation = validateDialogueEnhancement(rawDraft, dialogueDraft);
+    if (!validation.ok) {
+      throw new Error(`Dialogue enhancement failed validation: ${validation.errors.join(" ")}`);
+    }
+    await db.update(predefinedBulkRunItems).set({
+      dialogueOutput: dialogueDraft,
+      currentStage: "visual_enhance",
+      updatedAt: new Date(),
+    }).where(eq(predefinedBulkRunItems.id, item.id));
+    await captureEnhancementSnapshot(run, item, dialogueDraft, "dialogue");
+  }
+  if (!visualDraft) {
+    await db.update(predefinedBulkRunItems).set({
+      currentStage: "visual_enhance",
+      updatedAt: new Date(),
+    }).where(eq(predefinedBulkRunItems.id, item.id));
+    visualDraft = await generateEnhancementStage({
+      mode: "predef_lab_visual_pass",
+      orientation,
+      signal,
+      context: buildPredefinedLabContext({
+        mode: "predef_lab_visual_pass",
+        selectedPredefs: previous,
+        promptText: item.promptText,
+        turnInstruction: "Enhance visual performance while preserving every dialogue word, speaker, modality, and turn.",
+        beatPlan: "",
+        dialogueDesign: "",
+        draft: dialogueDraft,
+      }),
+    });
+    const validation = validateVisualEnhancement(dialogueDraft, visualDraft);
+    if (!validation.ok) {
+      throw new Error(`Visual enhancement failed validation: ${validation.errors.join(" ")}`);
+    }
+    await db.update(predefinedBulkRunItems).set({
+      draftOutput: visualDraft,
+      currentStage: "save",
+      updatedAt: new Date(),
+    }).where(eq(predefinedBulkRunItems.id, item.id));
+    await captureEnhancementSnapshot(run, item, visualDraft, "visual");
+  }
+
+  const currentTarget = await db.query.tabs.findFirst({ where: eq(tabs.id, run.predefinedTabId) });
+  const currentSection = parseEpisodeSections(currentTarget?.content ?? null).find(
+    (episode) => episode.sectionUid === item.savedSectionUid
+  );
+  if (!currentTarget || !currentSection || currentSection.hash !== item.plotHash) {
+    throw new PredefinedBulkError(
+      "SOURCE_CHANGED",
+      `Episode ${item.episodeNumber} changed while enhancement was running. The writer's version was preserved.`,
+      409
+    );
+  }
+  const validation = validateDraft(visualDraft);
+  if (validation) throw new Error(validation);
+  const content = replaceEpisodeSectionContent({
+    contentJson: currentTarget.content,
+    sectionUid: item.savedSectionUid,
+    draft: visualDraft,
+  });
+  const now = new Date(Math.floor(Date.now() / 1000) * 1000);
+  db.transaction((tx) => {
+    tx.update(tabs).set({ content, updatedAt: now }).where(eq(tabs.id, currentTarget.id)).run();
+    tx.update(documents).set({ updatedAt: now }).where(eq(documents.id, run.documentId)).run();
+  });
+  await checkpointVersion(run.documentId, currentTarget.id, content, run.createdBy);
+  await capturePredefinedTiptapSnapshots({
+    documentId: run.documentId,
+    tabId: currentTarget.id,
+    contentJson: content,
+    sourceSurface: "predefined_tab",
+    snapshotKind: "final_saved",
+    createdBy: run.createdBy,
+  });
+  const completedAt = new Date();
+  await db.update(predefinedBulkRunItems).set({
+    status: "completed",
+    currentStage: "complete",
+    failureReason: null,
+    completedAt,
+    updatedAt: completedAt,
+  }).where(eq(predefinedBulkRunItems.id, item.id));
+}
+
 async function runWorker(runId: string, controller: AbortController) {
   let run = await db.query.predefinedBulkRuns.findFirst({ where: eq(predefinedBulkRuns.id, runId) });
   if (!run || !["pending", "running"].includes(run.status)) return;
@@ -486,14 +890,18 @@ async function runWorker(runId: string, controller: AbortController) {
     if (["completed", "skipped", "cancelled"].includes(item.status)) continue;
     await db.update(predefinedBulkRuns).set({ currentEpisode: item.episodeNumber, updatedAt: new Date() }).where(eq(predefinedBulkRuns.id, runId));
     try {
-      await processItem(run, item, controller.signal);
+      if (run.runKind === "enhance") {
+        await processEnhancementItem(run, item, controller.signal);
+      } else {
+        await processItem(run, item, controller.signal);
+      }
     } catch (error) {
       const liveRun = await db.query.predefinedBulkRuns.findFirst({ where: eq(predefinedBulkRuns.id, runId) });
       if (controller.signal.aborted || liveRun?.status === "cancelled") return;
       const reason = error instanceof Error ? error.message : "Bulk generation failed.";
       await db.update(predefinedBulkRunItems).set({ status: "failed", failureReason: reason, updatedAt: new Date() }).where(eq(predefinedBulkRunItems.id, item.id));
       await db.update(predefinedBulkRuns).set({ status: "paused", failureReason: reason, updatedAt: new Date() }).where(eq(predefinedBulkRuns.id, runId));
-      warnTrace("predefined_bulk.paused", { runId, episodeNumber: item.episodeNumber, reason });
+      warnTrace("predefined_bulk.paused", { runId, runKind: run.runKind, episodeNumber: item.episodeNumber, reason });
       return;
     }
     const finished = await db.query.predefinedBulkRunItems.findMany({ where: eq(predefinedBulkRunItems.runId, runId) });
@@ -507,7 +915,7 @@ async function runWorker(runId: string, controller: AbortController) {
   await db.update(predefinedBulkRuns).set({
     status: "completed", currentEpisode: null, failureReason: null, completedAt, updatedAt: completedAt,
   }).where(eq(predefinedBulkRuns.id, runId));
-  logEvent("predefined_bulk.completed", { runId, documentId: run.documentId, totalItems: run.totalItems });
+  logEvent("predefined_bulk.completed", { runId, runKind: run.runKind, documentId: run.documentId, totalItems: run.totalItems });
 }
 
 export function startPredefinedBulkRun(runId: string) {

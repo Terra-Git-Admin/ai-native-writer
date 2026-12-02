@@ -18,8 +18,9 @@ function block(name, nextHeading) {
 const beats = block("PREDEFINED_LAB_BEATS_PROMPT", "// Ad Lab pipeline prompts");
 const draft = block("PREDEFINED_LAB_DRAFT_PROMPT", "// Predefined Lab Dialogue Design prompt");
 const dialogue = block("PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT", "// Predefined Lab Iterate prompt");
-const iterate = block("PREDEFINED_LAB_ITERATE_PROMPT", "// Predefined Lab Dialogue Pass prompt");
-const dialoguePass = block("PREDEFINED_LAB_DIALOGUE_PASS_PROMPT", "// ─── Entity Extraction");
+const iterate = block("PREDEFINED_LAB_ITERATE_PROMPT", "// Predefined Lab Dialogue Enhancer prompt");
+const dialoguePass = block("PREDEFINED_LAB_DIALOGUE_PASS_PROMPT", "// Predefined Lab Visual Enhancer prompt");
+const visualPass = block("PREDEFINED_LAB_VISUAL_PASS_PROMPT", "// ─── Entity Extraction");
 
 assert.match(beats, /beat planner v1\.2/);
 assert.match(beats, /Every scene begins already in motion/);
@@ -61,9 +62,17 @@ assert.match(iterate, /draft reviser v1\.3/);
 assert.match(iterate, /replace neutral waiting/);
 assert.match(iterate, /Preserve approximate duration, not a dialogue quota/);
 
-assert.match(dialoguePass, /dialogue editor v1\.3/);
+assert.match(dialoguePass, /Dialogue Enhancer v1\.4/);
 assert.match(dialoguePass, /No character waits neutrally/);
 assert.match(dialoguePass, /listener reveal something visible/);
+assert.match(dialoguePass, /meaning ledger/);
+assert.match(dialoguePass, /A-B-A-B accounts for only 29%/);
+assert.match(dialoguePass, /same answer meaning still lands inside the same exchange/);
+
+assert.match(visualPass, /Visual Enhancer v1\.0/);
+assert.match(visualPass, /Hard dialogue lock/);
+assert.match(visualPass, /stimulus -> involuntary leak -> attempted control -> chosen tactic/);
+assert.match(visualPass, /characters standing idle/);
 
 assert.match(runtime, /Locked Plot Intent:/);
 assert.match(runtime, /Permitted Dramatization:/);
@@ -73,18 +82,23 @@ assert.match(runtime, /Do not name an unnamed character/);
 assert.match(runtime, /silent gesture or nonverbal response stays nonverbal/);
 assert.match(runtime, /Preserve specificity boundaries/);
 assert.match(workspace, /buildPredefinedLabContext/);
+assert.match(workspace, />\s*Dialogue Enhancer\s*</);
+assert.match(workspace, /runVisualEnhancer/);
 
-assert.match(guide, /Dialogue Quality Guide v1\.1/);
-assert.match(guide, /56 paired first-generation and editor-final episodes/);
+assert.match(guide, /Dialogue Quality Guide v1\.2/);
+assert.match(guide, /116 accepted final episodes/);
 assert.match(guide, /listener's microreaction changes the speaker's next tactic/);
 
 assert.match(route, /PREDEFINED_LAB_PERFORMANCE_GUIDE_MODES/);
 assert.match(route, /## Final-Export Performance Guide/);
+assert.match(route, /gemini-4-argon/);
+assert.match(route, /thinkingLevel: "high"/);
 
 assert.match(seeds, /Predefined Lab: Build Key Beats v1\.2/);
 assert.match(seeds, /Predefined Lab: Dialogue Design v1\.6/);
 assert.match(seeds, /Predefined Lab: Write Episode Draft v1\.4/);
 assert.match(seeds, /Predefined Lab: Iterate Draft v1\.3/);
-assert.match(seeds, /Predefined Lab: Dialogue Pass v1\.3/);
+assert.match(seeds, /Predefined Lab: Dialogue Enhancer v1\.4/);
+assert.match(seeds, /Predefined Lab: Visual Enhancer v1\.0/);
 
 console.log("Predefined Lab prompt regression checks passed.");

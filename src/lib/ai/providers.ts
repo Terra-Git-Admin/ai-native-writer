@@ -55,8 +55,12 @@ export async function getPitchLabGeminiModel() {
 }
 
 export async function getPitchLabArgonModel() {
+  return getLatestGeminiModel();
+}
+
+export async function getLatestGeminiModel() {
   const apiKey = await getProviderApiKey("google");
-  if (!apiKey) throw new Error("Pitch Lab requires a decryptable Google/Gemini API key in Settings.");
+  if (!apiKey) throw new Error("Gemini 4 Argon requires a decryptable Google/Gemini API key in Settings.");
   return createGoogleGenerativeAI({ apiKey })("gemini-4-argon");
 }
 

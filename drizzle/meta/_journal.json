@@ -134,6 +134,13 @@
       "when": 1795784135507,
       "tag": "0018_glorious_king_cobra",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1796201001451,
+      "tag": "0019_predefined_bulk_enhancement",
+      "breakpoints": true
     }
   ]
 }

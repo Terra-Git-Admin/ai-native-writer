@@ -14,6 +14,10 @@ import {
   type PredefinedLabMode,
 } from "@/lib/ai/predefined-lab-runtime";
 import PredefinedBulkWorkspace, { type PredefinedBulkRunSummary } from "@/components/labs/PredefinedBulkWorkspace";
+import {
+  validateDialogueEnhancement,
+  validateVisualEnhancement,
+} from "@/lib/ai/predefined-lab-enhancement-validation";
 
 type LabMode = PredefinedLabMode;
 type LabStage = "inputs" | "beats" | "dialogue" | "draft";
@@ -53,6 +57,9 @@ interface LabTurn {
   version: number;
   error?: string;
   createdAt: number;
+  sourceTurnId?: string;
+  sourceDraft?: string;
+  invalidated?: boolean;
 }
 
 interface FinalizedArtifacts {
@@ -216,8 +223,19 @@ function hasBodyContent(tagged: string): boolean {
 }
 
 function latestCompleteTurn(turns: LabTurn[], stage: TurnStage): LabTurn | null {
-  const complete = turns.filter((turn) => turn.stage === stage && turn.status === "complete");
+  const complete = turns.filter(
+    (turn) => turn.stage === stage && turn.status === "complete" && !turn.invalidated
+  );
   return complete.length > 0 ? complete[complete.length - 1] : null;
+}
+
+function latestCompleteMode(turns: LabTurn[], modes: LabMode[]): LabTurn | null {
+  const modeSet = new Set(modes);
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const turn = turns[index];
+    if (turn.status === "complete" && !turn.invalidated && modeSet.has(turn.mode)) return turn;
+  }
+  return null;
 }
 
 function countDialogueLines(text: string): number {
@@ -394,6 +412,34 @@ export default function PredefinedLabStageWorkspace({
   const latestBeat = latestCompleteTurn(turns, "beats");
   const latestDialogue = latestCompleteTurn(turns, "dialogue");
   const latestDraft = latestCompleteTurn(turns, "draft");
+  const latestBaseDraft = latestCompleteMode(turns, ["predef_lab_draft", "predef_lab_iterate"]);
+  const latestDialogueEnhancement = latestBaseDraft
+    ? [...turns].reverse().find(
+        (turn) =>
+          turn.mode === "predef_lab_dialogue_pass" &&
+          turn.status === "complete" &&
+          !turn.invalidated &&
+          turn.sourceTurnId === latestBaseDraft.id
+      ) ?? null
+    : null;
+  const latestVisualEnhancement = latestDialogueEnhancement
+    ? [...turns].reverse().find(
+        (turn) =>
+          turn.mode === "predef_lab_visual_pass" &&
+          turn.status === "complete" &&
+          !turn.invalidated &&
+          turn.sourceTurnId === latestDialogueEnhancement.id
+      ) ?? null
+    : null;
+  const visualEnhancementFailed = latestDialogueEnhancement
+    ? [...turns].reverse().some(
+        (turn) =>
+          turn.mode === "predef_lab_visual_pass" &&
+          turn.status === "failed" &&
+          !turn.invalidated &&
+          turn.sourceTurnId === latestDialogueEnhancement.id
+      )
+    : false;
   const visibleTurns = turns.filter((turn) => turn.stage === stage);
   const existingPredefForPlot =
     selectedPlot?.episodeNumber != null
@@ -542,6 +588,8 @@ export default function PredefinedLabStageWorkspace({
     retryTurnId,
     beatPlanOverride,
     dialogueDesignOverride,
+    draftOverride,
+    sourceTurnId,
     visibleStage,
     skipInputWarnings = false,
   }: {
@@ -551,6 +599,8 @@ export default function PredefinedLabStageWorkspace({
     retryTurnId?: string;
     beatPlanOverride?: string;
     dialogueDesignOverride?: string;
+    draftOverride?: string;
+    sourceTurnId?: string;
     visibleStage?: LabStage;
     skipInputWarnings?: boolean;
   }): Promise<LabTurn | null> {
@@ -578,6 +628,8 @@ export default function PredefinedLabStageWorkspace({
               retryTurnId,
               beatPlanOverride,
               dialogueDesignOverride,
+              draftOverride,
+              sourceTurnId,
               visibleStage,
               skipInputWarnings: true,
             });
@@ -590,7 +642,7 @@ export default function PredefinedLabStageWorkspace({
     const priorBeatPlan = beatPlanOverride ?? finalized.beats?.output ?? latestBeat?.output ?? "";
     const priorDialogueDesign =
       dialogueDesignOverride ?? finalized.dialogue?.output ?? latestDialogue?.output ?? "";
-    const priorDraft = latestDraft?.output ?? "";
+    const priorDraft = draftOverride ?? latestDraft?.output ?? "";
     const context = buildPredefinedLabContext({
       mode,
       selectedPredefs: activeSelectedPredefs,
@@ -629,7 +681,9 @@ export default function PredefinedLabStageWorkspace({
         : turnStage === "dialogue"
         ? "Dialogue Designer"
         : mode === "predef_lab_dialogue_pass"
-          ? "Dialogue Pass"
+          ? "Dialogue Enhancer"
+          : mode === "predef_lab_visual_pass"
+            ? "Visual Enhancer"
           : mode === "predef_lab_iterate"
           ? "Draft Reviser"
           : "Episode Writer";
@@ -659,6 +713,8 @@ export default function PredefinedLabStageWorkspace({
         status: "running",
         version: nextVersion(turnStage),
         createdAt: Date.now(),
+        sourceTurnId,
+        sourceDraft: priorDraft,
       };
       setTurns((prev) => [...prev, nextTurn]);
     }
@@ -696,6 +752,19 @@ export default function PredefinedLabStageWorkspace({
         throw new Error("No output returned from the model.");
       }
 
+      if (mode === "predef_lab_dialogue_pass") {
+        const validation = validateDialogueEnhancement(priorDraft, accumulated);
+        if (!validation.ok) {
+          throw new Error(`Dialogue enhancement failed validation: ${validation.errors.join(" ")}`);
+        }
+      }
+      if (mode === "predef_lab_visual_pass") {
+        const validation = validateVisualEnhancement(priorDraft, accumulated);
+        if (!validation.ok) {
+          throw new Error(`Visual enhancement failed validation: ${validation.errors.join(" ")}`);
+        }
+      }
+
       const originalTurn = retryTurnId ? turns.find((turn) => turn.id === retryTurnId) : null;
       const completedTurn: LabTurn = {
         id: turnId,
@@ -707,10 +776,20 @@ export default function PredefinedLabStageWorkspace({
         status: "complete",
         version: originalTurn?.version ?? nextVersion(turnStage),
         createdAt: originalTurn?.createdAt ?? Date.now(),
+        sourceTurnId: originalTurn?.sourceTurnId ?? sourceTurnId,
+        sourceDraft: originalTurn?.sourceDraft ?? priorDraft,
       };
       setTurns((prev) =>
         prev.map((turn) =>
-          turn.id === turnId ? { ...turn, status: "complete", output: accumulated } : turn
+          turn.id === turnId
+            ? {
+                ...turn,
+                status: "complete",
+                output: accumulated,
+                sourceTurnId: originalTurn?.sourceTurnId ?? sourceTurnId,
+                sourceDraft: originalTurn?.sourceDraft ?? priorDraft,
+              }
+            : turn
         )
       );
       clientTrace("predefined_lab.response", {
@@ -776,6 +855,45 @@ export default function PredefinedLabStageWorkspace({
           });
         }
       }
+      if (mode === "predef_lab_dialogue_pass" || mode === "predef_lab_visual_pass") {
+        try {
+          await fetch(`/api/documents/${documentId}/lineage-snapshots`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sourceSurface: "predefined_lab",
+              snapshotKind: "interim_generation",
+              enhancementStage: mode === "predef_lab_dialogue_pass" ? "dialogue" : "visual",
+              textRaw: accumulated,
+              episodeNumber: activeSelectedPlot.episodeNumber,
+              episodeTitle: cleanHeading(activeSelectedPlot.title),
+              labRunId: labRunIdRef.current,
+              labTurnId: turnId,
+              turnIndex: completedTurn.version,
+              targetPlotText: instruction,
+              targetPlotSectionUid: activeSelectedPlot.sectionUid,
+              writerInstruction: userInstruction,
+              modelId: "gemini-4-argon",
+              promptMode: mode,
+              selectedPreviousEpisodes: activeSelectedPredefs.map((episode) => ({
+                sectionUid: episode.sectionUid,
+                spineId: episode.spineId,
+                generationRunId: episode.generationRunId,
+                episodeNumber: episode.episodeNumber,
+                title: cleanHeading(episode.title),
+                chars: episode.content.length,
+              })),
+            }),
+          });
+        } catch (captureErr) {
+          clientTrace("predefined_lab.enhancement_capture_failed", {
+            documentId,
+            mode,
+            turnId,
+            message: captureErr instanceof Error ? captureErr.message : String(captureErr),
+          });
+        }
+      }
       return completedTurn;
     } catch (err) {
       const message = err instanceof Error ? err.message : "Predefined Lab failed";
@@ -802,6 +920,8 @@ export default function PredefinedLabStageWorkspace({
         version: originalTurn?.version ?? nextVersion(turnStage),
         error: message,
         createdAt: originalTurn?.createdAt ?? Date.now(),
+        sourceTurnId: originalTurn?.sourceTurnId ?? sourceTurnId,
+        sourceDraft: originalTurn?.sourceDraft ?? priorDraft,
       };
     } finally {
       setIsStreaming(false);
@@ -913,12 +1033,17 @@ export default function PredefinedLabStageWorkspace({
 
   async function retryTurn(turn: LabTurn) {
     await runWithLabPreflight(async () => {
-      await runTurn({
+      const retried = await runTurn({
         turnStage: turn.stage,
         mode: turn.mode,
         userInstruction: turn.userInstruction,
         retryTurnId: turn.id,
+        draftOverride: turn.sourceDraft,
+        sourceTurnId: turn.sourceTurnId,
       });
+      if (turn.mode === "predef_lab_dialogue_pass" && retried?.status === "complete") {
+        await runVisualEnhancer(retried);
+      }
     });
   }
 
@@ -931,6 +1056,11 @@ export default function PredefinedLabStageWorkspace({
         turnStage: turn.stage,
         mode: turn.mode,
         userInstruction: feedback || `Rerun ${turn.agentTitle} from the latest saved output and current context.`,
+        draftOverride:
+          turn.mode === "predef_lab_dialogue_pass" || turn.mode === "predef_lab_visual_pass"
+            ? turn.sourceDraft
+            : undefined,
+        sourceTurnId: turn.sourceTurnId,
       });
     });
   }
@@ -947,8 +1077,48 @@ export default function PredefinedLabStageWorkspace({
 
   function saveEditedTurn(turn: LabTurn) {
     const output = editingText;
+    if (turn.mode === "predef_lab_dialogue_pass" && turn.sourceDraft) {
+      const validation = validateDialogueEnhancement(turn.sourceDraft, output);
+      if (!validation.ok) {
+        setConfirmDialog({
+          title: "Dialogue edit cannot be saved",
+          body: validation.errors.join(" "),
+          confirmLabel: "Keep editing",
+          cancelLabel: "Cancel edit",
+          onConfirm: () => setConfirmDialog(null),
+          onCancel: () => {
+            setConfirmDialog(null);
+            cancelEditTurn();
+          },
+        });
+        return;
+      }
+    }
+    if (turn.mode === "predef_lab_visual_pass" && turn.sourceDraft) {
+      const validation = validateVisualEnhancement(turn.sourceDraft, output);
+      if (!validation.ok) {
+        setConfirmDialog({
+          title: "Visual edit cannot be saved",
+          body: validation.errors.join(" "),
+          confirmLabel: "Keep editing",
+          cancelLabel: "Cancel edit",
+          onConfirm: () => setConfirmDialog(null),
+          onCancel: () => {
+            setConfirmDialog(null);
+            cancelEditTurn();
+          },
+        });
+        return;
+      }
+    }
     setTurns((prev) =>
-      prev.map((item) => (item.id === turn.id ? { ...item, output } : item))
+      prev.map((item) => {
+        if (item.id === turn.id) return { ...item, output };
+        if (item.sourceTurnId === turn.id) return { ...item, invalidated: true };
+        const parent = prev.find((candidate) => candidate.id === item.sourceTurnId);
+        if (parent?.sourceTurnId === turn.id) return { ...item, invalidated: true };
+        return item;
+      })
     );
     setFinalized((prev) => {
       if (turn.stage === "beats" && prev.beats?.version === turn.version) {
@@ -998,6 +1168,58 @@ export default function PredefinedLabStageWorkspace({
         userInstruction: "Write episode draft from finalized key beats and approved dialogue design.",
         dialogueDesignOverride: finalizedDialogue.output,
       });
+    });
+  }
+
+  async function runVisualEnhancer(dialogueTurn: LabTurn) {
+    return runTurn({
+      turnStage: "draft",
+      mode: "predef_lab_visual_pass",
+      userInstruction: "Enhance visual performance while preserving every dialogue word, speaker, modality, and turn.",
+      draftOverride: dialogueTurn.output,
+      sourceTurnId: dialogueTurn.id,
+      visibleStage: "draft",
+      skipInputWarnings: true,
+    });
+  }
+
+  async function runDialogueEnhancer() {
+    if (!latestBaseDraft || isStreaming) return;
+    await runWithLabPreflight(async () => {
+      setComposerText("");
+      setTurns((prev) =>
+        prev.map((turn) =>
+          turn.stage === "draft" &&
+          (turn.mode === "predef_lab_dialogue_pass" || turn.mode === "predef_lab_visual_pass")
+            ? { ...turn, invalidated: true }
+            : turn
+        )
+      );
+      const dialogueTurn = await runTurn({
+        turnStage: "draft",
+        mode: "predef_lab_dialogue_pass",
+        userInstruction: "Enhance dialogue rhythm and human response without changing meaning, facts, knowledge, order, outcome, or ending.",
+        draftOverride: latestBaseDraft.output,
+        sourceTurnId: latestBaseDraft.id,
+        visibleStage: "draft",
+        skipInputWarnings: true,
+      });
+      if (!dialogueTurn || dialogueTurn.status !== "complete") return;
+      await runVisualEnhancer(dialogueTurn);
+    });
+  }
+
+  async function regenerateVisuals() {
+    if (!latestDialogueEnhancement || isStreaming) return;
+    await runWithLabPreflight(async () => {
+      setTurns((prev) =>
+        prev.map((turn) =>
+          turn.mode === "predef_lab_visual_pass" && turn.sourceTurnId === latestDialogueEnhancement.id
+            ? { ...turn, invalidated: true }
+            : turn
+        )
+      );
+      await runVisualEnhancer(latestDialogueEnhancement);
     });
   }
 
@@ -1064,6 +1286,7 @@ export default function PredefinedLabStageWorkspace({
   }
 
   function renderTurnBadge(turn: LabTurn) {
+    if (turn.invalidated) return "STALE";
     if (turn.status === "running") return "RUNNING";
     if (turn.status === "failed") return "FAILED";
     const latest = latestCompleteTurn(turns, turn.stage);
@@ -1329,7 +1552,9 @@ export default function PredefinedLabStageWorkspace({
 
             <article
               className={`rounded-lg border p-4 ${
-                turn.status === "failed"
+                turn.invalidated
+                  ? "border-border bg-muted/60"
+                  : turn.status === "failed"
                   ? "border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/30"
                   : "border-emerald-200 bg-card dark:border-emerald-900"
               }`}
@@ -1339,7 +1564,9 @@ export default function PredefinedLabStageWorkspace({
                   <h2 className="text-sm font-semibold text-foreground">{turn.agentTitle}</h2>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      turn.status === "failed"
+                      turn.invalidated
+                        ? "bg-muted text-muted-foreground"
+                        : turn.status === "failed"
                         ? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-200"
                         : turn.status === "running"
                           ? "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-200"
@@ -1500,8 +1727,8 @@ export default function PredefinedLabStageWorkspace({
         detail: "Dialogue design is done. The episode draft is being generated.",
       },
       complete: {
-        title: "First draft ready.",
-        detail: "Auto-run completed. Review the draft below.",
+        title: "Base draft ready.",
+        detail: "Review it, then press Dialogue Enhancer to run dialogue and visual enhancement.",
       },
       failed: {
         title: "Auto-run stopped.",
@@ -1635,6 +1862,25 @@ export default function PredefinedLabStageWorkspace({
                 </>
               ) : (
                 <>
+                  <button
+                    type="button"
+                    disabled={!latestBaseDraft || isStreaming}
+                    onClick={() => void runDialogueEnhancer()}
+                    title="Runs Dialogue Enhance and Visual Enhance with Gemini 4 Argon"
+                    className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    Dialogue Enhancer
+                  </button>
+                  {visualEnhancementFailed && latestDialogueEnhancement && !latestVisualEnhancement && (
+                    <button
+                      type="button"
+                      disabled={isStreaming}
+                      onClick={() => void regenerateVisuals()}
+                      className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
+                    >
+                      Regenerate Visuals
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={isStreaming}

@@ -5,6 +5,7 @@ import { documents } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import {
   createPredefinedBulkRun,
+  createPredefinedBulkEnhancementRun,
   getLatestPredefinedBulkRun,
   PredefinedBulkError,
 } from "@/lib/predefined-bulk/service";
@@ -44,7 +45,28 @@ export async function POST(
   if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id } = await params;
   if (!(await ownedDocument(id, session.user.id))) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  const body = await req.json().catch(() => ({})) as { modelId?: unknown; thinking?: unknown; planHash?: unknown };
+  const body = await req.json().catch(() => ({})) as {
+    runKind?: unknown;
+    sourceRunId?: unknown;
+    modelId?: unknown;
+    thinking?: unknown;
+    planHash?: unknown;
+  };
+  if (body.runKind === "enhance") {
+    if (typeof body.sourceRunId !== "string" || !body.sourceRunId) {
+      return NextResponse.json({ error: "sourceRunId is required for bulk enhancement." }, { status: 400 });
+    }
+    try {
+      const run = await createPredefinedBulkEnhancementRun({
+        documentId: id,
+        userId: session.user.id,
+        sourceRunId: body.sourceRunId,
+      });
+      return NextResponse.json({ run }, { status: 202 });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  }
   if (typeof body.modelId !== "string" || !body.modelId || typeof body.planHash !== "string" || !body.planHash) {
     return NextResponse.json({ error: "modelId and planHash are required." }, { status: 400 });
   }

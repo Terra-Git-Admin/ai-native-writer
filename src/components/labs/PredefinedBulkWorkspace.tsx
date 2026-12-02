@@ -13,7 +13,7 @@ import {
 
 type RunStatus = "pending" | "running" | "paused" | "completed" | "cancelled";
 type ItemStatus = "pending" | "running" | "completed" | "failed" | "skipped" | "cancelled";
-type ItemStage = "pending" | "beats" | "dialogue" | "draft" | "save" | "complete";
+type ItemStage = "pending" | "beats" | "dialogue" | "draft" | "dialogue_enhance" | "visual_enhance" | "save" | "complete";
 
 interface PreviewEpisode {
   episodeNumber: number;
@@ -30,6 +30,8 @@ interface PreviewPayload {
 
 export interface PredefinedBulkRunSummary {
   id: string;
+  runKind: "generate" | "enhance";
+  sourceRunId: string | null;
   status: RunStatus;
   totalItems: number;
   completedItems: number;
@@ -73,6 +75,8 @@ function stageLabel(stage: ItemStage): string {
   if (stage === "beats") return "Building beats";
   if (stage === "dialogue") return "Designing dialogue";
   if (stage === "draft") return "Writing draft";
+  if (stage === "dialogue_enhance") return "Enhancing dialogue";
+  if (stage === "visual_enhance") return "Enhancing visuals";
   if (stage === "save") return "Saving episode";
   if (stage === "complete") return "Complete";
   return "Waiting";
@@ -135,9 +139,11 @@ export default function PredefinedBulkWorkspace({
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmStart, setConfirmStart] = useState(false);
+  const [confirmEnhance, setConfirmEnhance] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const lastSavedCountRef = useRef(0);
+  const lastRunIdRef = useRef<string | null>(null);
 
   const loadPreview = useCallback(async () => {
     const response = await fetch(`/api/documents/${documentId}/predefined-bulk-runs/preview`, { cache: "no-store" });
@@ -151,6 +157,10 @@ export default function PredefinedBulkWorkspace({
     const body = await response.json().catch(() => ({})) as { run?: BulkRun | null; error?: string };
     if (!response.ok) throw new Error(body.error || "Could not load bulk progress.");
     const nextRun = body.run ?? null;
+    if (nextRun?.id !== lastRunIdRef.current) {
+      lastRunIdRef.current = nextRun?.id ?? null;
+      lastSavedCountRef.current = 0;
+    }
     setRun(nextRun);
     onRunStateChange(nextRun);
     if (nextRun && nextRun.completedItems > lastSavedCountRef.current) {
@@ -185,20 +195,22 @@ export default function PredefinedBulkWorkspace({
   }, [loadLatest, run]);
 
   useEffect(() => {
-    if (!confirmStart && !confirmStop) triggerRef.current?.focus();
-  }, [confirmStart, confirmStop]);
+    if (!confirmStart && !confirmEnhance && !confirmStop) triggerRef.current?.focus();
+  }, [confirmStart, confirmEnhance, confirmStop]);
 
   const finished = (run?.completedItems ?? 0) + (run?.skippedItems ?? 0);
   const progress = run?.totalItems ? Math.min(1, finished / run.totalItems) : 0;
   const currentItem = run?.items.find((item) => item.status === "running" || item.status === "failed") ?? null;
   const statusAnnouncement = run
     ? run.status === "completed"
-      ? `${run.completedItems} episodes saved. Bulk generation complete.`
+      ? run.runKind === "enhance"
+        ? `${run.completedItems} episodes enhanced. Bulk enhancement complete.`
+        : `${run.completedItems} episodes saved. Bulk generation complete.`
       : run.status === "paused"
-        ? `Bulk generation paused at Episode ${run.currentEpisode ?? "unknown"}.`
+        ? `Bulk ${run.runKind === "enhance" ? "enhancement" : "generation"} paused at Episode ${run.currentEpisode ?? "unknown"}.`
         : run.status === "cancelled"
           ? `Bulk generation stopped. ${run.completedItems} episodes were saved.`
-          : `Episode ${run.currentEpisode ?? "pending"}. ${currentItem ? stageLabel(currentItem.currentStage) : "Preparing generation"}.`
+          : `Episode ${run.currentEpisode ?? "pending"}. ${currentItem ? stageLabel(currentItem.currentStage) : run.runKind === "enhance" ? "Preparing enhancement" : "Preparing generation"}.`
     : "";
 
   async function startRun() {
@@ -227,6 +239,30 @@ export default function PredefinedBulkWorkspace({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not start Bulk Generate.");
       setConfirmStart(false);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function startEnhancement() {
+    if (!run || run.runKind !== "generate" || run.status !== "completed") return;
+    setWorking(true);
+    setError(null);
+    try {
+      if (!(await onPrepareStart())) throw new Error("Save the latest document changes before enhancing generated episodes.");
+      const response = await fetch(`/api/documents/${documentId}/predefined-bulk-runs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ runKind: "enhance", sourceRunId: run.id }),
+      });
+      const body = await response.json().catch(() => ({})) as { run?: BulkRun; error?: string };
+      if (!response.ok || !body.run) throw new Error(body.error || "Could not start bulk enhancement.");
+      setRun(body.run);
+      onRunStateChange(body.run);
+      setConfirmEnhance(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not start bulk enhancement.");
+      setConfirmEnhance(false);
     } finally {
       setWorking(false);
     }
@@ -263,10 +299,26 @@ export default function PredefinedBulkWorkspace({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-sm font-semibold text-foreground">
-                {run.status === "completed" ? `${run.completedItems} episodes saved` : run.status === "cancelled" ? "Bulk generation stopped" : run.status === "paused" ? `Paused at Episode ${run.currentEpisode ?? "—"}` : `Generating Episode ${run.currentEpisode ?? "—"}`}
+                {run.status === "completed"
+                  ? `${run.completedItems} episodes ${run.runKind === "enhance" ? "enhanced" : "saved"}`
+                  : run.status === "cancelled"
+                    ? `Bulk ${run.runKind === "enhance" ? "enhancement" : "generation"} stopped`
+                    : run.status === "paused"
+                      ? `Paused at Episode ${run.currentEpisode ?? "—"}`
+                      : `${run.runKind === "enhance" ? "Enhancing" : "Generating"} Episode ${run.currentEpisode ?? "—"}`}
               </p>
               <p className="mt-1 text-sm leading-6 text-muted-foreground">
-                {run.status === "paused" ? run.failureReason : run.status === "completed" ? "Every eligible plot now has a saved predefined draft." : run.status === "cancelled" ? `${run.completedItems} completed episode${run.completedItems === 1 ? " is" : "s are"} safe in Predefined Episodes.` : currentItem ? stageLabel(currentItem.currentStage) : "Preparing the next episode."}
+                {run.status === "paused"
+                  ? run.failureReason
+                  : run.status === "completed"
+                    ? run.runKind === "enhance"
+                      ? "Dialogue and visual enhancement completed with the original drafts retained in version history."
+                      : "Every eligible plot now has a saved predefined base draft."
+                    : run.status === "cancelled"
+                      ? `${run.completedItems} completed episode${run.completedItems === 1 ? " is" : "s are"} safe in Predefined Episodes.`
+                      : currentItem
+                        ? stageLabel(currentItem.currentStage)
+                        : `Preparing the next ${run.runKind === "enhance" ? "enhancement" : "episode"}.`}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -281,9 +333,22 @@ export default function PredefinedBulkWorkspace({
                 </button>
               )}
               {run.status === "completed" && (
-                <button type="button" onClick={onReviewEpisodes} className="inline-flex min-h-11 items-center rounded-md bg-emerald-600 px-4 text-sm font-medium text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
-                  Review Predefined Episodes
-                </button>
+                <>
+                  {run.runKind === "generate" && run.completedItems > 0 && (
+                    <button
+                      ref={triggerRef}
+                      type="button"
+                      disabled={working}
+                      onClick={() => setConfirmEnhance(true)}
+                      className="inline-flex min-h-11 items-center rounded-md bg-emerald-600 px-4 text-sm font-medium text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-50"
+                    >
+                      Enhance generated episodes
+                    </button>
+                  )}
+                  <button type="button" onClick={onReviewEpisodes} className="inline-flex min-h-11 items-center rounded-md border border-border px-4 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+                    Review Predefined Episodes
+                  </button>
+                </>
               )}
               {run.status === "cancelled" && (
                 <button type="button" onClick={() => { setRun(null); onRunStateChange(null); void loadPreview(); }} className="inline-flex min-h-11 items-center rounded-md border border-border px-4 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
@@ -317,14 +382,24 @@ export default function PredefinedBulkWorkspace({
                   <span className="shrink-0 text-xs font-medium text-muted-foreground">{statusLabel(item)}</span>
                 </div>
                 {expanded && (
-                  <div className="ml-8 mt-3 grid grid-cols-4 gap-1 text-center text-[11px] text-muted-foreground" aria-label={`Episode ${item.episodeNumber} stages`}>
-                    {(["beats", "dialogue", "draft", "save"] as ItemStage[]).map((stage) => {
-                      const order = ["beats", "dialogue", "draft", "save"];
+                  <div className={`ml-8 mt-3 grid gap-1 text-center text-[11px] text-muted-foreground ${run.runKind === "enhance" ? "grid-cols-3" : "grid-cols-4"}`} aria-label={`Episode ${item.episodeNumber} stages`}>
+                    {(run.runKind === "enhance"
+                      ? (["dialogue_enhance", "visual_enhance", "save"] as ItemStage[])
+                      : (["beats", "dialogue", "draft", "save"] as ItemStage[])
+                    ).map((stage) => {
+                      const order: ItemStage[] = run.runKind === "enhance"
+                        ? ["dialogue_enhance", "visual_enhance", "save"]
+                        : ["beats", "dialogue", "draft", "save"];
                       const activeIndex = order.indexOf(item.currentStage);
                       const stageIndex = order.indexOf(stage);
                       const done = item.status === "completed" || item.status === "skipped" || activeIndex > stageIndex;
                       const active = activeIndex === stageIndex;
-                      return <span key={stage} className={`rounded px-1 py-1 ${done ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" : active ? "bg-cyan-100 text-cyan-800 dark:bg-cyan-950 dark:text-cyan-200" : "bg-muted"}`}>{stage === "dialogue" ? "Dialogue" : stage.charAt(0).toUpperCase() + stage.slice(1)}</span>;
+                      const label = stage === "dialogue" || stage === "dialogue_enhance"
+                        ? "Dialogue"
+                        : stage === "visual_enhance"
+                          ? "Visuals"
+                          : stage.charAt(0).toUpperCase() + stage.slice(1);
+                      return <span key={stage} className={`rounded px-1 py-1 ${done ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" : active ? "bg-cyan-100 text-cyan-800 dark:bg-cyan-950 dark:text-cyan-200" : "bg-muted"}`}>{label}</span>;
                     })}
                   </div>
                 )}
@@ -333,6 +408,27 @@ export default function PredefinedBulkWorkspace({
             );
           })}
         </section>
+
+        {confirmEnhance && run.runKind === "generate" && run.status === "completed" && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-4" role="dialog" aria-modal="true" aria-labelledby="bulk-enhance-title" onKeyDown={(event) => trapDialogFocus(event, () => setConfirmEnhance(false))}>
+            <section className="w-full max-w-lg rounded-lg border border-border bg-card p-5 shadow-2xl">
+              <h2 id="bulk-enhance-title" className="text-base font-semibold text-foreground">Enhance {run.completedItems} generated episode{run.completedItems === 1 ? "" : "s"}?</h2>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                This starts {run.completedItems * 2} paid Gemini 4 Argon calls: Dialogue Enhance and then Visual Enhance for each episode. A saved base draft is replaced only after both passes validate.
+              </p>
+              <dl className="mt-4 grid gap-3 rounded-md bg-muted p-3 text-sm @md:grid-cols-2">
+                <div><dt className="text-muted-foreground">Model</dt><dd className="mt-1 font-medium text-foreground">Gemini 4 Argon · high thinking</dd></div>
+                <div><dt className="text-muted-foreground">Run order</dt><dd className="mt-1 font-medium text-foreground">Sequential</dd></div>
+                <div><dt className="text-muted-foreground">On failure</dt><dd className="mt-1 font-medium text-foreground">Pause and preserve base</dd></div>
+                <div><dt className="text-muted-foreground">Writer edits</dt><dd className="mt-1 font-medium text-foreground">Never overwritten</dd></div>
+              </dl>
+              <div className="mt-5 flex flex-wrap justify-end gap-2">
+                <button type="button" autoFocus disabled={working} onClick={() => setConfirmEnhance(false)} className="min-h-11 rounded-md border border-border px-4 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">Cancel</button>
+                <button type="button" disabled={working} onClick={() => void startEnhancement()} className="min-h-11 rounded-md bg-emerald-600 px-4 text-sm font-medium text-white hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-50">{working ? "Starting…" : "Enhance episodes"}</button>
+              </div>
+            </section>
+          </div>
+        )}
 
         {confirmStop && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-4" role="dialog" aria-modal="true" aria-labelledby="bulk-stop-title" onKeyDown={(event) => trapDialogFocus(event, () => setConfirmStop(false))}>

@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { documents, predefinedBulkRuns, prompts } from "@/lib/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
-import { getAIModel } from "@/lib/ai/providers";
+import { getAIModel, getLatestGeminiModel } from "@/lib/ai/providers";
 import { logTrace } from "@/lib/saveTrace";
 import {
   EDIT_SYSTEM_PROMPT,
@@ -23,6 +23,7 @@ import {
   PREDEFINED_LAB_DRAFT_PROMPT,
   PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT,
   PREDEFINED_LAB_DIALOGUE_PASS_PROMPT,
+  PREDEFINED_LAB_VISUAL_PASS_PROMPT,
   PREDEFINED_LAB_ITERATE_PROMPT,
   AD_LAB_BEATS_PROMPT,
   AD_LAB_DIALOGUE_DESIGN_PROMPT,
@@ -60,7 +61,7 @@ type Mode =
   | "edit" | "draft" | "feedback" | "format" | "chat"
   | "pipe_world_state" | "pipe_beat_gen" | "pipe_causality" | "pipe_plot_synth"
   | "pipe_continuation_state" | "pipe_continuation_beats" | "pipe_continuation_logic" | "pipe_continuation_synth"
-  | "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft" | "predef_lab_iterate" | "predef_lab_dialogue_pass"
+  | "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft" | "predef_lab_iterate" | "predef_lab_dialogue_pass" | "predef_lab_visual_pass"
   | "ad_lab_beats" | "ad_lab_dialogue_design" | "ad_lab_draft" | "ad_lab_iterate" | "ad_lab_dialogue_pass"
   | "plot_lab_chat" | "plot_lab_source_soul_scan" | "plot_lab_character_analyst" | "plot_lab_continuity_audit"
   | "plot_lab_paywall_architect" | "plot_lab_premise_bridge" | "plot_lab_universe_builder" | "plot_lab_runway_sketch"
@@ -85,6 +86,7 @@ const FALLBACK_PROMPTS: Record<Mode, string> = {
   predef_lab_draft: PREDEFINED_LAB_DRAFT_PROMPT,
   predef_lab_iterate: PREDEFINED_LAB_ITERATE_PROMPT,
   predef_lab_dialogue_pass: PREDEFINED_LAB_DIALOGUE_PASS_PROMPT,
+  predef_lab_visual_pass: PREDEFINED_LAB_VISUAL_PASS_PROMPT,
   ad_lab_beats: AD_LAB_BEATS_PROMPT,
   ad_lab_dialogue_design: AD_LAB_DIALOGUE_DESIGN_PROMPT,
   ad_lab_draft: AD_LAB_DRAFT_PROMPT,
@@ -120,6 +122,7 @@ const VALID_MODES: ReadonlySet<string> = new Set<Mode>([
   "predef_lab_draft",
   "predef_lab_iterate",
   "predef_lab_dialogue_pass",
+  "predef_lab_visual_pass",
   "ad_lab_beats",
   "ad_lab_dialogue_design",
   "ad_lab_draft",
@@ -143,15 +146,19 @@ const ADMIN_ONLY_MODES: ReadonlySet<Mode> = new Set<Mode>([
   "pipe_continuation_logic",
   "pipe_continuation_synth",
 ]);
-const PREDEFINED_LAB_DIALOGUE_MODES: ReadonlySet<Mode> = new Set<Mode>([
+const PREDEFINED_LAB_FORCED_GEMINI_31_MODES: ReadonlySet<Mode> = new Set<Mode>([
   "predef_lab_dialogue_design",
+]);
+const PREDEFINED_LAB_ENHANCER_MODES: ReadonlySet<Mode> = new Set<Mode>([
   "predef_lab_dialogue_pass",
+  "predef_lab_visual_pass",
 ]);
 const PREDEFINED_LAB_PERFORMANCE_GUIDE_MODES: ReadonlySet<Mode> = new Set<Mode>([
   "predef_lab_dialogue_design",
   "predef_lab_draft",
   "predef_lab_iterate",
   "predef_lab_dialogue_pass",
+  "predef_lab_visual_pass",
 ]);
 const PLOT_LAB_MODES: ReadonlySet<Mode> = new Set<Mode>([
   "plot_lab_chat",
@@ -286,15 +293,15 @@ export async function POST(req: Request) {
       ? await getActivePredefinedLabDialogueGuide()
       : "";
   const dialogueReferencePack =
-    safeMode === "predef_lab_dialogue_design"
+    safeMode === "predef_lab_dialogue_design" || safeMode === "predef_lab_dialogue_pass"
       ? await getActivePredefinedLabDialogueReferencePack()
       : "";
   const systemPrompt =
     safeMode === "predef_lab_dialogue_design"
       ? baseSystemPrompt
       : safeMode === "predef_lab_dialogue_pass"
-      ? `${baseSystemPrompt}\n\n## Dialogue Quality Guide\n${dialogueGuide}`
-      : safeMode === "predef_lab_draft" || safeMode === "predef_lab_iterate"
+      ? `${baseSystemPrompt}\n\n## Dialogue Quality Guide\n${dialogueGuide}\n\n## Dialogue Reference Pack\n${dialogueReferencePack}`
+    : safeMode === "predef_lab_draft" || safeMode === "predef_lab_iterate" || safeMode === "predef_lab_visual_pass"
       ? `${baseSystemPrompt}\n\n## Final-Export Performance Guide\n${dialogueGuide}`
       : baseSystemPrompt;
   const preparedMessages =
@@ -316,13 +323,14 @@ export async function POST(req: Request) {
 
   try {
     const requestedModelId =
-      PREDEFINED_LAB_DIALOGUE_MODES.has(safeMode)
+      PREDEFINED_LAB_ENHANCER_MODES.has(safeMode)
+        ? "gemini-4-argon"
+        : PREDEFINED_LAB_FORCED_GEMINI_31_MODES.has(safeMode)
         ? "gemini-3.1-pro-preview"
         : modelId || "claude-sonnet-4-20250514";
-    const model = await getAIModel(
-      requestedModelId,
-      true
-    );
+    const model = PREDEFINED_LAB_ENHANCER_MODES.has(safeMode)
+      ? await getLatestGeminiModel()
+      : await getAIModel(requestedModelId, true);
     logTrace("ai.edit.model_resolved", {
       mode: safeMode,
       orientation,
@@ -330,7 +338,10 @@ export async function POST(req: Request) {
         orientation === "landscape" ? CONTENT_PROFILE_CONTRACT_VERSION : null,
       requestedModelId: modelId || null,
       modelId: requestedModelId,
-      forcedProvider: PREDEFINED_LAB_DIALOGUE_MODES.has(safeMode) ? "google" : null,
+      forcedProvider:
+        PREDEFINED_LAB_ENHANCER_MODES.has(safeMode) || PREDEFINED_LAB_FORCED_GEMINI_31_MODES.has(safeMode)
+          ? "google"
+          : null,
     });
 
     const streamOptions: Parameters<typeof streamText>[0] = {
@@ -340,10 +351,12 @@ export async function POST(req: Request) {
         role: m.role as "user" | "assistant",
         content: m.content,
       })),
-      providerOptions: {
-        anthropic: { thinking: { type: "enabled", budgetTokens: 10000 } },
-        google: { thinkingConfig: { thinkingBudget: 10000 } },
-      },
+      providerOptions: PREDEFINED_LAB_ENHANCER_MODES.has(safeMode)
+        ? { google: { thinkingConfig: { thinkingLevel: "high" } } }
+        : {
+            anthropic: { thinking: { type: "enabled", budgetTokens: 10000 } },
+            google: { thinkingConfig: { thinkingBudget: 10000 } },
+          },
     };
 
     const result = streamText(streamOptions);

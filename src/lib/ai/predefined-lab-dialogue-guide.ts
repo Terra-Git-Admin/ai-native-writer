@@ -5,10 +5,11 @@ import { prompts } from "@/lib/db/schema";
 export const PREDEFINED_LAB_DIALOGUE_GUIDE_PROMPT_ID = "predefined_lab_dialogue_quality_guide";
 export const PREDEFINED_LAB_DIALOGUE_REFERENCE_PACK_PROMPT_ID = "predefined_lab_dialogue_reference_pack";
 
-// Predefined Lab Dialogue Quality Guide v1.1
+// Predefined Lab Dialogue Quality Guide v1.2
 // Changelog:
+// - 2026-12-02: Add corpus-grounded rhythm, information-flow, and active-response calibration from 116 accepted final exports.
 // - 2026-11-27: Ground dialogue in active business, listener response, and human imperfection learned from 56 plot-to-first-to-final lineage triples.
-export const DEFAULT_PREDEFINED_LAB_DIALOGUE_GUIDE = `Predefined Lab Dialogue Quality Guide v1.1. Use this as hidden dialogue craft calibration, not visible output.
+export const DEFAULT_PREDEFINED_LAB_DIALOGUE_GUIDE = `Predefined Lab Dialogue Quality Guide v1.2. Use this as hidden dialogue craft calibration, not visible output.
 
 Good microdrama dialogue is compressed, playable, and pressure-bearing.
 
@@ -28,6 +29,8 @@ Prioritize:
 - specificity fidelity: never invent or concretize names, amounts, currencies, dates, deadlines, appointments, messages, addresses, or written labels that the source leaves vague
 - placeholder discipline: never emit [amount], [name], [sum], or another planning token; phrase the source's vagueness naturally without filling the missing fact
 - identity through behavior, speech rhythm, restraint, status, and what the character refuses to say
+- the best conversation shape for the relationship pressure, information reveal or withholding, question/answer path, and ending power turn; never default mechanically to A-B-A-B
+- active waiting and listening: continuing a task, monitoring, suppressing, protecting, avoiding, repositioning, or deliberately holding still
 
 Avoid:
 - generic greetings and repeated reactions
@@ -41,12 +44,21 @@ Avoid:
 - props or screen text that smuggle in a new appointment, deadline, amount, message, or factual event
 - copying character voice, premise, or scene pattern from external reference material`;
 
-// Predefined Lab Dialogue Reference Pack v1.1
+// Predefined Lab Dialogue Reference Pack v1.2
 // Changelog:
+// - 2026-12-02: Replace the earlier 56-pair calibration with structural findings from 116 accepted final episodes across Cafe, Ring, Prince, Lift Episodes 1-15, and Nurse.
 // - 2026-11-27: Make editor-final exports the primary taste source and encode observed plot-to-performance transformations.
-export const DEFAULT_PREDEFINED_LAB_DIALOGUE_REFERENCE_PACK = `Predefined Lab Dialogue Reference Pack v1.1. Use this as hidden craft calibration, not story context.
+export const DEFAULT_PREDEFINED_LAB_DIALOGUE_REFERENCE_PACK = `Predefined Lab Dialogue Reference Pack v1.2. Use this as hidden craft calibration, not story context.
 
-Primary calibration: 56 paired first-generation and editor-final episodes from Florist, Prince, Lift, and Vampire Camera. The recurring editorial move is not uniformly shorter or longer dialogue. It is dialogue made more embodied, relational, interruptible, and responsive to visible behavior. Never copy names, premises, settings, relationships, exact lines, or plot situations.
+Primary calibration: 116 accepted final episodes from Cafe, Ring, Prince, Lift Episodes 1-15, and Nurse, containing 1,494 spoken/V.O. turns and 1,508 visuals. The recurring move is not uniformly shorter or longer dialogue. It is dialogue made more embodied, relational, interruptible, and responsive to visible behavior. Never copy names, premises, settings, relationships, exact lines, or plot situations.
+
+Structural findings, not quotas:
+- Simple A-B-A-B represents only 29% of four-turn windows.
+- Same-speaker continuation occurs in 24.3% of observed windows.
+- 14.2% of questions are followed by the questioner continuing rather than receiving an immediate answer.
+- 45.1% of questions place a visual response before the next spoken turn.
+- Useful exchange families include direct volley, hold-and-deepen, embodied delayed answer, press-through-silence, action substitution, event reroute, third-party braid, and exit/cutoff.
+- Useful visual functions include existing task, pressure-bearing prop, spatial tactic, involuntary reception, attention transfer, self-regulation, consequence in motion, and active stillness.
 
 Observed final-export transformations:
 - A neutral setup becomes active business already underway; the arriving character interrupts life rather than starting the scene.

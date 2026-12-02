@@ -5,7 +5,8 @@ export type PredefinedLabMode =
   | "predef_lab_dialogue_design"
   | "predef_lab_draft"
   | "predef_lab_iterate"
-  | "predef_lab_dialogue_pass";
+  | "predef_lab_dialogue_pass"
+  | "predef_lab_visual_pass";
 
 export interface PredefinedLabContextEpisode {
   content: string;
