@@ -13,10 +13,10 @@ export interface PredefinedLabContextEpisode {
 }
 
 export const DEFAULT_DIALOGUE_DESIGN_INSTRUCTION =
-  "Build a source-bound dialogue plan from the finalized key beats and editable prompt source. Preserve the prompt facts and order; do not add new characters, questions, conflicts, or scene events.";
+  "Build a source-bound dialogue plan from the finalized key beats and editable prompt source. Preserve the prompt facts and order; plan reciprocal participation and source-responsive dialogue density without adding new characters, conflicts, revelations, or scene events.";
 
 const PORTRAIT_PROMPT_BOX_INSTRUCTION =
-  "Convert the selected plot into an approximately 1-1.5 minute playable microdrama episode. Preserve its causal events, character knowledge, relationships, order, and ending. Begin every scene already in motion. Use clear location geography, active character business, expressive blocking, setting-native props, stimulus-linked microexpressions, and emotionally responsive dialogue. Dialogue count is secondary to natural rhythm and complete emotional beats; the episode may extend slightly when a meaningful reaction or exchange needs room.";
+  "Convert the selected plot into an approximately 1-1.5 minute playable microdrama episode. Preserve its causal events, character knowledge, relationships, order, and ending. Begin every scene already in motion. Use clear location geography, active character business, expressive blocking, setting-native props, stimulus-linked microexpressions, and emotionally responsive dialogue. Match dialogue density to whether the episode is dialogue-led, mixed, or action-led. Do not collapse a plot-specified conversation, argument, confrontation, or revelation into one character speaking at length while the other contributes only a token response. The episode may extend slightly when a meaningful reaction or exchange needs room.";
 
 const LANDSCAPE_PROMPT_BOX_INSTRUCTION =
   "Write this approximately 2-minute story milestone in the established landscape format. Follow the selected plot faithfully and move the chapter forward through cinematic action, spatially clear staging, environment, dialogue, and internal voice where useful. Escalate toward the chapter's eventual monetization cliffhanger without forcing this milestone to end on its own cliffhanger.";
