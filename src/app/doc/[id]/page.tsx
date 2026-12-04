@@ -1068,9 +1068,6 @@ export default function DocumentPage() {
           {doc.isOwner && (
             <SmartMicNotes
               documentId={doc.id}
-              activeTabId={activeTab?.id}
-              activeTabType={activeTab?.type}
-              activeTabTitle={activeTab?.title}
             />
           )}
           {doc.isOwner && (aiModels.length > 0 || (predefinedLabOpen && labKind === "ad")) && (

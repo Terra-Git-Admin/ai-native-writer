@@ -59,21 +59,10 @@ export async function POST(
   }
   const targetCatalog = await buildStoryVoiceTargets(id);
 
-  const active = body.activeTab;
-  const activeTab = active && typeof active === "object"
-    ? {
-        id: String((active as Record<string, unknown>).id ?? ""),
-        type: String((active as Record<string, unknown>).type ?? ""),
-        title: String((active as Record<string, unknown>).title ?? ""),
-      }
-    : null;
-  const selection = typeof body.selectionHint === "string" && body.selectionHint.trim()
-    ? { text: body.selectionHint.trim().slice(0, 2_000) }
-    : null;
   const input: VoiceContextAnalyzerInput = {
     selectedContext,
-    activeTab,
-    activeSelection: selection,
+    activeTab: null,
+    activeSelection: null,
     currentMacroMemory: "",
     currentLivingBrief: "",
     targetCatalog,

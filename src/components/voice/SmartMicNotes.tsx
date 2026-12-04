@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Clock3, Download, FileText, LoaderCircle, Mic, Pause, RotateCcw, Sparkles, Square, Trash2, X } from "lucide-react";
+import { Clock3, Download, FileText, LoaderCircle, Mic, Pause, RotateCcw, Sparkles, Square, Trash2, X } from "lucide-react";
 
 type VoiceContext = "story_context";
 type CapturePhase = "idle" | "choosing" | "recording" | "recorded" | "review";
@@ -34,15 +34,6 @@ type TranscriptAnalysis = {
   outOfContext: Array<{ statement: string; suggestedContext: VoiceContext }>;
 };
 
-function contentHash(value: string | null | undefined) {
-  if (!value) return "0";
-  let hash = 5381;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = ((hash << 5) + hash + value.charCodeAt(index)) | 0;
-  }
-  return (hash >>> 0).toString(36);
-}
-
 const CONTEXTS: Array<{ id: VoiceContext; label: string; help: string; available: boolean }> = [
   { id: "story_context", label: "Story Summary", help: "Sort useful notes into Summary, Characters, and Locations", available: true },
 ];
@@ -52,16 +43,32 @@ function formatTime(seconds: number) {
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+function editableProposalText(taggedText: string) {
+  return taggedText.replace(/^\[(?:H[1-6]|P|UL|OL)\]\s*/gm, "");
+}
+
+function retagEditedProposal(original: string, edited: string) {
+  const originalTags = original
+    .split(/\r?\n/)
+    .filter((line) => line.trim())
+    .map((line) => line.match(/^\[(H[1-6]|P|UL|OL)\]/i)?.[0]?.toUpperCase() ?? "[P]");
+  let contentLine = 0;
+  return edited
+    .split(/\r?\n/)
+    .map((line) => {
+      const text = line.trim();
+      if (!text) return "";
+      const tag = originalTags[contentLine] ?? "[P]";
+      contentLine += 1;
+      return `${tag} ${text}`;
+    })
+    .join("\n");
+}
+
 export default function SmartMicNotes({
   documentId,
-  activeTabId,
-  activeTabType,
-  activeTabTitle,
 }: {
   documentId: string;
-  activeTabId?: string;
-  activeTabType?: string;
-  activeTabTitle?: string;
 }) {
   const [phase, setPhase] = useState<CapturePhase>("idle");
   const [context, setContext] = useState<VoiceContext>("story_context");
@@ -70,12 +77,10 @@ export default function SmartMicNotes({
   const [error, setError] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [transcript, setTranscript] = useState("");
-  const [selectionHint, setSelectionHint] = useState("");
   const [processing, setProcessing] = useState<ProcessingState>("idle");
   const [analysisState, setAnalysisState] = useState<AnalysisState>("idle");
   const [analysis, setAnalysis] = useState<TranscriptAnalysis | null>(null);
   const [analysisTargets, setAnalysisTargets] = useState<AnalysisTarget[]>([]);
-  const [appliedChanges, setAppliedChanges] = useState<Set<string>>(new Set());
   const [applyState, setApplyState] = useState<ApplyState>("idle");
   const [savedTakeId, setSavedTakeId] = useState<string | null>(null);
   const [history, setHistory] = useState<SavedTake[]>([]);
@@ -104,18 +109,12 @@ export default function SmartMicNotes({
   );
   const groupedChanges = useMemo(
     () => analysisTargets.flatMap((target) => {
-      const changes = (analysis?.changes ?? []).filter((change) => change.targetRef === target.targetRef);
+      const changes = (analysis?.changes ?? [])
+        .map((change, changeIndex) => ({ change, changeIndex }))
+        .filter(({ change }) => change.targetRef === target.targetRef);
       return changes.length > 0 ? [{ target, changes }] : [];
     }),
     [analysis, analysisTargets]
-  );
-  const unresolvedChanges = useMemo(
-    () => (analysis?.changes ?? []).filter((change) => !change.targetRef),
-    [analysis]
-  );
-  const readyTargetCount = useMemo(
-    () => new Set(readyChanges.map((change) => change.targetRef)).size,
-    [readyChanges]
   );
 
   useEffect(() => {
@@ -139,7 +138,6 @@ export default function SmartMicNotes({
     setAnalysisState("idle");
     setAnalysis(null);
     setAnalysisTargets([]);
-    setAppliedChanges(new Set());
     setApplyState("idle");
     setError(null);
 
@@ -194,7 +192,6 @@ export default function SmartMicNotes({
     setAnalysisState("analyzing");
     setAnalysis(null);
     setAnalysisTargets([]);
-    setAppliedChanges(new Set());
     setApplyState("idle");
     setError(null);
     try {
@@ -206,10 +203,6 @@ export default function SmartMicNotes({
           body: JSON.stringify({
             context,
             takeId: sourceTakeId,
-            selectionHint,
-            activeTab: activeTabId
-              ? { id: activeTabId, type: activeTabType ?? "", title: activeTabTitle ?? "" }
-              : null,
           }),
         }
       );
@@ -282,7 +275,6 @@ export default function SmartMicNotes({
       setAnalysisState("idle");
       setAnalysis(null);
       setAnalysisTargets([]);
-      setAppliedChanges(new Set());
       setProcessing("ready");
     } catch (cause) {
       setProcessing((current) => current === "failed" ? current : "idle");
@@ -325,9 +317,6 @@ export default function SmartMicNotes({
       );
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The approved updates could not be saved.");
-      setAppliedChanges(new Set(readyChanges.map((change) =>
-        contentHash(`${change.targetRef}\n${change.title}\n${change.proposedTaggedText}`)
-      )));
       setApplyState("done");
     } catch (cause) {
       setApplyState("failed");
@@ -335,23 +324,26 @@ export default function SmartMicNotes({
     }
   }
 
-  function openAppliedTab(targetRef?: string | null) {
-    if (!targetRef?.startsWith("tab:")) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set("tab", targetRef.slice(4));
-    window.location.assign(url.toString());
+  function updateProposal(changeIndex: number, editedText: string) {
+    setAnalysis((current) => {
+      if (!current?.changes[changeIndex]) return current;
+      const changes = [...current.changes];
+      changes[changeIndex] = {
+        ...changes[changeIndex],
+        proposedTaggedText: retagEditedProposal(changes[changeIndex].proposedTaggedText, editedText),
+      };
+      return { ...current, changes };
+    });
+    setApplyState("idle");
   }
 
   function openContextPicker() {
-    const selected = window.getSelection()?.toString().trim() ?? "";
     setContext("story_context");
-    setSelectionHint(selected.slice(0, 180));
     setError(null);
     setProcessing("idle");
     setAnalysisState("idle");
     setAnalysis(null);
     setAnalysisTargets([]);
-    setAppliedChanges(new Set());
     setApplyState("idle");
     setPhase("choosing");
     void loadHistory();
@@ -442,7 +434,6 @@ export default function SmartMicNotes({
     setAnalysisState("idle");
     setAnalysis(null);
     setAnalysisTargets([]);
-    setAppliedChanges(new Set());
     setApplyState("idle");
     setSavedTakeId(null);
     setError(null);
@@ -487,7 +478,6 @@ export default function SmartMicNotes({
                 </button>
               ))}
             </div>
-            <div className="mt-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">From: {activeTabTitle ?? "Current document"}{selectionHint ? " · Selected passage captured" : ""}</div>
             {error && <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-300">{error}</p>}
             <button type="button" onClick={() => void startRecording()} className="mt-3 min-h-11 w-full rounded-lg bg-rose-600 px-4 text-sm font-semibold text-white hover:bg-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500">Start recording</button>
             <div className="mt-4 border-t pt-3">
@@ -531,7 +521,7 @@ export default function SmartMicNotes({
             {transcript && analysisState === "failed" && <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-900 dark:bg-indigo-950/30"><div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-indigo-600" /><p className="text-sm font-semibold">Smart Mic could not finish the categorization</p></div><p className="mt-2 text-sm leading-6 text-muted-foreground">Your recording and transcript are preserved. Retry without recording again.</p><button type="button" onClick={() => void analyzeTranscript()} className="mt-3 min-h-11 w-full rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">Retry categorization</button></div>}
             {transcript && analysisState === "idle" && !analysis && <button type="button" onClick={() => void analyzeTranscript()} className="min-h-11 w-full rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">Organize transcript into tabs</button>}
             {analysisState === "analyzing" && <div role="status" className="flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-900 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-100"><LoaderCircle className="h-5 w-5 animate-spin" /><div><p className="font-semibold">Organizing the transcript…</p><p className="mt-1 text-xs opacity-75">Matching each supported note to its Writer tab.</p></div></div>}
-            {analysis && (
+            {analysis && applyState !== "done" && (
               <div className="space-y-4">
                 <section className="rounded-xl border border-border p-4">
                   <p className="text-sm font-semibold">Recording summary</p>
@@ -544,35 +534,35 @@ export default function SmartMicNotes({
                       <h2 id="proposed-tab-updates" className="text-sm font-semibold">Proposed tab updates</h2>
                       <p className="mt-1 text-xs text-muted-foreground">Review exactly what will be saved under each tab.</p>
                     </div>
-                    {groupedChanges.map(({ target, changes }) => {
-                      const groupApplied = changes.every((change) => appliedChanges.has(contentHash(`${change.targetRef}\n${change.title}\n${change.proposedTaggedText}`)));
-                      return (
-                        <div key={target.targetRef} className="overflow-hidden rounded-xl border border-border">
-                          <div className="flex items-center justify-between gap-3 border-b bg-muted/40 px-4 py-3">
-                            <div><p className="text-sm font-semibold">{target.label}</p><p className="mt-0.5 text-xs text-muted-foreground">{changes.length} {changes.length === 1 ? "update" : "updates"}</p></div>
-                            {groupApplied && <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" aria-label="Saved" />}
-                          </div>
-                          <div className="space-y-3 p-4">
-                            {changes.map((change, index) => (
-                              <div key={`${change.title}-${index}`}>
-                                <p className="text-sm font-medium">{change.title}</p>
-                                {change.proposedTaggedText && <div className="mt-2 whitespace-pre-wrap rounded-lg bg-muted p-3 text-sm leading-6">{change.proposedTaggedText.replace(/^\[(H1|H2|H3|P|UL|OL)\]\s*/gm, "")}</div>}
-                              </div>
-                            ))}
-                            {groupApplied && <button type="button" onClick={() => openAppliedTab(target.targetRef)} className="min-h-11 w-full rounded-lg border px-3 text-sm font-semibold hover:bg-muted">Open {target.label}</button>}
-                          </div>
+                    {groupedChanges.map(({ target, changes }) => (
+                      <div key={target.targetRef} className="overflow-hidden rounded-xl border border-border">
+                        <div className="border-b bg-muted/40 px-4 py-3">
+                          <p className="text-sm font-semibold">{target.label}</p>
+                          <p className="mt-0.5 text-xs text-muted-foreground">Edit anything below before approving.</p>
                         </div>
-                      );
-                    })}
+                        <div className="space-y-3 p-4">
+                          {changes.map(({ change, changeIndex }) => (
+                            <div key={`${change.title}-${changeIndex}`}>
+                              <label htmlFor={`smart-mic-proposal-${changeIndex}`} className="text-sm font-medium">{change.title}</label>
+                              <textarea
+                                id={`smart-mic-proposal-${changeIndex}`}
+                                value={editableProposalText(change.proposedTaggedText)}
+                                onChange={(event) => updateProposal(changeIndex, event.target.value)}
+                                rows={Math.min(14, Math.max(5, editableProposalText(change.proposedTaggedText).split(/\r?\n/).length + 1))}
+                                className="mt-2 w-full resize-y rounded-lg border border-border bg-background p-3 text-sm leading-6 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
                   </section>
                 )}
 
-                {unresolvedChanges.length > 0 && <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/30"><p className="text-sm font-semibold">Needs clarification before saving</p>{unresolvedChanges.map((change, index) => <div key={`${change.title}-${index}`} className="mt-3"><p className="text-sm font-medium">{change.title}</p><p className="mt-1 text-sm leading-6 text-muted-foreground">{change.rationale}</p></div>)}</section>}
-                {analysis.ambiguities.length > 0 && <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/30"><p className="text-sm font-semibold">Questions before saving</p>{analysis.ambiguities.map((item, index) => <p key={index} className="mt-2 text-sm leading-6">{item.question}</p>)}</section>}
               </div>
             )}
           </div>
-          <div className="space-y-2 border-t p-4">{analysis && readyChanges.length > 0 && applyState !== "done" && <button type="button" onClick={() => void applyAllChanges()} disabled={applyState === "applying"} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-70">{applyState === "applying" && <LoaderCircle className="h-4 w-4 animate-spin" />}{applyState === "applying" ? "Saving approved updates…" : `Approve and save ${readyChanges.length} ${readyChanges.length === 1 ? "update" : "updates"} to ${readyTargetCount} ${readyTargetCount === 1 ? "tab" : "tabs"}`}</button>}{applyState === "done" && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-center text-sm font-medium text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200">All approved updates were saved to their Writer tabs.</p>}<button type="button" onClick={discard} className="min-h-11 w-full rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted">Finish and close</button></div>
+          <div className="space-y-2 border-t p-4">{analysis && readyChanges.length > 0 && applyState !== "done" && <button type="button" onClick={() => void applyAllChanges()} disabled={applyState === "applying"} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-70">{applyState === "applying" && <LoaderCircle className="h-4 w-4 animate-spin" />}{applyState === "applying" ? "Saving approved updates…" : "Approve and save"}</button>}{applyState === "done" && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-center text-sm font-medium text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200">All approved updates were saved to their Writer tabs.</p>}<button type="button" onClick={discard} className="min-h-11 w-full rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted">{applyState === "done" ? "Close" : "Cancel"}</button></div>
         </aside>
       )}
     </>
