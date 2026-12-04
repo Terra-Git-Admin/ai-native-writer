@@ -34,6 +34,7 @@ import { OrientationBadge } from "@/components/documents/OrientationControl";
 import type { DocumentOrientation } from "@/lib/document-orientation";
 import { isAdLabEnabledForClient } from "@/lib/ad-lab-flags";
 import { selectAdLabModelId } from "@/lib/ad-lab";
+import SmartMicNotes from "@/components/voice/SmartMicNotes";
 
 export type ApplyToTabResult = {
   ok: boolean;
@@ -1064,6 +1065,14 @@ export default function DocumentPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {doc.isOwner && (
+            <SmartMicNotes
+              documentId={doc.id}
+              activeTabId={activeTab?.id}
+              activeTabType={activeTab?.type}
+              activeTabTitle={activeTab?.title}
+            />
+          )}
           {doc.isOwner && (aiModels.length > 0 || (predefinedLabOpen && labKind === "ad")) && (
             <>
               <select

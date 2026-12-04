@@ -40,3 +40,24 @@ Failed approaches and what worked instead. Check before trying similar approache
 - **Local configuration lesson:** Plot Lab V2 visibility requires both `PLOT_LAB_PRIVATE_RELEASE_ENABLED=true` and `PLOT_LAB_V2_ENABLED=true`. Setting only the V2 selector makes `/api/plot-lab/access` return `release_disabled`, which hides Plot Lab from the Labs menu.
 - **Note for next time:** Treat recovery actions as vertical product contracts. A declared action and allowed state transition are not complete until the parser, persistence, runner resume semantics, visible control, and regression test all exist. Do not show retry copy without an actionable recovery control.
 
+## 2026-12-02 - Node strip-only TypeScript test imports
+
+- **What failed:** The new voice-context regression command failed first on a TypeScript constructor parameter property, then on extensionless imports reached through a barrel file.
+- **Root cause:** Node's `--experimental-strip-types` handles erasable TypeScript only, and its direct ESM loader does not apply the project's bundler-style extensionless resolution.
+- **What worked:** Replaced the parameter property with an ordinary typed field assignment and made the regression script import the concrete `.ts` modules directly. Product imports remain bundler-style.
+- **Note for next time:** Tests executed directly with Node strip-types should avoid non-erasable TypeScript syntax and should use explicit `.ts` paths instead of runtime barrel imports.
+
+## 2026-12-03 - Voice analyzer integration boundary failures
+
+- **What failed:** The dedicated frontend worktree initially rejected provider saves because its ignored `.env.local` lacked the canonical encryption key. OpenAI then rejected the analyzer response schema because `uniqueItems` is unsupported and because `targetRef` was optional instead of present in every object. Finally, approved append cards could fail with `Original Research changed after Levi analyzed the recording` when another card had already updated the same tab.
+- **Root cause:** Ignored environment files do not follow a Git worktree; JSON Schema accepted by local validators is not necessarily accepted by OpenAI strict structured output; and the optimistic baseline lock treated additive appends like destructive replacements.
+- **What worked:** Merged the canonical environment assignments byte-safely without exposing secrets, seeded the encrypted provider into the disposable local database, moved uniqueness enforcement into server validation, made `targetRef` required and nullable, and rebased append operations onto freshly loaded tab content while retaining strict protection for replacements.
+- **Note for next time:** Bootstrap and verify provider configuration in every new worktree before real-AI QA. Keep provider schemas within the strict subset and regression-test the exact serialized schema. Use stale-baseline rejection only for destructive or precisely targeted operations; additive appends should merge against current state and remain idempotent.
+
+## 2026-12-03 - Entity routing must follow semantic subjects
+
+- **What failed:** A mixed note about a wedding chapel, cross, priest, parents, extras, and blocking was categorized as one Location update, putting people and their actions into the Locations tab.
+- **Root cause:** The v1.1 prompt over-weighted the surrounding place description instead of identifying each clause's semantic subject.
+- **What worked:** Prompt v1.2 requires clause splitting and a subject audit: physical places/properties route to Locations; human entities, casting, occupancy, blocking, and actions route to Characters even when mentioned inside a location description.
+- **Note for next time:** Test mixed-entity utterances, not only single-topic fixtures. Classification should answer what the subject is before deciding which tab receives it.
+

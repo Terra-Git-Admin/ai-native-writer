@@ -604,3 +604,31 @@ Decision log and session summaries. Read at every session start.
 - Verification passed: TypeScript, Plot Lab real-AI contract, corrective regression, state-machine, disposable migration, focused ESLint, production build, diff check, and live localhost document/session HTTP 200. The isolated API harness did not run because the existing Next dev server already owned the checkout; it failed before assertions rather than on product behavior.
 - Current localhost: `http://localhost:3000/doc/plot-lab-v2-demo?tab=demo-research`. No paid AI generation was run after v1.5, so actual generated quality remains unverified.
 - Next session priority: start a new Plot Lab session so prompt versions are Interviewer 1.2 / Creative 1.5 / Connector 1.5, generate one approved real-AI Portrait batch, and audit exact Then-to-Because handoffs, temporal phases, dramatic location changes, selective Mira-Toma progression, Ilan/Toma pressure, seed coverage, cliffhanger variety, and the Episode 8 monetization collision. Only after that should release readiness be assessed; push, shared migration, and deployment remain separately confirmation-gated.
+
+## Session - 2026-12-02 (Smart mic transcript analyzer checkpoint)
+
+- Project/worktree: `D:/codex-global/anw-voice-context-analyzer`; branch `feat/voice-context-analyzer`; based on `origin/main` at `7a3a571`.
+- Audited the supplied recorder stack and Writer transcript/application path before implementation; the dirty Levi V2 worktree remained untouched.
+- Locked product boundaries: manually started mic, one confirmed macro context (`story_context`, `plots`, or `predefined`), faithful interpretation rather than creative writing, and memory plus safe reviewed patch proposals.
+- Implemented Voice Context Analyzer v1.0 as a dedicated module with a dated prompt changelog, typed input/output contracts, AI SDK structured-output schema, prompt builder, and server-side validation.
+- Validation rejects unknown evidence, guessed targets, cross-context patches, invalid Writer tags, unsupported replacements, ready changes without content, and automatic replacement of text containing comment marks.
+- Regression fixtures cover story corrections, plot alternatives, dictated predefined content, ambiguity, normalization, out-of-context material, spoken generation instructions, no-change intakes, long transcripts, and comment-mark safety.
+- Verification passed: `npm run test:voice-context`, TypeScript, focused ESLint, `git diff --check`, and production build.
+- Status: LOCAL CHECKPOINT / IMPLEMENTED / VERIFIED / UNCOMMITTED / UNPUSHED / UNDEPLOYED. No runtime recorder/API/database wiring, paid AI, migration, shared write, commit, push, PR, merge, deploy, cloud mutation, or external send occurred.
+- Next: Vikas will test on localhost from this checkpoint; then use concrete feedback to wire the authenticated voice-intake API, review UI, persistence, and safe apply flow.
+
+## Session - 2026-12-03 (Smart mic end-to-end local dogfood)
+
+- Project/worktree: `D:/codex-global/anw-voice-context-analyzer`; branch `feat/voice-context-analyzer`. Frontend work remains uncommitted, unpushed, and undeployed.
+- Wired the Writer mic flow end to end: record, upload to the staging recorder, poll for Whisper completion, analyze with Levi/GPT-5.2, show only categorized proposal cards, approve individual cards, and append approved content to the relevant Writer tab through the existing save path.
+- The raw transcript is hidden from the review UI but retained as evidence. The latest staging take can be resumed after closing and reopening the panel; analysis proposals themselves remain client state and require reanalysis after a full reload.
+- Preserved and analyzed Vikas's 80.96-second take for document `dz8-EUxz7-29` (`writer_dz8-EUxz7-29`, take `mx7hdo9i89o7`). The staging record remains ready with audio, transcript, and nine timed evidence segments.
+- Advanced the analyzer prompt to v1.2. Semantic routing now classifies the subject itself rather than its surrounding sentence: places and physical properties go to Locations; priests, parents, extras, crowds, leads, casting, blocking, and human actions go to Characters; mixed utterances are split into separate findings.
+- Fixed strict OpenAI response-schema compatibility: removed unsupported `uniqueItems`, enforce evidence-ID uniqueness in server validation, and made every declared property required while allowing `targetRef` to be null.
+- Fixed apply behavior: append proposals now rebase onto the latest tab content instead of failing when the tab changed after analysis; approval state is tracked per proposal card. Replace proposals remain blocked until precise section targeting exists.
+- Local provider setup was repaired in this dedicated worktree by merging the canonical ignored environment configuration and seeding the encrypted OpenAI setting into the disposable local database. No secret values were logged or committed.
+- Backend staging support shipped separately from `D:/codex-global/comics-dash-backend-writer-voice`: raw writer transcription records and timed evidence segments are live on staging at commits `20304ea8` and `0580e955`. Writer takes bypass pitch formatting and summary generation.
+- Verification passed: voice-context regression, TypeScript, focused ESLint, and diff check. A 5.2-second SAPI fixture completed the staging record/transcription flow with raw transcript and no summary.
+- Known correction: an earlier v1.1 application placed priest/extras/parents and character blocking in Locations. Prompt v1.2 prevents that routing for future analyses, but the already-applied document text was intentionally not rewritten without approval.
+- Status: LOCAL FRONTEND CHECKPOINT / BACKEND STAGING LIVE / NOT RELEASED. No frontend commit, push, PR, merge, production deploy, production database write, or migration occurred. Two disposable staging smoke records remain.
+- Next session: correct the already-applied misrouted lines with Vikas's approval; record or resume a take and verify v1.2 categorization; verify per-card approval plus latest-content append in the UI; then design durable proposal history, precise correction targeting, and stronger apply idempotency before release readiness.
