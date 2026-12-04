@@ -414,10 +414,10 @@ export default function PredefinedBulkWorkspace({
             <section className="w-full max-w-lg rounded-lg border border-border bg-card p-5 shadow-2xl">
               <h2 id="bulk-enhance-title" className="text-base font-semibold text-foreground">Enhance {run.completedItems} generated episode{run.completedItems === 1 ? "" : "s"}?</h2>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                This starts {run.completedItems * 2} paid Gemini 4 Argon calls: Dialogue Enhance and then Visual Enhance for each episode. A saved base draft is replaced only after both passes validate.
+                This starts {run.completedItems * 2} paid Gemini 3.1 Pro calls: Dialogue Enhance and then Visual Enhance for each episode. A saved base draft is replaced only after both passes validate.
               </p>
               <dl className="mt-4 grid gap-3 rounded-md bg-muted p-3 text-sm @md:grid-cols-2">
-                <div><dt className="text-muted-foreground">Model</dt><dd className="mt-1 font-medium text-foreground">Gemini 4 Argon · high thinking</dd></div>
+                <div><dt className="text-muted-foreground">Model</dt><dd className="mt-1 font-medium text-foreground">Gemini 3.1 Pro · high thinking</dd></div>
                 <div><dt className="text-muted-foreground">Run order</dt><dd className="mt-1 font-medium text-foreground">Sequential</dd></div>
                 <div><dt className="text-muted-foreground">On failure</dt><dd className="mt-1 font-medium text-foreground">Pause and preserve base</dd></div>
                 <div><dt className="text-muted-foreground">Writer edits</dt><dd className="mt-1 font-medium text-foreground">Never overwritten</dd></div>

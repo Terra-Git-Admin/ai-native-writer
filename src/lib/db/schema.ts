@@ -657,6 +657,40 @@ export const handoffExports = sqliteTable(
   ]
 );
 
+export const voiceIntakeApplyReceipts = sqliteTable(
+  "voice_intake_apply_receipts",
+  {
+    id: text("id").primaryKey(),
+    documentId: text("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    approvalId: text("approval_id").notNull(),
+    takeId: text("take_id").notNull(),
+    context: text("context").notNull().default("story_context"),
+    analyzerVersion: text("analyzer_version").notNull(),
+    transcriptHash: text("transcript_hash").notNull(),
+    proposalHash: text("proposal_hash").notNull(),
+    resultJson: text("result_json").notNull(),
+    appliedBy: text("applied_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    appliedAt: integer("applied_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("uq_voice_intake_receipt_doc_approval").on(
+      table.documentId,
+      table.approvalId
+    ),
+    index("idx_voice_intake_receipt_doc_take_applied").on(
+      table.documentId,
+      table.takeId,
+      table.appliedAt
+    ),
+  ]
+);
+
 export const handoffExportsRelations = relations(handoffExports, ({ one }) => ({
   document: one(documents, {
     fields: [handoffExports.documentId],

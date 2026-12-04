@@ -5,6 +5,7 @@ import { asc, eq } from "drizzle-orm";
 import { tiptapJsonToTagged } from "@/lib/ai/context-engine";
 import {
   filterTiptapEpisodesByRange,
+  parseH2Entities,
   parseSeriesOverview,
   parsePredefinedEpisodes,
   type EpisodeRange,
@@ -18,15 +19,23 @@ export interface WriterExportPredefinedSnapshot {
   updatedAt: string | null;
 }
 
+export interface WriterExportEntitySnapshot extends WriterExportPredefinedSnapshot {
+  entities: Array<{ name: string; description: string }>;
+}
+
 export interface WriterExport {
   exportId: string;
   documentId: string;
   exportedAt: string;
-  version: 2;
+  version: 3;
   series: {
     title: string;
     summary: string;
     logline: string;
+  };
+  storyContext: {
+    characters: WriterExportEntitySnapshot;
+    locations: WriterExportEntitySnapshot;
   };
   predefinedEpisodes: WriterExportPredefinedSnapshot;
   episodeRange: {
@@ -57,6 +66,8 @@ export async function buildExport(
   const findTab = (type: string) => allTabs.find((t) => t.type === type);
 
   const overviewTab = findTab("series_overview");
+  const charactersTab = findTab("characters");
+  const locationsTab = findTab("locations");
   const episodesTab = findTab("predefined_episodes");
   const episodeRange = options.episodeRange;
   const allEpisodes = parsePredefinedEpisodes(episodesTab?.content ?? null);
@@ -76,13 +87,23 @@ export async function buildExport(
     contentTagged: tiptapJsonToTagged(selectedEpisodesContent ?? null),
     updatedAt: episodesTab?.updatedAt.toISOString() ?? null,
   };
+  const entitySnapshot = (tab: typeof charactersTab): WriterExportEntitySnapshot => ({
+    contentJson: tab?.content ?? null,
+    contentTagged: tiptapJsonToTagged(tab?.content ?? null),
+    entities: parseH2Entities(tab?.content ?? null),
+    updatedAt: tab?.updatedAt.toISOString() ?? null,
+  });
 
   const writerExport: WriterExport = {
     exportId,
     documentId,
     exportedAt: now.toISOString(),
-    version: 2,
+    version: 3,
     series: { title: documentTitle, summary, logline },
+    storyContext: {
+      characters: entitySnapshot(charactersTab),
+      locations: entitySnapshot(locationsTab),
+    },
     predefinedEpisodes,
     episodeRange: episodeRange
       ? {

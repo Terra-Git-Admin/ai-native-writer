@@ -111,6 +111,7 @@ assert.match(workspace, /buildPredefinedLabContext/);
 assert.match(workspace, />\s*Enhance Dialogue \+ Visuals\s*</);
 assert.match(workspace, /runVisualEnhancer/);
 assert.match(workspace, /Dialogue \+ Visual Enhancer/);
+assert.match(workspace, /modelId: "gemini-3\.1-pro-preview"/);
 
 assert.match(guide, /Dialogue Quality Guide v1\.4/);
 assert.match(guide, /Dialogue Reference Pack v1\.3/);
@@ -121,7 +122,7 @@ assert.match(guide, /obstruction logic/);
 
 assert.match(route, /PREDEFINED_LAB_PERFORMANCE_GUIDE_MODES/);
 assert.match(route, /## Final-Export Performance Guide/);
-assert.match(route, /gemini-4-argon/);
+assert.match(route, /gemini-3\.1-pro-preview/);
 assert.match(route, /thinkingLevel: "high"/);
 
 assert.match(seeds, /Predefined Lab: Build Key Beats v1\.2/);
