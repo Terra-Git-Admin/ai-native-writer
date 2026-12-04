@@ -106,6 +106,8 @@ assert.match(intakeRouteSource, /audio === "1"/);
 assert.match(analyzeRouteSource, /Smart Mic V1 requires a saved Story Summary recording/);
 assert.match(applyRouteSource, /getDb\(\)\.transaction/);
 assert.match(applyRouteSource, /voiceIntakeApplyReceipts/);
+assert.match(applyRouteSource, /alreadyApplied: true/);
+assert.match(smartMicSource, /This recording was already saved to its Writer tabs/);
 assert.deepEqual(VOICE_CONTEXT_ANALYZER_JSON_SCHEMA.required, [
   "summary", "findings", "memoryProposal", "changes", "normalizedReferences", "outOfContext", "ambiguities",
 ]);

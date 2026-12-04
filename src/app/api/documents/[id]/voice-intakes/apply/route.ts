@@ -134,11 +134,14 @@ export async function POST(
     if (
       existing.takeId !== takeId
       || existing.transcriptHash !== transcriptHash
-      || existing.proposalHash !== proposalHash
     ) {
       return NextResponse.json({ error: "This approval ID was already used for different content." }, { status: 409 });
     }
-    return NextResponse.json({ ...parseReceiptResult(existing.resultJson), replayed: true });
+    return NextResponse.json({
+      ...parseReceiptResult(existing.resultJson),
+      replayed: true,
+      alreadyApplied: true,
+    });
   }
 
   const grouped = new Map<string, typeof readyChanges>();
@@ -246,9 +249,12 @@ export async function POST(
       raced
       && raced.takeId === takeId
       && raced.transcriptHash === transcriptHash
-      && raced.proposalHash === proposalHash
     ) {
-      return NextResponse.json({ ...parseReceiptResult(raced.resultJson), replayed: true });
+      return NextResponse.json({
+        ...parseReceiptResult(raced.resultJson),
+        replayed: true,
+        alreadyApplied: true,
+      });
     }
     const message = cause instanceof Error ? cause.message : "The approved Smart Mic updates could not be saved.";
     return NextResponse.json({ error: message }, { status: 500 });

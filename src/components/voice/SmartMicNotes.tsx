@@ -82,6 +82,7 @@ export default function SmartMicNotes({
   const [analysis, setAnalysis] = useState<TranscriptAnalysis | null>(null);
   const [analysisTargets, setAnalysisTargets] = useState<AnalysisTarget[]>([]);
   const [applyState, setApplyState] = useState<ApplyState>("idle");
+  const [applyNotice, setApplyNotice] = useState("All approved updates were saved to their Writer tabs.");
   const [savedTakeId, setSavedTakeId] = useState<string | null>(null);
   const [history, setHistory] = useState<SavedTake[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -139,6 +140,7 @@ export default function SmartMicNotes({
     setAnalysis(null);
     setAnalysisTargets([]);
     setApplyState("idle");
+    setApplyNotice("All approved updates were saved to their Writer tabs.");
     setError(null);
 
     try {
@@ -193,6 +195,7 @@ export default function SmartMicNotes({
     setAnalysis(null);
     setAnalysisTargets([]);
     setApplyState("idle");
+    setApplyNotice("All approved updates were saved to their Writer tabs.");
     setError(null);
     try {
       const response = await fetch(
@@ -305,6 +308,7 @@ export default function SmartMicNotes({
     if (readyChanges.length === 0 || applyState === "applying" || !analysis || !savedTakeId) return;
     setError(null);
     setApplyState("applying");
+    setApplyNotice("All approved updates were saved to their Writer tabs.");
     try {
       const approvalId = `smartmic_${savedTakeId}`;
       const response = await fetch(
@@ -317,6 +321,9 @@ export default function SmartMicNotes({
       );
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "The approved updates could not be saved.");
+      setApplyNotice(result.alreadyApplied
+        ? "This recording was already saved to its Writer tabs."
+        : "All approved updates were saved to their Writer tabs.");
       setApplyState("done");
     } catch (cause) {
       setApplyState("failed");
@@ -335,6 +342,7 @@ export default function SmartMicNotes({
       return { ...current, changes };
     });
     setApplyState("idle");
+    setApplyNotice("All approved updates were saved to their Writer tabs.");
   }
 
   function openContextPicker() {
@@ -345,6 +353,7 @@ export default function SmartMicNotes({
     setAnalysis(null);
     setAnalysisTargets([]);
     setApplyState("idle");
+    setApplyNotice("All approved updates were saved to their Writer tabs.");
     setPhase("choosing");
     void loadHistory();
   }
@@ -562,7 +571,7 @@ export default function SmartMicNotes({
               </div>
             )}
           </div>
-          <div className="space-y-2 border-t p-4">{analysis && readyChanges.length > 0 && applyState !== "done" && <button type="button" onClick={() => void applyAllChanges()} disabled={applyState === "applying"} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-70">{applyState === "applying" && <LoaderCircle className="h-4 w-4 animate-spin" />}{applyState === "applying" ? "Saving approved updates…" : "Approve and save"}</button>}{applyState === "done" && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-center text-sm font-medium text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200">All approved updates were saved to their Writer tabs.</p>}<button type="button" onClick={discard} className="min-h-11 w-full rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted">{applyState === "done" ? "Close" : "Cancel"}</button></div>
+          <div className="space-y-2 border-t p-4">{analysis && readyChanges.length > 0 && applyState !== "done" && <button type="button" onClick={() => void applyAllChanges()} disabled={applyState === "applying"} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-70">{applyState === "applying" && <LoaderCircle className="h-4 w-4 animate-spin" />}{applyState === "applying" ? "Saving approved updates…" : "Approve and save"}</button>}{applyState === "failed" && error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-200">{error}</p>}{applyState === "done" && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-center text-sm font-medium text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200">{applyNotice}</p>}<button type="button" onClick={discard} className="min-h-11 w-full rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted">{applyState === "done" ? "Close" : "Cancel"}</button></div>
         </aside>
       )}
     </>
