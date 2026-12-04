@@ -9,7 +9,6 @@ import {
 import { VOICE_CONTEXT_ANALYZER_JSON_SCHEMA } from "../src/lib/voice-context/schema.ts";
 import {
   validateVoiceContextAnalysis,
-  VoiceContextValidationError,
 } from "../src/lib/voice-context/validation.ts";
 
 const longText = (prefix, words) => `${prefix} ${Array.from({ length: words }, (_, i) => `word${i + 1}`).join(" ")}`;
@@ -22,9 +21,9 @@ function input(selectedContext = "story_context") {
     currentMacroMemory: "Mira protects her independence and distrusts inherited power.",
     currentLivingBrief: "[H1] Source & Notes\n[P] Mira is the protagonist.",
     targetCatalog: [
-      { targetRef: "character:mira", kind: "characters", label: "Mira", stableLocator: "uid-mira", baselineHash: "hash-1" },
-      { targetRef: "plot:episode-4", kind: "microdrama_plots", label: "Episode 4", stableLocator: "uid-ep4", baselineHash: "hash-2" },
-      { targetRef: "predefined:episode-4", kind: "predefined_episodes", label: "Episode 4", stableLocator: "uid-pre4", baselineHash: "hash-3" },
+      { targetRef: "tab:summary", kind: "source_notes", label: "Summary", stableLocator: "tabType:series_overview", baselineHash: "hash-0" },
+      { targetRef: "tab:characters", kind: "characters", label: "Characters", stableLocator: "tabType:characters", baselineHash: "hash-1" },
+      { targetRef: "tab:locations", kind: "locations", label: "Locations", stableLocator: "tabType:locations", baselineHash: "hash-2" },
     ],
     transcriptSegments: [
       { id: "seg-1", startMs: 0, endMs: 5000, text: "Mira is not afraid of power. She is afraid of becoming dependent on it." },
@@ -46,25 +45,27 @@ function validAnalysis(overrides = {}) {
     },
     changes: [{
       disposition: "ready",
-      targetRef: "character:mira",
-      operation: "replace",
+      targetRef: "tab:characters",
+      operation: "append",
       title: "Correct Mira's relationship to power",
       proposedTaggedText: "[H2] Mira\n[P] Mira does not fear power itself; she fears becoming dependent on it.",
       rationale: "The writer explicitly corrected the existing character interpretation.",
       evidenceSegmentIds: ["seg-1", "seg-2"],
     }],
     normalizedReferences: [],
-    outOfContext: [{ statement: "There is also an Episode 4 idea.", suggestedContext: "plots", evidenceSegmentIds: ["seg-2"] }],
+    outOfContext: [],
     ambiguities: [],
     ...overrides,
   };
 }
 
-assert.equal(VOICE_CONTEXT_ANALYZER_PROMPT_VERSION, "1.4");
-assert.equal(VOICE_CONTEXT_ANALYZER_PROMPT_TITLE, "VOICE CONTEXT ANALYZER v1.4");
+assert.equal(VOICE_CONTEXT_ANALYZER_PROMPT_VERSION, "1.5");
+assert.equal(VOICE_CONTEXT_ANALYZER_PROMPT_TITLE, "VOICE CONTEXT ANALYZER v1.5");
 assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /transcript organizer/i);
 assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /Do not invent story facts/);
-assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /selectedContext is a hard routing boundary/);
+assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /only destinations are Summary\/source_notes, Characters\/characters, and Locations\/locations/);
+assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /Plot beats, episode prose, brainstorms, and generation instructions route to source_notes in Summary/);
+assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /Keep outOfContext empty/);
 assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /spoken request to write, generate, fix, or continue is an instruction to remember/i);
 assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /Route each fact by what its subject IS/i);
 assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /Priest\/parents\/extras route to characters/i);
@@ -74,27 +75,33 @@ assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /CREATE, UPDATE, OR IGNORE/);
 assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /isolated nouns, repeated words, microphone tests, integration chatter/i);
 assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /Airplane and Business Class already exist/i);
 assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /bridge, bridge/i);
-assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /operation=append for a supported addition/i);
+assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /Always use operation=append/i);
 assert.match(VOICE_CONTEXT_ANALYZER_SYSTEM_PROMPT, /Do not describe the recording, categorization process/i);
 
 const smartMicSource = readFileSync(new URL("../src/components/voice/SmartMicNotes.tsx", import.meta.url), "utf8");
 const intakeRouteSource = readFileSync(new URL("../src/app/api/documents/[id]/voice-intakes/route.ts", import.meta.url), "utf8");
 const analyzeRouteSource = readFileSync(new URL("../src/app/api/documents/[id]/voice-intakes/analyze/route.ts", import.meta.url), "utf8");
+const applyRouteSource = readFileSync(new URL("../src/app/api/documents/[id]/voice-intakes/apply/route.ts", import.meta.url), "utf8");
 assert.match(smartMicSource, /label: "Story Summary"/);
-assert.match(smartMicSource, /label: "Plots"[\s\S]*?available: false/);
-assert.match(smartMicSource, /label: "Predefined"[\s\S]*?available: false/);
+assert.doesNotMatch(smartMicSource, /label: "Plots"/);
+assert.doesNotMatch(smartMicSource, /label: "Predefined"/);
 assert.match(smartMicSource, /Proposed tab updates/);
 assert.match(smartMicSource, /Recording summary/);
 assert.match(smartMicSource, /Approve and save \$\{readyChanges\.length\}/);
 assert.doesNotMatch(smartMicSource, /Levi/i);
 assert.doesNotMatch(analyzeRouteSource, /Levi/i);
-assert.match(smartMicSource, /for \(const \[targetRef, changes\] of groups\)/);
+assert.match(smartMicSource, /Previous recordings/);
+assert.match(smartMicSource, /View transcript/);
+assert.match(smartMicSource, /voice-intakes\/apply/);
+assert.doesNotMatch(smartMicSource, /for \(const \[targetRef, changes\] of groups\)/);
 assert.match(smartMicSource, /audio: "1"/);
 assert.match(smartMicSource, /downloadUrl\.searchParams\.set\("download", "audio"\)/);
-assert.match(intakeRouteSource, /const VALID_CONTEXTS = new Set\(\["story_context"\]\)/);
+assert.match(intakeRouteSource, /const VALID_CONTEXTS = new Set\(\[STORY_VOICE_CONTEXT\]\)/);
 assert.match(intakeRouteSource, /download === "audio"/);
 assert.match(intakeRouteSource, /audio === "1"/);
-assert.match(analyzeRouteSource, /Smart Mic V1 currently supports Story Summary only/);
+assert.match(analyzeRouteSource, /Smart Mic V1 requires a saved Story Summary recording/);
+assert.match(applyRouteSource, /getDb\(\)\.transaction/);
+assert.match(applyRouteSource, /voiceIntakeApplyReceipts/);
 assert.deepEqual(VOICE_CONTEXT_ANALYZER_JSON_SCHEMA.required, [
   "summary", "findings", "memoryProposal", "changes", "normalizedReferences", "outOfContext", "ambiguities",
 ]);
@@ -138,13 +145,6 @@ assert.throws(
 );
 
 assert.throws(
-  () => validateVoiceContextAnalysis(input("plots"), validAnalysis({
-    changes: [{ ...validAnalysis().changes[0], operation: "append" }],
-  })),
-  (error) => error instanceof VoiceContextValidationError && /outside plots/.test(error.message)
-);
-
-assert.throws(
   () => validateVoiceContextAnalysis(input(), validAnalysis({
     changes: [{ ...validAnalysis().changes[0], targetRef: "character:invented" }],
   })),
@@ -172,29 +172,15 @@ assert.throws(
   /duplicate transcript evidence IDs/
 );
 
-assert.doesNotThrow(() => validateVoiceContextAnalysis(input("plots"), validAnalysis({
+assert.doesNotThrow(() => validateVoiceContextAnalysis(input(), validAnalysis({
   findings: [{ kind: "alternative", statement: "Episode 4 could reveal the letter.", evidenceSegmentIds: ["seg-2"] }],
   changes: [{
     disposition: "ready",
-    targetRef: "plot:episode-4",
+    targetRef: "tab:summary",
     operation: "append",
-    title: "Add the stated Episode 4 possibility",
-    proposedTaggedText: "[P] Alternative: Episode 4 may reveal the letter.",
-    rationale: "The transcript identifies this as a possibility, not canon.",
-    evidenceSegmentIds: ["seg-2"],
-  }],
-  outOfContext: [],
-})));
-
-assert.doesNotThrow(() => validateVoiceContextAnalysis(input("predefined"), validAnalysis({
-  findings: [{ kind: "instruction", statement: "Preserve the exact dictated line for Episode 4.", evidenceSegmentIds: ["seg-2"] }],
-  changes: [{
-    disposition: "ready",
-    targetRef: "predefined:episode-4",
-    operation: "append",
-    title: "Add dictated Episode 4 line",
-    proposedTaggedText: "[P] Dictated line: I chose the cage before you could choose it for me.",
-    rationale: "This preserves supplied wording without inventing surrounding scene content.",
+    title: "Retain the Episode 4 possibility in Summary",
+    proposedTaggedText: "[H3] Smart Mic plot note\n[P] Episode 4 may reveal the letter.",
+    rationale: "V1 retains plot ideas in Summary without acting on Plots.",
     evidenceSegmentIds: ["seg-2"],
   }],
   outOfContext: [],
@@ -214,9 +200,17 @@ assert.doesNotThrow(() => validateVoiceContextAnalysis(input(), validAnalysis({
 })));
 
 // A spoken generation request is retained as an instruction, not executed as a patch.
-assert.doesNotThrow(() => validateVoiceContextAnalysis(input("plots"), validAnalysis({
+assert.doesNotThrow(() => validateVoiceContextAnalysis(input(), validAnalysis({
   findings: [{ kind: "instruction", statement: "Later, generate three Episode 4 routes from this idea.", evidenceSegmentIds: ["seg-2"] }],
-  changes: [],
+  changes: [{
+    disposition: "ready",
+    targetRef: "tab:summary",
+    operation: "append",
+    title: "Retain future plot instruction",
+    proposedTaggedText: "[H3] Smart Mic future instruction\n[P] Later, generate three Episode 4 routes from this idea.",
+    rationale: "The instruction is retained but not executed.",
+    evidenceSegmentIds: ["seg-2"],
+  }],
   outOfContext: [],
 })));
 
@@ -234,7 +228,7 @@ assert.doesNotThrow(() => validateVoiceContextAnalysis(input(), validAnalysis({
 assert.doesNotThrow(() => validateVoiceContextAnalysis(input(), validAnalysis({ changes: [] })));
 
 // Long transcripts remain raw, ordered segment data in the user prompt.
-const longInput = input("plots");
+const longInput = input();
 longInput.transcriptSegments = Array.from({ length: 120 }, (_, index) => ({
   id: `long-${index + 1}`,
   startMs: index * 5000,
@@ -248,19 +242,19 @@ assert.ok(longPrompt.indexOf('"id": "long-1"') < longPrompt.indexOf('"id": "long
 
 // Commented text is never accepted as a ready automatic replacement.
 const commentedInput = input();
-commentedInput.targetCatalog[0].containsCommentMarks = true;
+commentedInput.targetCatalog.find((target) => target.targetRef === "tab:characters").containsCommentMarks = true;
 assert.throws(
   () => validateVoiceContextAnalysis(commentedInput, validAnalysis()),
   /comment marks and cannot be ready/
 );
 
-// Replace requires correction evidence tied to the same transcript segment.
+// V1 is append-only even when correction evidence exists.
 assert.throws(
   () => validateVoiceContextAnalysis(input(), validAnalysis({
     findings: [{ kind: "correction", statement: "A separate correction.", evidenceSegmentIds: ["seg-1"] }],
-    changes: [{ ...validAnalysis().changes[0], evidenceSegmentIds: ["seg-2"] }],
+    changes: [{ ...validAnalysis().changes[0], operation: "replace" }],
   })),
-  /replace without an explicit correction finding/
+  /Smart Mic V1 is append-only/
 );
 
 console.log("Voice Context Analyzer prompt and validation checks passed.");

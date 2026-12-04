@@ -1,16 +1,22 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Download, LoaderCircle, Mic, Pause, Sparkles, Square, Trash2, X } from "lucide-react";
-import { appendTiptapDocument } from "@/lib/ad-lab";
-import { taggedToTiptapJson } from "@/lib/ai/tagged-tiptap";
+import { CheckCircle2, Clock3, Download, FileText, LoaderCircle, Mic, Pause, RotateCcw, Sparkles, Square, Trash2, X } from "lucide-react";
 
-type VoiceContext = "story_context" | "plots" | "predefined";
+type VoiceContext = "story_context";
 type CapturePhase = "idle" | "choosing" | "recording" | "recorded" | "review";
 type ProcessingState = "idle" | "uploading" | "transcribing" | "ready" | "failed";
 type AnalysisState = "idle" | "analyzing" | "ready" | "failed";
 type ApplyState = "idle" | "applying" | "done" | "failed";
-type TranscriptSegment = { startMs?: number; endMs?: number; start_ms?: number; end_ms?: number; text: string };
+type SavedTake = {
+  takeId: string | null;
+  status: ProcessingState | "summarizing";
+  recordedAt: string | null;
+  durationSec: number | null;
+  error: string | null;
+  hasAudio: boolean;
+  hasTranscript: boolean;
+};
 type AnalysisTarget = { targetRef: string; kind: string; label: string; baselineHash: string };
 type AnalysisChange = {
   disposition: "ready" | "needs_target";
@@ -38,9 +44,7 @@ function contentHash(value: string | null | undefined) {
 }
 
 const CONTEXTS: Array<{ id: VoiceContext; label: string; help: string; available: boolean }> = [
-  { id: "story_context", label: "Story Summary", help: "Sort story notes into Original Research, Characters, and Locations", available: true },
-  { id: "plots", label: "Plots", help: "Work in progress", available: false },
-  { id: "predefined", label: "Predefined", help: "Work in progress", available: false },
+  { id: "story_context", label: "Story Summary", help: "Sort useful notes into Summary, Characters, and Locations", available: true },
 ];
 
 function formatTime(seconds: number) {
@@ -68,18 +72,21 @@ export default function SmartMicNotes({
   const [transcript, setTranscript] = useState("");
   const [selectionHint, setSelectionHint] = useState("");
   const [processing, setProcessing] = useState<ProcessingState>("idle");
-  const [transcriptSegments, setTranscriptSegments] = useState<TranscriptSegment[]>([]);
   const [analysisState, setAnalysisState] = useState<AnalysisState>("idle");
   const [analysis, setAnalysis] = useState<TranscriptAnalysis | null>(null);
   const [analysisTargets, setAnalysisTargets] = useState<AnalysisTarget[]>([]);
   const [appliedChanges, setAppliedChanges] = useState<Set<string>>(new Set());
   const [applyState, setApplyState] = useState<ApplyState>("idle");
   const [savedTakeId, setSavedTakeId] = useState<string | null>(null);
+  const [history, setHistory] = useState<SavedTake[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const uploadControllerRef = useRef<AbortController | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const cancelledRef = useRef(false);
 
   const selectedContext = useMemo(
     () => CONTEXTS.find((item) => item.id === context) ?? CONTEXTS[0],
@@ -129,7 +136,6 @@ export default function SmartMicNotes({
     uploadControllerRef.current = controller;
     setProcessing("uploading");
     setTranscript("");
-    setTranscriptSegments([]);
     setAnalysisState("idle");
     setAnalysis(null);
     setAnalysisTargets([]);
@@ -166,13 +172,11 @@ export default function SmartMicNotes({
         if (result.status === "failed") throw new Error(result.error || "Whisper could not transcribe this recording.");
         if (result.status === "ready") {
           const readyTranscript = String(result.transcript ?? "").trim();
-          const readySegments = Array.isArray(result.transcriptSegments) ? result.transcriptSegments : [];
           if (!readyTranscript) throw new Error("No speech was detected in the recording.");
           setTranscript(readyTranscript);
-          setTranscriptSegments(readySegments);
           setProcessing("ready");
           uploadControllerRef.current = null;
-          void analyzeTranscript(readyTranscript, readySegments);
+          void analyzeTranscript(readyTranscript, String(uploaded.takeId));
           return;
         }
       }
@@ -185,11 +189,8 @@ export default function SmartMicNotes({
     }
   }
 
-  async function analyzeTranscript(
-    sourceTranscript = transcript,
-    sourceSegments = transcriptSegments
-  ) {
-    if (!sourceTranscript.trim()) return;
+  async function analyzeTranscript(sourceTranscript = transcript, sourceTakeId = savedTakeId) {
+    if (!sourceTranscript.trim() || !sourceTakeId) return;
     setAnalysisState("analyzing");
     setAnalysis(null);
     setAnalysisTargets([]);
@@ -204,8 +205,7 @@ export default function SmartMicNotes({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             context,
-            transcript: sourceTranscript,
-            transcriptSegments: sourceSegments,
+            takeId: sourceTakeId,
             selectionHint,
             activeTab: activeTabId
               ? { id: activeTabId, type: activeTabType ?? "", title: activeTabTitle ?? "" }
@@ -224,101 +224,112 @@ export default function SmartMicNotes({
     }
   }
 
-  async function resumeLatestTake() {
-    setError(null);
-    setProcessing("transcribing");
+  async function loadHistory() {
+    setHistoryLoading(true);
+    setHistoryError(null);
     try {
-      const query = new URLSearchParams({ context });
+      const query = new URLSearchParams({ context, list: "1" });
       const response = await fetch(
         `/api/documents/${encodeURIComponent(documentId)}/voice-intakes?${query}`,
         { cache: "no-store" }
       );
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "The latest recording could not be loaded.");
-      if (!result.takeId) throw new Error(`No saved ${selectedContext.label} recording was found.`);
-      if (result.status === "failed") throw new Error(result.error || "The latest recording failed to transcribe.");
+      if (!response.ok) throw new Error(result.error || "Previous recordings could not be loaded.");
+      setHistory(Array.isArray(result.takes) ? result.takes : []);
+    } catch (cause) {
+      setHistoryError(cause instanceof Error ? cause.message : "Previous recordings could not be loaded.");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function openSavedTake(takeId: string) {
+    setError(null);
+    setProcessing("transcribing");
+    setSavedTakeId(takeId);
+    setPhase("review");
+    const savedAudioUrl = `/api/documents/${encodeURIComponent(documentId)}/voice-intakes?${new URLSearchParams({
+      context,
+      takeId,
+      audio: "1",
+    })}`;
+    setAudioUrl((current) => {
+      if (current?.startsWith("blob:")) URL.revokeObjectURL(current);
+      audioUrlRef.current = savedAudioUrl;
+      return savedAudioUrl;
+    });
+    try {
+      let result: Record<string, unknown> = {};
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        if (attempt > 0) await new Promise((resolve) => window.setTimeout(resolve, 3000));
+        const query = new URLSearchParams({ context, takeId });
+        const response = await fetch(
+          `/api/documents/${encodeURIComponent(documentId)}/voice-intakes?${query}`,
+          { cache: "no-store" }
+        );
+        result = await response.json();
+        if (!response.ok) throw new Error(String(result.error || "The recording could not be loaded."));
+        if (result.status === "failed") {
+          setProcessing("failed");
+          throw new Error(String(result.error || "This recording failed to transcribe."));
+        }
+        if (result.status === "ready") break;
+      }
       if (result.status !== "ready" || !String(result.transcript ?? "").trim()) {
-        throw new Error("The latest recording is still being transcribed. Try again shortly.");
+        throw new Error("Transcription is taking longer than expected. The recording remains saved in Previous recordings.");
       }
       setTranscript(String(result.transcript));
-      setSavedTakeId(String(result.takeId));
-      const savedAudioUrl = `/api/documents/${encodeURIComponent(documentId)}/voice-intakes?${new URLSearchParams({
-        context,
-        takeId: String(result.takeId),
-        audio: "1",
-      })}`;
-      setAudioUrl((current) => {
-        if (current?.startsWith("blob:")) URL.revokeObjectURL(current);
-        audioUrlRef.current = savedAudioUrl;
-        return savedAudioUrl;
-      });
-      const restoredSegments = Array.isArray(result.transcriptSegments) ? result.transcriptSegments : [];
-      setTranscriptSegments(restoredSegments);
       setAnalysisState("idle");
       setAnalysis(null);
       setAnalysisTargets([]);
       setAppliedChanges(new Set());
       setProcessing("ready");
-      setPhase("review");
-      void analyzeTranscript(String(result.transcript), restoredSegments);
     } catch (cause) {
-      setProcessing("idle");
-      setError(cause instanceof Error ? cause.message : "The latest recording could not be loaded.");
+      setProcessing((current) => current === "failed" ? current : "idle");
+      setError(cause instanceof Error ? cause.message : "The recording could not be loaded.");
+    }
+  }
+
+  async function retryTranscription() {
+    if (!savedTakeId) return;
+    setError(null);
+    setProcessing("transcribing");
+    try {
+      const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}/voice-intakes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ context, takeId: savedTakeId, action: "retry_transcription" }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Transcription retry failed.");
+      void openSavedTake(savedTakeId);
+    } catch (cause) {
+      setProcessing("failed");
+      setError(cause instanceof Error ? cause.message : "Transcription retry failed.");
     }
   }
 
   async function applyAllChanges() {
-    if (readyChanges.length === 0 || applyState === "applying") return;
+    if (readyChanges.length === 0 || applyState === "applying" || !analysis || !savedTakeId) return;
     setError(null);
     setApplyState("applying");
-    const groups = new Map<string, AnalysisChange[]>();
-    for (const change of readyChanges) {
-      if (!change.targetRef) continue;
-      groups.set(change.targetRef, [...(groups.get(change.targetRef) ?? []), change]);
-    }
-    const completedKeys = new Set<string>();
     try {
-      for (const [targetRef, changes] of groups) {
-        const target = analysisTargets.find((item) => item.targetRef === targetRef);
-        const tabId = targetRef.startsWith("tab:") ? targetRef.slice(4) : "";
-        if (!target || !tabId) throw new Error("Smart Mic returned an invalid Story Summary target.");
-        const currentResponse = await fetch(
-          `/api/documents/${encodeURIComponent(documentId)}/tabs/${encodeURIComponent(tabId)}/content`,
-          { cache: "no-store" }
-        );
-        const current = await currentResponse.json();
-        if (!currentResponse.ok) throw new Error(current.error || `Could not read ${target.label}.`);
-        let nextContent = typeof current.content === "string" ? current.content : null;
-        for (const change of changes) {
-          nextContent = appendTiptapDocument(nextContent, taggedToTiptapJson(change.proposedTaggedText));
+      const approvalId = `smartmic_${savedTakeId}`;
+      const response = await fetch(
+        `/api/documents/${encodeURIComponent(documentId)}/voice-intakes/apply`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ approvalId, context, takeId: savedTakeId, analysis }),
         }
-        const save = await fetch(
-          `/api/documents/${encodeURIComponent(documentId)}/tabs/${encodeURIComponent(tabId)}/content`,
-          {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              content: nextContent,
-              forceVersion: true,
-              versionReason: "voice_context_batch_apply",
-            }),
-          }
-        );
-        const savedPayload = await save.json().catch(() => ({}));
-        if (!save.ok) throw new Error(savedPayload.error || `Could not update ${target.label}.`);
-        for (const change of changes) {
-          completedKeys.add(contentHash(`${change.targetRef}\n${change.title}\n${change.proposedTaggedText}`));
-        }
-        setAnalysisTargets((currentTargets) => currentTargets.map((item) =>
-          item.targetRef === targetRef ? { ...item, baselineHash: contentHash(nextContent) } : item
-        ));
-      }
-      setAppliedChanges((currentSet) => new Set([...currentSet, ...completedKeys]));
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "The approved updates could not be saved.");
+      setAppliedChanges(new Set(readyChanges.map((change) =>
+        contentHash(`${change.targetRef}\n${change.title}\n${change.proposedTaggedText}`)
+      )));
       setApplyState("done");
     } catch (cause) {
-      if (completedKeys.size > 0) {
-        setAppliedChanges((currentSet) => new Set([...currentSet, ...completedKeys]));
-      }
       setApplyState("failed");
       setError(cause instanceof Error ? cause.message : "The proposed update could not be applied.");
     }
@@ -337,13 +348,13 @@ export default function SmartMicNotes({
     setSelectionHint(selected.slice(0, 180));
     setError(null);
     setProcessing("idle");
-    setTranscriptSegments([]);
     setAnalysisState("idle");
     setAnalysis(null);
     setAnalysisTargets([]);
     setAppliedChanges(new Set());
     setApplyState("idle");
     setPhase("choosing");
+    void loadHistory();
   }
 
   async function startRecording() {
@@ -359,9 +370,17 @@ export default function SmartMicNotes({
       const candidates = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4", "audio/webm"];
       const mimeType = candidates.find((candidate) => MediaRecorder.isTypeSupported(candidate));
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType, audioBitsPerSecond: 64_000 } : undefined);
+      cancelledRef.current = false;
       chunksRef.current = [];
       recorder.ondataavailable = (event) => { if (event.data.size > 0) chunksRef.current.push(event.data); };
       recorder.onstop = () => {
+        if (cancelledRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          streamRef.current = null;
+          recorderRef.current = null;
+          cancelledRef.current = false;
+          return;
+        }
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
         const nextUrl = URL.createObjectURL(blob);
         setAudioUrl((current) => {
@@ -405,7 +424,10 @@ export default function SmartMicNotes({
     uploadControllerRef.current?.abort();
     uploadControllerRef.current = null;
     const recorder = recorderRef.current;
-    if (recorder && recorder.state !== "inactive") recorder.stop();
+    if (recorder && recorder.state !== "inactive") {
+      cancelledRef.current = true;
+      recorder.stop();
+    }
     streamRef.current?.getTracks().forEach((track) => track.stop());
     if (audioUrl?.startsWith("blob:")) URL.revokeObjectURL(audioUrl);
     audioUrlRef.current = null;
@@ -417,7 +439,6 @@ export default function SmartMicNotes({
     setSeconds(0);
     setPaused(false);
     setProcessing("idle");
-    setTranscriptSegments([]);
     setAnalysisState("idle");
     setAnalysis(null);
     setAnalysisTargets([]);
@@ -469,7 +490,12 @@ export default function SmartMicNotes({
             <div className="mt-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">From: {activeTabTitle ?? "Current document"}{selectionHint ? " · Selected passage captured" : ""}</div>
             {error && <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-300">{error}</p>}
             <button type="button" onClick={() => void startRecording()} className="mt-3 min-h-11 w-full rounded-lg bg-rose-600 px-4 text-sm font-semibold text-white hover:bg-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500">Start recording</button>
-            <button type="button" onClick={() => void resumeLatestTake()} disabled={processing === "transcribing"} className="mt-2 min-h-11 w-full rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:cursor-wait disabled:opacity-60">{processing === "transcribing" ? "Loading latest recording…" : `Resume latest ${selectedContext.label} recording`}</button>
+            <div className="mt-4 border-t pt-3">
+              <div className="flex items-center justify-between gap-3"><p className="text-sm font-semibold">Previous recordings</p><button type="button" onClick={() => void loadHistory()} disabled={historyLoading} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-muted disabled:opacity-50" aria-label="Refresh previous recordings"><RotateCcw className={`h-4 w-4 ${historyLoading ? "animate-spin" : ""}`} /></button></div>
+              {historyError && <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-300">{historyError}</p>}
+              {!historyLoading && history.length === 0 && !historyError && <p className="mt-2 text-xs text-muted-foreground">No saved recordings yet.</p>}
+              <div className="mt-2 max-h-56 space-y-2 overflow-y-auto">{history.map((take) => take.takeId && <button key={take.takeId} type="button" onClick={() => void openSavedTake(take.takeId as string)} className="flex w-full items-center gap-3 rounded-lg border p-3 text-left hover:bg-muted"><Clock3 className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{take.recordedAt ? new Date(take.recordedAt).toLocaleString() : "Saved recording"}</span><span className="mt-0.5 block text-xs text-muted-foreground">{take.durationSec ? formatTime(Math.round(take.durationSec)) : "Duration unavailable"} · {take.status}</span></span>{take.hasTranscript && <FileText className="h-4 w-4 shrink-0 text-emerald-600" aria-label="Transcript ready" />}</button>)}</div>
+            </div>
           </div>
         )}
       </div>
@@ -486,7 +512,7 @@ export default function SmartMicNotes({
               <button type="button" onClick={downloadAudio} className="grid h-11 w-11 place-items-center rounded-lg border hover:bg-muted" aria-label="Download audio"><Download className="h-4 w-4" /></button>
               <button type="button" onClick={() => setPhase("review")} className="min-h-11 rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">Review notes</button>
             </>}
-            <button type="button" onClick={discard} className="grid h-11 w-11 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-red-600" aria-label="Discard recording"><Trash2 className="h-4 w-4" /></button>
+            <button type="button" onClick={discard} className="grid h-11 w-11 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-red-600" aria-label={phase === "recording" ? "Cancel recording" : "Close recorder"}><Trash2 className="h-4 w-4" /></button>
           </div>
           <p className="mt-2 text-xs text-muted-foreground">Stopping sends this take to the staging Whisper recorder for transcription.</p>
         </div>
@@ -494,12 +520,16 @@ export default function SmartMicNotes({
 
       {phase === "review" && (
         <aside className="fixed inset-y-0 right-0 z-[90] flex w-full max-w-[460px] flex-col border-l border-border bg-card shadow-2xl" aria-label="Review voice notes">
-          <div className="flex items-start justify-between border-b p-4"><div><p className="text-base font-semibold">Review recording</p><p className="mt-1 text-xs text-muted-foreground">{selectedContext.label} · Smart Mic</p></div><button type="button" onClick={() => setPhase("recorded")} className="grid h-11 w-11 place-items-center rounded-lg hover:bg-muted" aria-label="Close review"><X className="h-4 w-4" /></button></div>
+          <div className="flex items-start justify-between border-b p-4"><div><p className="text-base font-semibold">Review recording</p><p className="mt-1 text-xs text-muted-foreground">{selectedContext.label} · Smart Mic</p></div><button type="button" onClick={discard} className="grid h-11 w-11 place-items-center rounded-lg hover:bg-muted" aria-label="Close review"><X className="h-4 w-4" /></button></div>
           <div className="flex-1 space-y-4 overflow-y-auto p-4">
             {audioUrl && <audio src={audioUrl} controls className="w-full" />}
+            {audioUrl && <button type="button" onClick={downloadAudio} className="inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-semibold hover:bg-muted"><Download className="h-4 w-4" />Download recording</button>}
+            {transcript && <details className="rounded-xl border border-border p-4"><summary className="cursor-pointer text-sm font-semibold">View transcript</summary><p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{transcript}</p></details>}
             {(processing === "uploading" || processing === "transcribing") && <div role="status" className="flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-900 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-100"><LoaderCircle className="h-5 w-5 animate-spin" /><div><p className="font-semibold">{processing === "uploading" ? "Saving your recording…" : "Transcribing your recording…"}</p><p className="mt-1 text-xs opacity-75">Longer notes can take a few minutes. You can keep this panel open.</p></div></div>}
             {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-200">{error}</p>}
+            {processing === "failed" && savedTakeId && <button type="button" onClick={() => void retryTranscription()} className="min-h-11 w-full rounded-lg border px-4 text-sm font-semibold hover:bg-muted">Retry transcription</button>}
             {transcript && analysisState === "failed" && <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-900 dark:bg-indigo-950/30"><div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-indigo-600" /><p className="text-sm font-semibold">Smart Mic could not finish the categorization</p></div><p className="mt-2 text-sm leading-6 text-muted-foreground">Your recording and transcript are preserved. Retry without recording again.</p><button type="button" onClick={() => void analyzeTranscript()} className="mt-3 min-h-11 w-full rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">Retry categorization</button></div>}
+            {transcript && analysisState === "idle" && !analysis && <button type="button" onClick={() => void analyzeTranscript()} className="min-h-11 w-full rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">Organize transcript into tabs</button>}
             {analysisState === "analyzing" && <div role="status" className="flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-sm text-indigo-900 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-100"><LoaderCircle className="h-5 w-5 animate-spin" /><div><p className="font-semibold">Organizing the transcript…</p><p className="mt-1 text-xs opacity-75">Matching each supported note to its Writer tab.</p></div></div>}
             {analysis && (
               <div className="space-y-4">
@@ -539,7 +569,6 @@ export default function SmartMicNotes({
 
                 {unresolvedChanges.length > 0 && <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/30"><p className="text-sm font-semibold">Needs clarification before saving</p>{unresolvedChanges.map((change, index) => <div key={`${change.title}-${index}`} className="mt-3"><p className="text-sm font-medium">{change.title}</p><p className="mt-1 text-sm leading-6 text-muted-foreground">{change.rationale}</p></div>)}</section>}
                 {analysis.ambiguities.length > 0 && <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/30"><p className="text-sm font-semibold">Questions before saving</p>{analysis.ambiguities.map((item, index) => <p key={index} className="mt-2 text-sm leading-6">{item.question}</p>)}</section>}
-                {analysis.outOfContext.length > 0 && <section className="rounded-xl border border-border p-4"><p className="text-sm font-semibold">Not included in Story Summary</p>{analysis.outOfContext.map((item, index) => <p key={index} className="mt-2 text-sm leading-6 text-muted-foreground">{item.statement} <span className="font-medium">({item.suggestedContext.replace("_", " ")} · work in progress)</span></p>)}</section>}
               </div>
             )}
           </div>

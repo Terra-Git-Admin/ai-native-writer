@@ -4,19 +4,22 @@ import { eq } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { documents } from "@/lib/db/schema";
+import {
+  readRecorderResponse,
+  recorderBaseUrl,
+  recorderIds,
+  STORY_VOICE_CONTEXT,
+} from "@/lib/voice-context/server";
 
 export const runtime = "nodejs";
 
 // Smart Mic V1 intentionally supports only the Story Summary context. Keep the
 // context value stable so future contexts can be enabled without moving saved
 // recordings to a different recorder key.
-const VALID_CONTEXTS = new Set(["story_context"]);
-const LOCAL_STAGING_RECORDER = "https://stage-plotos-backend.plotpix.ai";
+const VALID_CONTEXTS = new Set([STORY_VOICE_CONTEXT]);
 
-function recorderBaseUrl() {
-  const configured = process.env.WRITER_RECORDER_BASE_URL?.replace(/\/$/, "");
-  if (configured) return configured;
-  return process.env.BYPASS_AUTH === "true" ? LOCAL_STAGING_RECORDER : null;
+function isValidContext(context: string): context is typeof STORY_VOICE_CONTEXT {
+  return VALID_CONTEXTS.has(context as typeof STORY_VOICE_CONTEXT);
 }
 
 async function ownedDocument(id: string, userId: string) {
@@ -25,22 +28,6 @@ async function ownedDocument(id: string, userId: string) {
     columns: { id: true, title: true, ownerId: true },
   });
   return doc?.ownerId === userId ? doc : null;
-}
-
-function recorderIds(documentId: string, context: string) {
-  return {
-    scriptId: `writer_${documentId}`,
-    episodeId: `notes_${context}`,
-  };
-}
-
-async function readRecorderResponse(response: Response) {
-  const text = await response.text();
-  try {
-    return text ? JSON.parse(text) : null;
-  } catch {
-    return { error: text.slice(0, 500) };
-  }
 }
 
 export async function POST(
@@ -64,17 +51,40 @@ export async function POST(
     );
   }
 
+  const contentType = request.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const context = String(body.context ?? "");
+    const takeId = String(body.takeId ?? "");
+    if (body.action !== "retry_transcription" || !isValidContext(context) || !/^[A-Za-z0-9_-]{1,200}$/.test(takeId)) {
+      return NextResponse.json({ error: "Invalid transcription retry." }, { status: 400 });
+    }
+    const { scriptId, episodeId } = recorderIds(id);
+    const response = await fetch(
+      `${baseUrl}/meeting-records/take/${encodeURIComponent(scriptId)}/${encodeURIComponent(episodeId)}/${encodeURIComponent(takeId)}/retry`,
+      { method: "POST", headers: { email: session.user.email }, cache: "no-store" }
+    );
+    const payload = await readRecorderResponse(response);
+    if (!response.ok) {
+      return NextResponse.json(
+        { error: payload?.message || payload?.error || "Transcription retry failed." },
+        { status: response.status }
+      );
+    }
+    return NextResponse.json({ ok: true, status: "transcribing", takeId }, { status: 202 });
+  }
+
   const incoming = await request.formData();
   const audio = incoming.get("audio");
   const context = String(incoming.get("context") ?? "");
   if (!(audio instanceof File) || audio.size === 0) {
     return NextResponse.json({ error: "Missing audio recording." }, { status: 400 });
   }
-  if (!VALID_CONTEXTS.has(context)) {
+  if (!isValidContext(context)) {
     return NextResponse.json({ error: "Invalid voice-note context." }, { status: 400 });
   }
 
-  const { scriptId, episodeId } = recorderIds(id, context);
+  const { scriptId, episodeId } = recorderIds(id);
   const outgoing = new FormData();
   outgoing.set("audio", audio, audio.name || "writer-note.webm");
   outgoing.set("seriesTitle", doc.title || "Writer voice notes");
@@ -122,7 +132,8 @@ export async function GET(
   const takeId = url.searchParams.get("takeId") ?? "";
   const audio = url.searchParams.get("audio") ?? "";
   const download = url.searchParams.get("download") ?? "";
-  if (!VALID_CONTEXTS.has(context) || (takeId && !/^[A-Za-z0-9_-]{1,200}$/.test(takeId))) {
+  const list = url.searchParams.get("list") ?? "";
+  if (!isValidContext(context) || (takeId && !/^[A-Za-z0-9_-]{1,200}$/.test(takeId))) {
     return NextResponse.json({ error: "Invalid transcription lookup." }, { status: 400 });
   }
 
@@ -134,7 +145,31 @@ export async function GET(
     );
   }
 
-  const { scriptId, episodeId } = recorderIds(id, context);
+  const { scriptId, episodeId } = recorderIds(id);
+  if (list === "1") {
+    const response = await fetch(
+      `${baseUrl}/meeting-records/takes/${encodeURIComponent(scriptId)}/${encodeURIComponent(episodeId)}`,
+      { headers: { email: session.user.email }, cache: "no-store" }
+    );
+    const payload = await readRecorderResponse(response);
+    if (!response.ok) {
+      return NextResponse.json(
+        { error: payload?.message || payload?.error || "Recording history could not be loaded." },
+        { status: response.status }
+      );
+    }
+    const all = Array.isArray(payload?.data) ? payload.data : [];
+    const takes = all.slice(0, 50).map((record: Record<string, unknown>) => ({
+      takeId: typeof record.takeId === "string" ? record.takeId : null,
+      status: typeof record.status === "string" ? record.status : "transcribing",
+      recordedAt: typeof record.recordedAt === "string" ? record.recordedAt : null,
+      durationSec: typeof record.durationSec === "number" ? record.durationSec : null,
+      error: typeof record.error === "string" ? record.error : null,
+      hasAudio: typeof record.nasPath === "string" && record.nasPath.length > 0,
+      hasTranscript: record.status === "ready",
+    }));
+    return NextResponse.json({ takes, hasMore: all.length > takes.length });
+  }
   if (audio === "1" || download === "audio") {
     const audioPath = takeId
       ? `/meeting-records/take/${encodeURIComponent(scriptId)}/${encodeURIComponent(episodeId)}/${encodeURIComponent(takeId)}/audio`

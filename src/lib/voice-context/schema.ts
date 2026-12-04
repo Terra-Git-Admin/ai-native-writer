@@ -91,7 +91,7 @@ export const VOICE_CONTEXT_ANALYZER_JSON_SCHEMA = {
         required: ["statement", "suggestedContext", "evidenceSegmentIds"],
         properties: {
           statement: { type: "string" as const, minLength: 1 },
-          suggestedContext: { type: "string" as const, enum: ["story_context", "plots", "predefined"] },
+          suggestedContext: { type: "string" as const, enum: ["story_context"] },
           evidenceSegmentIds: evidenceIds,
         },
       },

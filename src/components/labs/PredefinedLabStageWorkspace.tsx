@@ -881,7 +881,7 @@ export default function PredefinedLabStageWorkspace({
               targetPlotText: instruction,
               targetPlotSectionUid: activeSelectedPlot.sectionUid,
               writerInstruction: userInstruction,
-              modelId: "gemini-4-argon",
+              modelId: "gemini-3.1-pro-preview",
               promptMode: mode,
               selectedPreviousEpisodes: activeSelectedPredefs.map((episode) => ({
                 sectionUid: episode.sectionUid,
@@ -1876,7 +1876,7 @@ export default function PredefinedLabStageWorkspace({
                     type="button"
                     disabled={!latestBaseDraft || isStreaming}
                     onClick={() => void runDialogueEnhancer()}
-                    title="Runs dialogue and visual enhancement together with Gemini 4 Argon and returns one final result"
+                    title="Runs dialogue and visual enhancement together with Gemini 3.1 Pro and returns one final result"
                     className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
                     Enhance Dialogue + Visuals

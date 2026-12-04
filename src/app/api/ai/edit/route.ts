@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { documents, predefinedBulkRuns, prompts } from "@/lib/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
-import { getAIModel, getLatestGeminiModel } from "@/lib/ai/providers";
+import { getAIModel } from "@/lib/ai/providers";
 import { logTrace } from "@/lib/saveTrace";
 import {
   EDIT_SYSTEM_PROMPT,
@@ -208,7 +208,6 @@ export async function POST(req: Request) {
     messages,
     mode = "edit",
     modelId,
-    thinking,
     documentId,
   } = body as {
     messages: { role: "user" | "assistant"; content: string }[];
@@ -323,14 +322,10 @@ export async function POST(req: Request) {
 
   try {
     const requestedModelId =
-      PREDEFINED_LAB_ENHANCER_MODES.has(safeMode)
-        ? "gemini-4-argon"
-        : PREDEFINED_LAB_FORCED_GEMINI_31_MODES.has(safeMode)
+      PREDEFINED_LAB_ENHANCER_MODES.has(safeMode) || PREDEFINED_LAB_FORCED_GEMINI_31_MODES.has(safeMode)
         ? "gemini-3.1-pro-preview"
         : modelId || "claude-sonnet-4-20250514";
-    const model = PREDEFINED_LAB_ENHANCER_MODES.has(safeMode)
-      ? await getLatestGeminiModel()
-      : await getAIModel(requestedModelId, true);
+    const model = await getAIModel(requestedModelId, true);
     logTrace("ai.edit.model_resolved", {
       mode: safeMode,
       orientation,

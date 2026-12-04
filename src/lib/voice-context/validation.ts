@@ -7,8 +7,6 @@ import type {
 
 const ALLOWED_TARGETS: Record<VoiceMacroContext, ReadonlySet<VoiceTargetKind>> = {
   story_context: new Set(["source_notes", "characters", "locations"]),
-  plots: new Set(["microdrama_plots", "episode_sketches"]),
-  predefined: new Set(["predefined_episodes"]),
 };
 
 const TAGGED_LINE = /^\[(H1|H2|H3|P|UL|OL)\]\s+\S.*$/;
@@ -77,6 +75,9 @@ export function validateVoiceContextAnalysis(
   analysis.outOfContext.forEach((item, index) =>
     validateEvidence(`outOfContext[${index}]`, item.evidenceSegmentIds, segmentIds, issues)
   );
+  if (analysis.outOfContext.length > 0) {
+    issues.push("Smart Mic V1 must retain useful free-form material in Summary, not outOfContext.");
+  }
   analysis.ambiguities.forEach((item, index) =>
     validateEvidence(`ambiguities[${index}]`, item.evidenceSegmentIds, segmentIds, issues)
   );
@@ -107,6 +108,7 @@ export function validateVoiceContextAnalysis(
       issues.push(`${label} targets ${target.kind}, which is outside ${input.selectedContext}.`);
     }
     if (target.containsCommentMarks) issues.push(`${label} targets text with comment marks and cannot be ready.`);
+    if (change.operation !== "append") issues.push(`${label} uses ${change.operation}; Smart Mic V1 is append-only.`);
     const changeEvidence = new Set(change.evidenceSegmentIds);
     const hasMatchingCorrection = analysis.findings.some(
       (finding) => finding.kind === "correction"

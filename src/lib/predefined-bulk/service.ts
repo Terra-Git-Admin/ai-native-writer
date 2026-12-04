@@ -11,7 +11,7 @@ import {
   prompts,
   tabs,
 } from "@/lib/db/schema";
-import { getAIModel, getLatestGeminiModel } from "@/lib/ai/providers";
+import { getAIModel } from "@/lib/ai/providers";
 import {
   PREDEFINED_LAB_BEATS_PROMPT,
   PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT,
@@ -304,7 +304,7 @@ export async function createPredefinedBulkEnhancementRun(input: {
       plotTabId: sourceRun.plotTabId,
       predefinedTabId: sourceRun.predefinedTabId,
       status: "pending",
-      modelId: "gemini-4-argon",
+      modelId: "gemini-3.1-pro-preview",
       thinking: true,
       planHash: `enhance:${sourceRun.id}:${targets.map(({ section }) => section.hash).join(":")}`,
       totalItems: targets.length,
@@ -411,8 +411,9 @@ async function generateEnhancementStage(input: {
   signal: AbortSignal;
 }): Promise<string> {
   let streamError: unknown = null;
+  const modelLabel = "Gemini 3.1 Pro";
   const result = streamText({
-    model: await getLatestGeminiModel(),
+    model: await getAIModel("gemini-3.1-pro-preview", true),
     system: await resolveSystemPrompt(input.mode, input.orientation),
     messages: [{ role: "user", content: input.context }],
     abortSignal: input.signal,
@@ -433,9 +434,9 @@ async function generateEnhancementStage(input: {
     if (/API key not valid|API_KEY_INVALID/i.test(message)) {
       throw new Error("Gemini API key is invalid. Update it in Admin Settings, then retry this episode.");
     }
-    throw new Error(`Gemini 4 Argon request failed: ${message.slice(0, 300)}`);
+    throw new Error(`${modelLabel} request failed: ${message.slice(0, 300)}`);
   }
-  if (!output.trim()) throw new Error("No output returned from Gemini 4 Argon.");
+  if (!output.trim()) throw new Error(`No output returned from ${modelLabel}.`);
   return output.trim();
 }
 
@@ -714,7 +715,7 @@ async function captureEnhancementSnapshot(
       bulkItemId: item.id,
       sourceRunId: run.sourceRunId,
       enhancementStage: stage,
-      modelId: "gemini-4-argon",
+      modelId: "gemini-3.1-pro-preview",
     },
   });
 }

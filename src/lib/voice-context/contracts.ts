@@ -1,13 +1,10 @@
-export const VOICE_MACRO_CONTEXTS = ["story_context", "plots", "predefined"] as const;
+export const VOICE_MACRO_CONTEXTS = ["story_context"] as const;
 export type VoiceMacroContext = (typeof VOICE_MACRO_CONTEXTS)[number];
 
 export const VOICE_TARGET_KINDS = [
   "source_notes",
   "characters",
   "locations",
-  "microdrama_plots",
-  "episode_sketches",
-  "predefined_episodes",
 ] as const;
 export type VoiceTargetKind = (typeof VOICE_TARGET_KINDS)[number];
 
