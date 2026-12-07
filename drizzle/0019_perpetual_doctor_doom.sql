@@ -1,0 +1,1 @@
+ALTER TABLE `plot_lab_sessions` ADD `season_plan_draft_json` text;

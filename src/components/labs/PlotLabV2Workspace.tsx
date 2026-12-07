@@ -34,6 +34,8 @@ import type {
   PlotLabReferenceInput,
   PlotLabSessionState,
 } from "@/lib/plot-lab-v2/contracts";
+import { canRestartPlotLabSession } from "@/lib/plot-lab-v2/contracts";
+import SeasonPlanWorkspace from "@/components/labs/SeasonPlanWorkspace";
 
 interface PlotLabV2WorkspaceProps {
   documentId: string;
@@ -500,7 +502,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   }, [setPaneWidth]);
 
   const visibleThread = archivedThread ?? thread;
-  const canRestart = Boolean(thread.session?.seed);
+  const canRestart = canRestartPlotLabSession(thread.session);
 
   return (
     <aside
@@ -646,6 +648,15 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
         <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading Plot Lab…
         </div>
+      ) : thread.session?.seasonPlanDraft || !thread.session?.seed ? (
+        <SeasonPlanWorkspace
+          documentId={documentId}
+          session={thread.session}
+          messages={thread.messages}
+          mutating={mutating}
+          error={error}
+          sendAction={sendAction}
+        />
       ) : !thread.session?.seed ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <div className="rounded-xl border border-border bg-card p-4 shadow-sm">

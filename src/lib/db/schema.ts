@@ -352,8 +352,9 @@ export const plotLabSessions = sqliteTable(
     activeJobId: text("active_job_id"),
     pendingSyncActionId: text("pending_sync_action_id"),
     failedStage: text("failed_stage", {
-      enum: ["purpose_planning", "plot_writing", "source_truth", "endpoint_exploration", "route_exploration", "specialist_planning", "creative_authoring", "holistic_qa", "targeted_repair", "connecting", "creative", "unit_creative", "continuity"],
+      enum: ["purpose_planning", "plot_writing", "source_truth", "endpoint_exploration", "route_exploration", "specialist_planning", "creative_authoring", "holistic_qa", "targeted_repair", "connecting", "creative", "unit_creative", "continuity", "season_mapping", "season_ideation", "season_arc_planning", "season_episode_writing", "season_review", "season_repair"],
     }),
+    seasonPlanDraftJson: text("season_plan_draft_json"),
     promptVersionsJson: text("prompt_versions_json").notNull().default("{}"),
     modelAssignmentsJson: text("model_assignments_json").notNull().default("{}"),
     trainingPackVersion: text("training_pack_version").notNull(),

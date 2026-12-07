@@ -32,6 +32,7 @@ import {
   createPlotLabIntakeSession,
   transitionPlotLabSession,
 } from "./state-machine";
+import { hydrateSeasonPlanDraft } from "./season-plan-contracts";
 
 type Database = BetterSQLite3Database<typeof schema>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -92,6 +93,9 @@ function toSession(row: SessionRow): PlotLabSessionState {
     promptVersions: parseJson(row.promptVersionsJson, {}),
     modelAssignments: parseJson(row.modelAssignmentsJson, {}),
     trainingPackVersion: row.trainingPackVersion,
+    seasonPlanDraft: row.seasonPlanDraftJson
+      ? hydrateSeasonPlanDraft(parseJson(row.seasonPlanDraftJson, undefined))
+      : undefined,
     archivedAt: toIso(row.archivedAt),
   };
 }
@@ -160,6 +164,7 @@ function sessionInsertValues(state: PlotLabSessionState, now: Date) {
     promptVersionsJson: JSON.stringify(state.promptVersions),
     modelAssignmentsJson: JSON.stringify(state.modelAssignments),
     trainingPackVersion: state.trainingPackVersion,
+    seasonPlanDraftJson: state.seasonPlanDraft ? JSON.stringify(state.seasonPlanDraft) : null,
     createdAt: now,
     updatedAt: now,
     archivedAt: state.archivedAt ? new Date(state.archivedAt) : null,
@@ -186,6 +191,7 @@ function mutableSessionValues(state: PlotLabSessionState, now: Date) {
     promptVersionsJson: JSON.stringify(state.promptVersions),
     modelAssignmentsJson: JSON.stringify(state.modelAssignments),
     trainingPackVersion: state.trainingPackVersion,
+    seasonPlanDraftJson: state.seasonPlanDraft ? JSON.stringify(state.seasonPlanDraft) : null,
     updatedAt: now,
     archivedAt: state.archivedAt ? new Date(state.archivedAt) : null,
   };

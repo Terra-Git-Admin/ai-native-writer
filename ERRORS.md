@@ -4,6 +4,13 @@ Failed approaches and what worked instead. Check before trying similar approache
 
 ---
 
+## 2026-12-01 - Full-season feedback, selection, and lineage looked interactive but lost intent
+
+- **What failed:** In the Prince dogfood, thumbs-down opened a distant global composer without durably attaching the explanation to the episode; four thumbs-up clicks were rejected after the seven-beat ceiling without a clear guard; generated episodes looked disconnected from approved arcs because exported output artifact references were empty; and forge/blacksmith imagery repeated across every lens and nine of 26 episodes.
+- **Root cause:** Rating, explanation, and revision were separate UI events instead of one targeted feedback contract. The client allowed an invalid eighth selection and relied on a later server rejection. Generation lineage was stored in content fields but not exported or enforced at the arc/episode boundary. Motif diversity lived only as general prompt guidance, so repeated profession/prop imagery passed curation and review.
+- **What worked:** Put negative feedback inside the affected card and persist it only with its explicit target; disable invalid selections before the click and explain the lens imbalance; derive export lineage from jobs and final artifacts; validate selected-beat journeys against arc IDs; escalate mapping findings to repair-required; and audit motif families across lenses plus episode staging in prompt v3.2.
+- **Note for next time:** Interaction affordances must match the state-machine contract. If an action cannot succeed, disable it with a reason. Treat artifact lineage and cross-card diversity as validated product data, not merely prose-quality suggestions.
+
 ## 2026-09-25 - Pitch Lab page wrapper cleanup gotcha
 
 - **What failed:** `apply_patch` failed twice when trying to delete `src/app/pitch-lab/page.tsx` outright during the AI Studio migration.
@@ -60,4 +67,10 @@ Failed approaches and what worked instead. Check before trying similar approache
 - **Root cause:** The v1.1 prompt over-weighted the surrounding place description instead of identifying each clause's semantic subject.
 - **What worked:** Prompt v1.2 requires clause splitting and a subject audit: physical places/properties route to Locations; human entities, casting, occupancy, blocking, and actions route to Characters even when mentioned inside a location description.
 - **Note for next time:** Test mixed-entity utterances, not only single-topic fixtures. Classification should answer what the subject is before deciding which tab receives it.
+## 2026-11-30 - Full-season generation rejected usable partial work
+
+- **What failed:** A guided Prince run generated the spine, selected Story beats, enriched arcs, and 20 episode plots, but the UI paused twice. Arc repair failed after Gemini changed writer-approved beat IDs. Episode generation failed when one arc response omitted at least one episode, even though three other arcs completed successfully.
+- **Root cause:** Writer-approved selections were treated as model-authored fields that had to be reproduced exactly, and episode validation was all-or-nothing at the arc level. Invalid output was rejected before its usable episodes and exact missing slots could be retained for targeted repair. The UI also hid arc `ideaIds` and thread plans, making successful beat integration look absent.
+- **What worked:** Keep approved IDs in server-owned state; validate and checkpoint episodes independently; continue parallel arc work; retry only missing episode numbers; show unresolved gaps without a workflow-level hard failure; expose Beat-to-spine and Beat-to-arc integration in the UI.
+- **Note for next time:** Model output should provide creative content, not authoritative workflow identity or completeness bookkeeping. Preserve partial structured output and distinguish “usable with gaps” from “unusable.”
 

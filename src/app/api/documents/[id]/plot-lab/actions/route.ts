@@ -7,6 +7,11 @@ import {
 } from "@/lib/plot-lab-v2/action-service";
 import { DrizzlePlotLabRepository } from "@/lib/plot-lab-v2/repository";
 import { authorizePlotLabV2, plotLabErrorResponse } from "@/lib/plot-lab-v2/route-support";
+import {
+  executeSeasonPlanAction,
+  parseSeasonPlanEnvelope,
+  SeasonPlanServiceError,
+} from "@/lib/plot-lab-v2/season-plan-service";
 
 export async function POST(
   request: Request,
@@ -19,6 +24,17 @@ export async function POST(
 
   try {
     const body = await request.json().catch(() => null);
+    const seasonEnvelope = parseSeasonPlanEnvelope(body);
+    if (seasonEnvelope) {
+      const result = await executeSeasonPlanAction({
+        database: db,
+        documentId,
+        userId: authorization.userId,
+        isAdmin: authorization.isAdmin,
+        envelope: seasonEnvelope,
+      });
+      return NextResponse.json(result);
+    }
     const envelope = parsePlotLabActionEnvelope(body);
     const result = await executeMockPlotLabAction({
       database: db,
@@ -30,6 +46,17 @@ export async function POST(
     });
     return NextResponse.json(result);
   } catch (error) {
+    if (error instanceof SeasonPlanServiceError) {
+      let canonical: unknown;
+      if (error.status === 409) {
+        try {
+          canonical = await new DrizzlePlotLabRepository(db).getSessionThread({ documentId, userId: authorization.userId, isAdmin: authorization.isAdmin, limit: 50 });
+        } catch {
+          canonical = undefined;
+        }
+      }
+      return NextResponse.json({ error: error.message, code: error.code, canonical }, { status: error.status });
+    }
     const code =
       error && typeof error === "object" && "code" in error
         ? String(error.code)
