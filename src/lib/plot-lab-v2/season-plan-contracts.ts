@@ -2,6 +2,9 @@ export type SeasonPlanMode = "direct" | "guided";
 export type SeasonPlanRating = "up" | "down" | "neutral";
 export type SeasonArtifactType = "spine" | "idea" | "arc" | "episode" | "arc_map" | "episode_plan" | "session";
 export type SeasonIdeaLens = "roles" | "relationships" | "power" | "cinematic" | "writer" | "additional" | "legacy";
+export type SeasonPlanPhase = "story_spine" | "story_beats" | "enriched_spine" | "episode_plan";
+export type SeasonRouteDisposition = "draft" | "candidate" | "master" | "superseded";
+export type SeasonPhaseVersionStatus = "proposal" | "approved" | "superseded" | "rejected";
 
 export type SeasonPlanStatus = "idle" | "generating_spine" | "spine_ready" | "generating_ideas" | "ideas_ready" | "generating_arcs" | "arcs_ready" | "generating_episodes" | "review" | "saving" | "saved" | "recoverable_error";
 
@@ -56,24 +59,49 @@ export interface SeasonPlanConflict { id: string; message: string; sourceRef: st
 export interface SeasonPlanRevisionPreview { instruction: string; firstAffectedEpisode: number; lastAffectedEpisode: number; affectedArcIds: string[]; explanation: string }
 export interface SeasonSpineRevisionPreview { instruction: string; targetMovementId?: string; proposedSpine: SeasonSpineMovement[]; directlyChangedMovementIds: string[]; downstreamMovementIds: string[]; preservedMovementIds: string[]; explanation: string }
 
+export interface SeasonPhaseVersion {
+  id: string;
+  phase: SeasonPlanPhase;
+  parentVersionId?: string;
+  status: SeasonPhaseVersionStatus;
+  author: "levi" | "writer" | "autobuild";
+  content: unknown;
+  changeSummary: string;
+  preservedItemIds: string[];
+  changedItemIds: string[];
+  removedItemIds: string[];
+  jobId?: string;
+  voiceTakeId?: string;
+  createdAt: string;
+}
+
+export interface SeasonRouteProjection {
+  decisionsSectionUid?: string;
+  decisionsSectionHash?: string;
+  managedPlotSectionUids: string[];
+  managedPlotSectionHashes: Record<string, string>;
+}
+
 export interface PlotLabSeasonPlanDraft {
-  schemaVersion: 2; mode: SeasonPlanMode; status: SeasonPlanStatus; guidance: string; storyState?: SeasonStoryState;
+  schemaVersion: 3; mode: SeasonPlanMode; status: SeasonPlanStatus; guidance: string; storyState?: SeasonStoryState;
   spine: SeasonSpineMovement[]; ideaPages: SeasonIdeaPage[]; ideas: SeasonStoryIdea[]; arcs: SeasonArc[]; threadPlan: SeasonThreadPlan[]; episodes: SeasonEpisodePlot[]; episodeGenerationIssues: SeasonEpisodeGenerationIssue[]; feedbackEvents: SeasonPlanFeedbackEvent[];
   sessionRating?: SeasonPlanRating; sessionFeedback?: string; startEpisode?: number; endingEpisode?: number; recommendedEndingEpisode?: number; seasonPromise?: string;
   sourceReceipt?: SeasonPlanSourceReceipt; conflicts: SeasonPlanConflict[]; spineRevisionPreview?: SeasonSpineRevisionPreview; revisionPreview?: SeasonPlanRevisionPreview; warnings: string[]; failure?: SeasonPlanFailure;
+  activePhase: SeasonPlanPhase; phaseVersions: SeasonPhaseVersion[]; routeProjection: SeasonRouteProjection;
+  sourceBaseline?: unknown; migratedFromSchemaVersion?: number;
   version: number; activeJobId?: string; failedStage?: string; savedAt?: string; updatedAt: string;
 }
 
 export function createEmptySeasonPlanDraft(mode: SeasonPlanMode = "guided", now = new Date().toISOString()): PlotLabSeasonPlanDraft {
-  return { schemaVersion: 2, mode, status: "idle", guidance: "", spine: [], ideaPages: [], ideas: [], arcs: [], threadPlan: [], episodes: [], episodeGenerationIssues: [], feedbackEvents: [], conflicts: [], warnings: [], version: 0, updatedAt: now };
+  return { schemaVersion: 3, mode, status: "idle", guidance: "", spine: [], ideaPages: [], ideas: [], arcs: [], threadPlan: [], episodes: [], episodeGenerationIssues: [], feedbackEvents: [], conflicts: [], warnings: [], activePhase: "story_spine", phaseVersions: [], routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} }, version: 0, updatedAt: now };
 }
 
 /** Hydrates local v1 sessions without making the writer restart or lose selections. */
 export function hydrateSeasonPlanDraft(value: unknown, now = new Date().toISOString()): PlotLabSeasonPlanDraft {
   const raw = value && typeof value === "object" ? value as Record<string, unknown> : {};
-  if (raw.schemaVersion === 2) {
+  if (raw.schemaVersion === 3) {
     const draft = raw as unknown as PlotLabSeasonPlanDraft;
-    return { ...draft, warnings: [...new Set(draft.warnings ?? [])], spine: draft.spine ?? [], ideaPages: draft.ideaPages ?? [], ideas: draft.ideas ?? [], threadPlan: draft.threadPlan ?? [], episodeGenerationIssues: draft.episodeGenerationIssues ?? [], feedbackEvents: draft.feedbackEvents ?? [] };
+    return { ...draft, warnings: [...new Set(draft.warnings ?? [])], spine: draft.spine ?? [], ideaPages: draft.ideaPages ?? [], ideas: draft.ideas ?? [], threadPlan: draft.threadPlan ?? [], episodeGenerationIssues: draft.episodeGenerationIssues ?? [], feedbackEvents: draft.feedbackEvents ?? [], phaseVersions: draft.phaseVersions ?? [], routeProjection: draft.routeProjection ?? { managedPlotSectionUids: [], managedPlotSectionHashes: {} } };
   }
   const legacyIdeas = Array.isArray(raw.ideas) ? raw.ideas as Array<Record<string, unknown>> : [];
   const ideas: SeasonStoryIdea[] = legacyIdeas.map((idea, index) => ({
@@ -92,9 +120,9 @@ export function hydrateSeasonPlanDraft(value: unknown, now = new Date().toISOStr
   }));
   const episodes = (Array.isArray(raw.episodes) ? raw.episodes as SeasonEpisodePlot[] : []).map((episode) => ({ ...episode, artifactVersion: episode.artifactVersion ?? 1 }));
   const mode: SeasonPlanMode = raw.mode === "direct" ? "direct" : "guided";
-  return { ...createEmptySeasonPlanDraft(mode, now), ...(raw as Partial<PlotLabSeasonPlanDraft>), schemaVersion: 2, mode,
+  return { ...createEmptySeasonPlanDraft(mode, now), ...(raw as Partial<PlotLabSeasonPlanDraft>), schemaVersion: 3, migratedFromSchemaVersion: Number(raw.schemaVersion ?? 1), mode,
     ideaPages: ideas.length ? [{ id: "legacy-ideas", title: "Earlier ideas", lens: "legacy", ideas, generatedAt: String(raw.updatedAt ?? now) }] : [],
-    ideas, arcs, episodes, threadPlan: [], feedbackEvents: [], warnings: [...new Set(Array.isArray(raw.warnings) ? raw.warnings.map(String) : [])], updatedAt: String(raw.updatedAt ?? now) };
+    ideas, arcs, episodes, threadPlan: [], feedbackEvents: [], phaseVersions: [], routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} }, warnings: [...new Set(Array.isArray(raw.warnings) ? raw.warnings.map(String) : [])], updatedAt: String(raw.updatedAt ?? now) };
 }
 
 export type PlotLabSeasonPlanAction =
@@ -125,11 +153,19 @@ export type PlotLabSeasonPlanAction =
   | { kind: "retry_season_stage" }
   | { kind: "retry_missing_episodes" }
   | { kind: "edit_episode_plot"; episodeNumber: number; plot: string }
+  | { kind: "submit_phase_feedback"; phase: SeasonPlanPhase; instruction: string; baseVersionId?: string; voiceTakeId?: string }
+  | { kind: "approve_phase_version"; phase: SeasonPlanPhase; versionId: string }
+  | { kind: "reject_phase_version"; phase: SeasonPlanPhase; versionId: string }
+  | { kind: "edit_phase_item"; phase: SeasonPlanPhase; itemId: string; patch: Record<string, string> }
+  | { kind: "fork_season_route"; phase: SeasonPlanPhase; versionId: string }
+  | { kind: "save_candidate_route" }
+  | { kind: "promote_route_to_master"; confirmReplaceEditedMaster?: boolean }
+  | { kind: "import_candidate_edits"; taggedText: string }
   | { kind: "preview_season_revision"; instruction: string; target?: { artifactType: SeasonArtifactType; artifactId: string; artifactVersion: number } }
   | { kind: "apply_season_revision" }
   | { kind: "resolve_season_conflict"; conflictId: string; resolution: "keep_existing" | "change_direction" }
   | { kind: "save_season_plan" };
 
 export function isSeasonPlanAction(action: { kind: string }): action is PlotLabSeasonPlanAction {
-  return ["begin_season_plan", "approve_story_spine", "edit_established_spine_summary", "preview_spine_revision", "apply_spine_revision", "set_story_idea", "rate_story_idea", "rate_season_artifact", "rate_season_session", "add_story_idea", "request_idea_page", "request_idea_variant", "resolve_idea_variant", "season_chat", "build_story_arcs", "approve_story_arcs", "retry_season_stage", "retry_missing_episodes", "edit_episode_plot", "preview_season_revision", "apply_season_revision", "resolve_season_conflict", "save_season_plan"].includes(action.kind);
+  return ["begin_season_plan", "approve_story_spine", "edit_established_spine_summary", "preview_spine_revision", "apply_spine_revision", "set_story_idea", "rate_story_idea", "rate_season_artifact", "rate_season_session", "add_story_idea", "request_idea_page", "request_idea_variant", "resolve_idea_variant", "season_chat", "build_story_arcs", "approve_story_arcs", "retry_season_stage", "retry_missing_episodes", "edit_episode_plot", "submit_phase_feedback", "approve_phase_version", "reject_phase_version", "edit_phase_item", "fork_season_route", "save_candidate_route", "promote_route_to_master", "import_candidate_edits", "preview_season_revision", "apply_season_revision", "resolve_season_conflict", "save_season_plan"].includes(action.kind);
 }

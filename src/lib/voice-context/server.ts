@@ -8,6 +8,8 @@ import { contentHash } from "@/lib/saveTrace";
 import type { VoiceTargetCatalogItem, VoiceTranscriptSegment } from "./contracts";
 
 export const STORY_VOICE_CONTEXT = "story_context" as const;
+export const PLOT_LAB_VOICE_CONTEXT = "plot_lab_feedback" as const;
+export type WriterVoiceContext = typeof STORY_VOICE_CONTEXT | typeof PLOT_LAB_VOICE_CONTEXT;
 export const LOCAL_STAGING_RECORDER = "https://stage-plotos-backend.plotpix.ai";
 
 export function recorderBaseUrl() {
@@ -16,10 +18,10 @@ export function recorderBaseUrl() {
   return process.env.BYPASS_AUTH === "true" ? LOCAL_STAGING_RECORDER : null;
 }
 
-export function recorderIds(documentId: string) {
+export function recorderIds(documentId: string, context: WriterVoiceContext = STORY_VOICE_CONTEXT) {
   return {
     scriptId: `writer_${documentId}`,
-    episodeId: `notes_${STORY_VOICE_CONTEXT}`,
+    episodeId: `notes_${context}`,
   };
 }
 

@@ -33,6 +33,7 @@ import type {
   PlotLabPurposeMap,
   PlotLabReferenceInput,
   PlotLabSessionState,
+  PlotLabSessionHistoryEntry,
 } from "@/lib/plot-lab-v2/contracts";
 import { canRestartPlotLabSession } from "@/lib/plot-lab-v2/contracts";
 import SeasonPlanWorkspace from "@/components/labs/SeasonPlanWorkspace";
@@ -57,9 +58,7 @@ interface ReferenceDraft {
   error?: string;
 }
 
-interface HistoryEntry extends PlotLabSessionState {
-  archivedAt: string;
-}
+type HistoryEntry = PlotLabSessionHistoryEntry;
 
 interface QuestionFeedback {
   messageId: string;
@@ -72,7 +71,6 @@ const MIN_WIDTH = 360;
 const MAX_WIDTH = 680;
 const DEFAULT_WIDTH = 440;
 const WIDTH_STEP = 24;
-const NARROW_VIEWPORT = 1024;
 
 function clampWidth(width: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width));
@@ -199,13 +197,14 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   const [historyLoading, setHistoryLoading] = useState(false);
   const [archivedThread, setArchivedThread] = useState<ThreadResponse | null>(null);
   const [restartOpen, setRestartOpen] = useState(false);
-  const [isNarrow, setIsNarrow] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(1440);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [questionFeedback, setQuestionFeedback] = useState<Record<string, QuestionFeedback>>({});
   const [feedbackDialog, setFeedbackDialog] = useState<{ messageId: string; note: string } | null>(null);
   const [feedbackSavingId, setFeedbackSavingId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
 
   const setPaneWidth = useCallback((next: number) => {
     const clamped = clampWidth(next);
@@ -228,7 +227,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   }, [setPaneWidth]);
 
   useEffect(() => {
-    const update = () => setIsNarrow(window.innerWidth < NARROW_VIEWPORT);
+    const update = () => setViewportWidth(window.innerWidth);
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
@@ -503,11 +502,36 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
 
   const visibleThread = archivedThread ?? thread;
   const canRestart = canRestartPlotLabSession(thread.session);
+  const desktopLayout = viewportWidth >= 1024;
+  const responsiveWidth = desktopLayout ? width : viewportWidth >= 768 ? Math.min(680, viewportWidth) : viewportWidth;
+
+  useEffect(() => {
+    if (desktopLayout) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const pane = paneRef.current;
+    const focusable = () => Array.from(pane?.querySelectorAll<HTMLElement>('button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [tabindex="0"]') ?? []);
+    window.requestAnimationFrame(() => focusable()[0]?.focus());
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
+      if (event.key !== "Tab") return;
+      const controls = focusable();
+      if (!controls.length) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => { document.removeEventListener("keydown", handleKeyDown); previousFocus?.focus(); };
+  }, [desktopLayout, onClose]);
 
   return (
     <aside
-      className="relative flex shrink-0 flex-col border-l border-border bg-background"
-      style={{ width }}
+      ref={paneRef}
+      role={desktopLayout ? undefined : "dialog"}
+      aria-modal={desktopLayout ? undefined : true}
+      className="fixed inset-y-0 right-0 z-50 flex shrink-0 flex-col border-l border-border bg-background lg:relative lg:inset-auto lg:z-auto"
+      style={{ width: responsiveWidth, height: desktopLayout ? undefined : "100dvh" }}
       aria-label="Plot Lab"
     >
       <div
@@ -522,7 +546,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
         onKeyDown={resizeWithKeyboard}
         onDoubleClick={() => setPaneWidth(DEFAULT_WIDTH)}
         title="Drag to resize. Use Left and Right arrows, or press Home to reset."
-        className="absolute bottom-0 left-0 top-0 z-20 w-2 -translate-x-1/2 cursor-col-resize focus-visible:bg-indigo-400 focus-visible:outline-none"
+        className="absolute bottom-0 left-0 top-0 z-20 hidden w-2 -translate-x-1/2 cursor-col-resize focus-visible:bg-indigo-400 focus-visible:outline-none lg:block"
       />
 
       <header className="flex min-h-14 items-center justify-between gap-3 border-b border-border px-4">
@@ -593,16 +617,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
         </div>
       </header>
 
-      {isNarrow ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
-          <div className="max-w-xs rounded-xl border border-border bg-card p-5 shadow-sm">
-            <p className="text-sm font-semibold text-foreground">Plot Lab requires a wider window</p>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Widen the browser to keep the editor and Levi usable side by side.
-            </p>
-          </div>
-        </div>
-      ) : historyOpen ? (
+      {historyOpen ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>
@@ -631,9 +646,9 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
                   onClick={() => void openArchivedSession(entry.sessionId)}
                   className="w-full rounded-lg border border-border bg-card p-3 text-left hover:border-indigo-300 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 >
-                  <span className="block truncate text-sm font-medium text-foreground">{entry.seed || "Untitled session"}</span>
+                  <span className="block truncate text-sm font-medium text-foreground">{entry.seasonRoute?.label || entry.seed || "Untitled session"}</span>
                   <span className="mt-1 block text-xs text-muted-foreground">
-                    Archived {new Date(entry.archivedAt).toLocaleString()}
+                    {entry.seasonRoute?.disposition ? `${entry.seasonRoute.disposition.replace("superseded", "previous master")} · ` : ""}Archived {new Date(entry.archivedAt).toLocaleString()}
                   </span>
                 </button>
               ))}
@@ -648,16 +663,17 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
         <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading Plot Lab…
         </div>
-      ) : thread.session?.seasonPlanDraft || !thread.session?.seed ? (
+      ) : visibleThread.session?.seasonPlanDraft || !visibleThread.session?.seed ? (
         <SeasonPlanWorkspace
           documentId={documentId}
-          session={thread.session}
-          messages={thread.messages}
+          session={visibleThread.session}
+          messages={visibleThread.messages}
           mutating={mutating}
           error={error}
+          readOnly={Boolean(archivedThread) || visibleThread.session?.seasonRoute?.disposition === "master"}
           sendAction={sendAction}
         />
-      ) : !thread.session?.seed ? (
+      ) : !visibleThread.session?.seed ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
             <div className="mb-4 flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">

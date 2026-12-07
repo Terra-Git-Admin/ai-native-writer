@@ -110,7 +110,24 @@ export interface PlotLabSessionState {
   modelAssignments: Record<string, PlotLabModelAssignment>;
   trainingPackVersion: string;
   seasonPlanDraft?: PlotLabSeasonPlanDraft;
+  seasonRoute?: {
+    disposition: "draft" | "candidate" | "master" | "superseded";
+    label: string;
+    parentSessionId?: string;
+    forkPhase?: "story_spine" | "story_beats" | "enriched_spine" | "episode_plan";
+    forkVersionId?: string;
+    masteredAt?: string;
+    masteredBy?: string;
+  };
   archivedAt?: string;
+}
+
+export interface PlotLabSessionHistoryEntry {
+  sessionId: string;
+  seed?: string;
+  phase: PlotLabSessionPhase;
+  archivedAt: string;
+  seasonRoute?: PlotLabSessionState["seasonRoute"];
 }
 
 export function canRestartPlotLabSession(

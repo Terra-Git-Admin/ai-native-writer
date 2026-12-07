@@ -1,9 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "@/lib/db/schema";
 import { aiJobs, documents, plotLabActions, plotLabMessages, plotLabSessions, tabs } from "@/lib/db/schema";
-import { taggedToTiptapJson } from "@/lib/ai/tagged-tiptap";
 import { extractEpisodeSections } from "@/lib/editor/episode-sections";
 import type { PlotLabSessionState } from "@/lib/plot-lab-v2/contracts";
 import {
@@ -12,13 +11,21 @@ import {
   isSeasonPlanAction,
   type PlotLabSeasonPlanAction,
   type PlotLabSeasonPlanDraft,
+  type SeasonPhaseVersion,
+  type SeasonPlanPhase,
   type SeasonPlanConflict,
 } from "@/lib/plot-lab-v2/season-plan-contracts";
 import { resolveSeasonPlanGemini } from "@/lib/plot-lab-v2/season-plan-ai";
-import { compileSeasonPlanSource } from "@/lib/plot-lab-v2/season-plan-source";
+import { compileSeasonPlanSource, type SeasonPlanSourcePacket } from "@/lib/plot-lab-v2/season-plan-source";
 import { DrizzlePlotLabRepository } from "@/lib/plot-lab-v2/repository";
 import { startSeasonPlanJob } from "@/lib/plot-lab-v2/season-plan-runner";
 import { isPlotLabActionId } from "@/lib/plot-lab-v2/action-idempotency";
+import {
+  managedSectionHash,
+  managedTaggedBlock,
+  removeManagedSections,
+  upsertManagedSection,
+} from "@/lib/plot-lab-v2/season-plan-managed-content";
 
 type Database = BetterSQLite3Database<typeof schema>;
 
@@ -103,6 +110,23 @@ export function parseSeasonPlanEnvelope(value: unknown): SeasonPlanEnvelope | nu
     case "edit_episode_plot":
       if (!Number.isInteger(action.episodeNumber) || !nonEmpty(action.plot, 10_000)) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose an episode and add its plot.");
       break;
+    case "submit_phase_feedback":
+      if (!["story_spine", "story_beats", "enriched_spine", "episode_plan"].includes(String(action.phase)) || !nonEmpty(action.instruction, 5_000)) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose a phase and describe the change you want.");
+      if (action.voiceTakeId != null && !/^[A-Za-z0-9_-]{1,200}$/.test(String(action.voiceTakeId))) throw new SeasonPlanServiceError("INVALID_ACTION", "The voice recording reference is invalid.");
+      break;
+    case "approve_phase_version":
+    case "reject_phase_version":
+      if (!["story_spine", "story_beats", "enriched_spine", "episode_plan"].includes(String(action.phase)) || !nonEmpty(action.versionId, 200)) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose a valid proposed version.");
+      break;
+    case "edit_phase_item":
+      if (!["story_spine", "story_beats", "enriched_spine", "episode_plan"].includes(String(action.phase)) || !nonEmpty(action.itemId, 200) || !action.patch || typeof action.patch !== "object") throw new SeasonPlanServiceError("INVALID_ACTION", "Choose a valid item to edit.");
+      break;
+    case "fork_season_route":
+      if (!["story_spine", "story_beats", "enriched_spine", "episode_plan"].includes(String(action.phase)) || !nonEmpty(action.versionId, 200)) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose the approved version to fork from.");
+      break;
+    case "import_candidate_edits":
+      if (!nonEmpty(action.taggedText, 150_000)) throw new SeasonPlanServiceError("INVALID_ACTION", "Paste the edited candidate route to import it.");
+      break;
     case "preview_season_revision":
       if (!nonEmpty(action.instruction, 5_000)) throw new SeasonPlanServiceError("INVALID_ACTION", "Describe the story change you want.");
       break;
@@ -113,30 +137,123 @@ export function parseSeasonPlanEnvelope(value: unknown): SeasonPlanEnvelope | nu
   return raw as unknown as SeasonPlanEnvelope;
 }
 
-function appendTagged(existing: string | null, tagged: string): string {
-  const current = existing ? JSON.parse(existing) as { type: string; content?: unknown[] } : { type: "doc", content: [] };
-  const addition = JSON.parse(taggedToTiptapJson(tagged)) as { content?: unknown[] };
-  return JSON.stringify({ type: "doc", content: [...(current.content ?? []), ...(addition.content ?? [])] });
+function routeLabel(draft: PlotLabSeasonPlanDraft): string {
+  return draft.spine[0]?.title ? `${draft.spine[0].title} route` : "Levi story route";
 }
 
-function decisionsTagged(draft: PlotLabSeasonPlanDraft): string {
-  return [
-    `[H2] Levi full-series plan v${draft.version}`,
+function decisionsTagged(draft: PlotLabSeasonPlanDraft, uid: string): string {
+  const selected = draft.ideas.filter((idea) => idea.preference === "up");
+  const body = [
+    `[H2] ${routeLabel(draft)}`,
     `[P] ${draft.seasonPromise ?? "Approved full-series direction"}`,
+    `[H3] Story spine`,
+    ...draft.spine.map((movement) => `[P] ${movement.order}. ${movement.title} (Episodes ${movement.approximateStartEpisode}-${movement.approximateEndEpisode}) — ${movement.whatChanges}`),
+    `[H3] Shortlisted Story beats`,
+    ...selected.map((idea) => `[P] ${idea.title}: ${idea.promise}`),
+    `[H3] Enriched spine`,
     ...draft.arcs.flatMap((arc) => [
-      `[H3] Story arc ${arc.order}: ${arc.title} (Episodes ${arc.startEpisode}-${arc.endEpisode})`,
+      `[P] ${arc.order}. ${arc.title} (Episodes ${arc.startEpisode}-${arc.endEpisode})`,
       `[P] Starts with: ${arc.entryState}`,
       `[P] What changes: ${arc.seasonChange}`,
       `[P] Ends with: ${arc.exitState}`,
     ]),
+    `[H3] Episode plan`,
+    ...draft.episodes.map((episode) => `[P] Episode ${episode.number}${episode.title ? `: ${episode.title}` : ""} — ${episode.plot}`),
   ].join("\n");
+  return managedTaggedBlock(uid, "Levi candidate route", body);
 }
 
-function plotsTagged(draft: PlotLabSeasonPlanDraft): string {
-  return draft.episodes.map((episode) => [
+function episodeSectionUid(sessionId: string, episodeNumber: number): string {
+  return `${sessionId}:episode:${episodeNumber}`;
+}
+
+function episodeTagged(sessionId: string, episode: PlotLabSeasonPlanDraft["episodes"][number]): string {
+  const uid = episodeSectionUid(sessionId, episode.number);
+  return managedTaggedBlock(uid, `Levi master Episode ${episode.number}`, [
     `[H3] Episode ${episode.number}${episode.title ? `: ${episode.title}` : ""}`,
     `[P] ${episode.plot}`,
-  ].join("\n")).join("\n");
+  ].join("\n"));
+}
+
+function phaseContent(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase): unknown {
+  if (phase === "story_spine") return draft.spine;
+  if (phase === "story_beats") return { ideaPages: draft.ideaPages, ideas: draft.ideas };
+  if (phase === "enriched_spine") return { arcs: draft.arcs, threadPlan: draft.threadPlan, seasonPromise: draft.seasonPromise };
+  return { episodes: draft.episodes, episodeGenerationIssues: draft.episodeGenerationIssues };
+}
+
+function latestPhaseVersion(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, status?: SeasonPhaseVersion["status"]): SeasonPhaseVersion | undefined {
+  return [...draft.phaseVersions].reverse().find((version) => version.phase === phase && (!status || version.status === status));
+}
+
+function restorePhaseContent(draft: PlotLabSeasonPlanDraft, version: SeasonPhaseVersion): PlotLabSeasonPlanDraft {
+  if (version.phase === "story_spine") return { ...draft, spine: version.content as PlotLabSeasonPlanDraft["spine"] };
+  if (version.phase === "story_beats") {
+    const content = version.content as { ideaPages: PlotLabSeasonPlanDraft["ideaPages"]; ideas: PlotLabSeasonPlanDraft["ideas"] };
+    return { ...draft, ...content };
+  }
+  if (version.phase === "enriched_spine") {
+    const content = version.content as { arcs: PlotLabSeasonPlanDraft["arcs"]; threadPlan: PlotLabSeasonPlanDraft["threadPlan"]; seasonPromise?: string };
+    return { ...draft, ...content };
+  }
+  const content = version.content as { episodes: PlotLabSeasonPlanDraft["episodes"]; episodeGenerationIssues: PlotLabSeasonPlanDraft["episodeGenerationIssues"] };
+  return { ...draft, ...content };
+}
+
+function approvePhaseVersion(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, versionId: string): PlotLabSeasonPlanDraft {
+  const selected = draft.phaseVersions.find((version) => version.id === versionId && version.phase === phase && version.status === "proposal");
+  if (!selected) throw new SeasonPlanServiceError("INVALID_ACTION", "That proposed phase version is no longer available.");
+  return {
+    ...restorePhaseContent(draft, selected),
+    phaseVersions: draft.phaseVersions.map((version) => version.phase !== phase ? version : version.id === versionId ? { ...version, status: "approved" as const } : version.status === "approved" ? { ...version, status: "superseded" as const } : version),
+    activePhase: phase,
+  };
+}
+
+function recordWriterVersion(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, summary: string, now: Date): PlotLabSeasonPlanDraft {
+  const parent = latestPhaseVersion(draft, phase, "approved");
+  const version: SeasonPhaseVersion = {
+    id: randomUUID(),
+    phase,
+    parentVersionId: parent?.id,
+    status: "approved",
+    author: "writer",
+    content: phaseContent(draft, phase),
+    changeSummary: summary,
+    preservedItemIds: [],
+    changedItemIds: [],
+    removedItemIds: [],
+    createdAt: now.toISOString(),
+  };
+  return {
+    ...draft,
+    phaseVersions: [
+      ...draft.phaseVersions.map((item) => item.phase === phase && item.status === "approved" ? { ...item, status: "superseded" as const } : item),
+      version,
+    ],
+    activePhase: phase,
+  };
+}
+
+function forkDraftAtVersion(draft: PlotLabSeasonPlanDraft, version: SeasonPhaseVersion, now: Date): PlotLabSeasonPlanDraft {
+  let next = restorePhaseContent(draft, version);
+  if (version.phase === "story_spine") next = { ...next, ideaPages: [], ideas: [], arcs: [], threadPlan: [], episodes: [], episodeGenerationIssues: [], status: "spine_ready" };
+  if (version.phase === "story_beats") next = { ...next, arcs: [], threadPlan: [], episodes: [], episodeGenerationIssues: [], status: "ideas_ready" };
+  if (version.phase === "enriched_spine") next = { ...next, episodes: [], episodeGenerationIssues: [], status: "arcs_ready" };
+  if (version.phase === "episode_plan") next = { ...next, status: "review" };
+  return {
+    ...next,
+    activePhase: version.phase,
+    phaseVersions: next.phaseVersions.map((item) => item.status === "proposal" ? { ...item, status: "rejected" as const } : item),
+    routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} },
+    conflicts: [],
+    warnings: [],
+    activeJobId: undefined,
+    failedStage: undefined,
+    savedAt: undefined,
+    version: next.version + 1,
+    updatedAt: now.toISOString(),
+  };
 }
 
 function recordTargetedDownFeedback(
@@ -184,6 +301,12 @@ function recordTargetedDownFeedback(
 
 function jobMode(action: PlotLabSeasonPlanAction, failedStage?: string): "spine" | "spine_revision" | "ideas" | "arcs" | "episodes" | "full" | "revision" | "additional_page" | "variant" | null {
   if (action.kind === "begin_season_plan") return action.mode === "direct" ? "full" : "spine";
+  if (action.kind === "submit_phase_feedback") {
+    if (action.phase === "story_spine") return "spine_revision";
+    if (action.phase === "story_beats") return "additional_page";
+    if (action.phase === "enriched_spine") return "arcs";
+    return "revision";
+  }
   if (action.kind === "approve_story_spine") return "ideas";
   if (action.kind === "preview_spine_revision") return "spine_revision";
   if (action.kind === "build_story_arcs") return "arcs";
@@ -249,15 +372,69 @@ export async function executeSeasonPlanAction(input: {
     return new DrizzlePlotLabRepository(database).getSessionThread({ documentId: input.documentId, userId: input.userId, isAdmin: input.isAdmin, limit: 50 });
   }
   if (session.activeJobId) throw new SeasonPlanServiceError("ACTION_IN_PROGRESS", "Levi is already building this story plan.", 409);
+  if (session.seasonRoute?.disposition === "master" && envelope.action.kind !== "fork_season_route") {
+    throw new SeasonPlanServiceError("INVALID_ACTION", "The master route is read-only. Start a new route before revising it.", 409);
+  }
 
-  const source = await compileSeasonPlanSource(database, input.documentId);
+  const currentSource = await compileSeasonPlanSource(database, input.documentId);
   const now = new Date();
   let draft = session.seasonPlanDraft ? hydrateSeasonPlanDraft(session.seasonPlanDraft, now.toISOString()) : createEmptySeasonPlanDraft(envelope.action.kind === "begin_season_plan" ? envelope.action.mode : "guided", now.toISOString());
+  const source = draft.sourceBaseline && typeof draft.sourceBaseline === "object"
+    ? draft.sourceBaseline as SeasonPlanSourcePacket
+    : currentSource;
   const mode = jobMode(envelope.action, draft.failedStage);
-  let persistPlan = false;
+  let saveCandidate = false;
+  let promoteMaster = false;
 
   if (envelope.action.kind === "begin_season_plan") {
-    draft = { ...createEmptySeasonPlanDraft(envelope.action.mode, now.toISOString()), guidance: envelope.action.guidance?.trim() ?? "", sourceReceipt: source.receipt };
+    draft = { ...createEmptySeasonPlanDraft(envelope.action.mode, now.toISOString()), guidance: envelope.action.guidance?.trim() ?? "", sourceReceipt: currentSource.receipt, sourceBaseline: currentSource };
+  } else if (envelope.action.kind === "approve_story_spine") {
+    const proposal = latestPhaseVersion(draft, "story_spine", "proposal");
+    if (proposal) draft = approvePhaseVersion(draft, "story_spine", proposal.id);
+    draft = { ...draft, activePhase: "story_beats", updatedAt: now.toISOString() };
+  } else if (envelope.action.kind === "submit_phase_feedback") {
+    const action = envelope.action;
+    const approved = latestPhaseVersion(draft, action.phase, "approved");
+    if (action.baseVersionId && approved?.id !== action.baseVersionId) throw new SeasonPlanServiceError("SESSION_STALE", "That phase changed before your feedback was submitted.", 409);
+    draft = {
+      ...draft,
+      activePhase: action.phase,
+      guidance: action.phase === "enriched_spine" ? [draft.guidance, action.instruction.trim()].filter(Boolean).join("\n") : draft.guidance,
+      revisionPreview: action.phase === "episode_plan" ? revisionPreview(draft, action.instruction) : draft.revisionPreview,
+      updatedAt: now.toISOString(),
+    };
+  } else if (envelope.action.kind === "approve_phase_version") {
+    draft = { ...approvePhaseVersion(draft, envelope.action.phase, envelope.action.versionId), updatedAt: now.toISOString() };
+  } else if (envelope.action.kind === "reject_phase_version") {
+    const action = envelope.action;
+    const proposal = draft.phaseVersions.find((version) => version.id === action.versionId && version.phase === action.phase && version.status === "proposal");
+    const approved = latestPhaseVersion(draft, action.phase, "approved");
+    if (!proposal || !approved) throw new SeasonPlanServiceError("INVALID_ACTION", "That phase comparison is no longer available.");
+    draft = {
+      ...restorePhaseContent(draft, approved),
+      phaseVersions: draft.phaseVersions.map((version) => version.id === proposal.id ? { ...version, status: "rejected" as const } : version),
+      spineRevisionPreview: action.phase === "story_spine" ? undefined : draft.spineRevisionPreview,
+      revisionPreview: action.phase === "episode_plan" ? undefined : draft.revisionPreview,
+      updatedAt: now.toISOString(),
+    };
+  } else if (envelope.action.kind === "edit_phase_item") {
+    const { phase, itemId, patch } = envelope.action;
+    if (phase === "story_spine") {
+      if (!draft.spine.some((item) => item.id === itemId)) throw new SeasonPlanServiceError("INVALID_ACTION", "That spine movement no longer exists.");
+      draft = { ...draft, spine: draft.spine.map((item) => item.id !== itemId ? item : { ...item, title: patch.title?.trim() || item.title, dramaticPurpose: patch.dramaticPurpose?.trim() || item.dramaticPurpose, whatChanges: patch.whatChanges?.trim() || item.whatChanges, dramaticQuestion: patch.dramaticQuestion?.trim() || item.dramaticQuestion, irreversibleTurn: patch.irreversibleTurn?.trim() || item.irreversibleTurn, artifactVersion: item.artifactVersion + 1 }) };
+    } else if (phase === "story_beats") {
+      if (!draft.ideas.some((item) => item.id === itemId)) throw new SeasonPlanServiceError("INVALID_ACTION", "That Story beat no longer exists.");
+      const ideas = draft.ideas.map((item) => item.id !== itemId ? item : { ...item, title: patch.title?.trim() || item.title, promise: patch.promise?.trim() || item.promise, whyItWorks: patch.whyItWorks?.trim() || item.whyItWorks, watchout: patch.watchout?.trim() || item.watchout, artifactVersion: item.artifactVersion + 1 });
+      draft = { ...draft, ideas, ideaPages: draft.ideaPages.map((page) => ({ ...page, ideas: page.ideas.map((item) => ideas.find((candidate) => candidate.id === item.id) ?? item) })) };
+    } else if (phase === "enriched_spine") {
+      if (!draft.arcs.some((item) => item.id === itemId)) throw new SeasonPlanServiceError("INVALID_ACTION", "That spine section no longer exists.");
+      draft = { ...draft, arcs: draft.arcs.map((item) => item.id !== itemId ? item : { ...item, title: patch.title?.trim() || item.title, phasePurpose: patch.phasePurpose?.trim() || item.phasePurpose, seasonChange: patch.seasonChange?.trim() || item.seasonChange, dramaticQuestion: patch.dramaticQuestion?.trim() || item.dramaticQuestion, irreversibleTurn: patch.irreversibleTurn?.trim() || item.irreversibleTurn, artifactVersion: item.artifactVersion + 1 }) };
+    } else {
+      const episodeNumber = Number(itemId);
+      if (!draft.episodes.some((item) => item.number === episodeNumber)) throw new SeasonPlanServiceError("INVALID_ACTION", "That episode no longer exists.");
+      draft = { ...draft, episodes: draft.episodes.map((item) => item.number !== episodeNumber ? item : { ...item, title: patch.title?.trim() || item.title, plot: patch.plot?.trim() || item.plot, writerEdited: true, artifactVersion: item.artifactVersion + 1 }) };
+    }
+    draft = { ...recordWriterVersion(draft, phase, "Edited by the writer.", now), updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "preview_spine_revision" && envelope.action.target) {
     draft = recordTargetedDownFeedback(draft, envelope.action.target, envelope.action.instruction, now);
   } else if (envelope.action.kind === "edit_established_spine_summary") {
@@ -281,11 +458,9 @@ export async function executeSeasonPlanAction(input: {
   } else if (envelope.action.kind === "set_story_idea") {
     const { ideaId, selected } = envelope.action;
     if (draft.status !== "ideas_ready") throw new SeasonPlanServiceError("INVALID_ACTION", "Wait until the story ideas are ready.");
-    const selectedCount = draft.ideas.filter((idea) => idea.preference === "up").length;
-    if (selected && selectedCount >= 7) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose no more than seven story ideas.");
     const preference = selected ? "up" as const : "neutral" as const;
     const ideas = draft.ideas.map((idea) => idea.id === ideaId ? { ...idea, selected, preference } : idea);
-    draft = { ...draft, ideas, ideaPages: draft.ideaPages.map((page) => ({ ...page, ideas: page.ideas.map((idea) => ideas.find((item) => item.id === idea.id) ?? idea) })), updatedAt: now.toISOString() };
+    draft = { ...draft, activePhase: "story_beats", ideas, ideaPages: draft.ideaPages.map((page) => ({ ...page, ideas: page.ideas.map((idea) => ideas.find((item) => item.id === idea.id) ?? idea) })), updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "rate_story_idea") {
     const { ideaId, rating, note } = envelope.action;
     const selectedCount = draft.ideas.filter((idea) => idea.preference === "up" && idea.id !== ideaId).length;
@@ -325,26 +500,34 @@ export async function executeSeasonPlanAction(input: {
     const { rating, note } = envelope.action;
     draft = { ...draft, sessionRating: rating, sessionFeedback: note?.trim() || draft.sessionFeedback, feedbackEvents: [...draft.feedbackEvents, { id: randomUUID(), artifactType: "session", artifactId: session.sessionId, artifactVersion: draft.version, rating, note: note?.trim() || undefined, createdAt: now.toISOString() }], updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "add_story_idea") {
-    if (draft.ideas.filter((idea) => idea.preference === "up").length >= 7) throw new SeasonPlanServiceError("INVALID_ACTION", "Remove one shortlisted idea before adding another in-story idea.");
     const firstMovement = draft.spine[0]?.id; const lastMovement = draft.spine.at(-1)?.id;
     const idea = { id: `writer-${randomUUID()}`, title: envelope.action.title.trim(), promise: envelope.action.promise.trim(), characters: [], canonBridge: "Added by the writer.", exampleEscalation: "Levi will develop this across the approved spine.", possiblePayoff: "Levi will close this by the ending.", episodeReach: "Across multiple spine movements.", origin: "writer" as const, boldness: "grounded" as const, spineJourney: { introducedMovementIds: firstMovement ? [firstMovement] : [], developedMovementIds: draft.spine.slice(1, -1).map((movement) => movement.id), turnMovementIds: draft.spine.length > 2 ? [draft.spine[Math.floor(draft.spine.length / 2)].id] : [], payoffMovementIds: lastMovement ? [lastMovement] : [], aftermathMovementIds: [] }, selected: true, preference: "up" as const, whyItWorks: "This is an explicit writer priority.", watchout: "Levi should connect it to existing canon rather than bolt it on.", artifactVersion: 1 };
     const pageIndex = draft.ideaPages.findIndex((page) => page.lens === "writer");
     const ideaPages = pageIndex >= 0 ? draft.ideaPages.map((page, index) => index === pageIndex ? { ...page, ideas: [...page.ideas, idea] } : page) : [...draft.ideaPages, { id: "writer-ideas", title: "My ideas", lens: "writer" as const, ideas: [idea], generatedAt: now.toISOString() }];
     draft = { ...draft, ideas: [...draft.ideas, idea], ideaPages, updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "approve_story_arcs") {
+    const proposal = latestPhaseVersion(draft, "enriched_spine", "proposal");
+    if (proposal) draft = approvePhaseVersion(draft, "enriched_spine", proposal.id);
     const guidanceByArc = envelope.action.guidanceByArc ?? {};
     draft = { ...draft, arcs: draft.arcs.map((arc) => {
       const nextGuidance = String(guidanceByArc[arc.id] ?? "").trim() || undefined;
       const changed = nextGuidance !== arc.writerGuidance;
       return { ...arc, writerGuidance: nextGuidance, contractVersion: changed ? (arc.contractVersion ?? 1) + 1 : (arc.contractVersion ?? 1) };
-    }), updatedAt: now.toISOString() };
+    }), activePhase: "episode_plan", updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "season_chat") {
     draft = { ...draft, guidance: [draft.guidance, envelope.action.text.trim()].filter(Boolean).join("\n"), updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "build_story_arcs" && envelope.action.instruction?.trim()) {
     draft = { ...draft, guidance: [draft.guidance, envelope.action.instruction.trim()].filter(Boolean).join("\n"), updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "edit_episode_plot") {
     const { episodeNumber, plot } = envelope.action;
-    draft = { ...draft, episodes: draft.episodes.map((episode) => episode.number === episodeNumber ? { ...episode, plot: plot.trim(), writerEdited: true } : episode), updatedAt: now.toISOString() };
+    draft = { ...draft, episodes: draft.episodes.map((episode) => episode.number === episodeNumber ? { ...episode, plot: plot.trim(), writerEdited: true, artifactVersion: episode.artifactVersion + 1 } : episode), updatedAt: now.toISOString() };
+  } else if (envelope.action.kind === "import_candidate_edits") {
+    const matches = [...envelope.action.taggedText.matchAll(/^\[P\]\s+Episode\s+(\d+)(?::\s*[^—\n]+)?\s+—\s+(.+)$/gmi)];
+    const imported = new Map(matches.map((match) => [Number(match[1]), match[2].trim()]));
+    const expected = new Set(draft.episodes.map((episode) => episode.number));
+    if (imported.size !== expected.size || [...expected].some((number) => !imported.has(number))) throw new SeasonPlanServiceError("INVALID_ACTION", "The edited route must contain every planned episode exactly once.");
+    draft = { ...draft, episodes: draft.episodes.map((episode) => ({ ...episode, plot: imported.get(episode.number)!, writerEdited: true, artifactVersion: episode.artifactVersion + 1 })), updatedAt: now.toISOString() };
+    draft = recordWriterVersion(draft, "episode_plan", "Imported reviewed edits from Plot Lab Decisions.", now);
   } else if (envelope.action.kind === "preview_season_revision") {
     if (envelope.action.target && ["spine", "arc", "episode"].includes(envelope.action.target.artifactType)) {
       draft = recordTargetedDownFeedback(draft, envelope.action.target as { artifactType: "spine" | "arc" | "episode"; artifactId: string; artifactVersion: number }, envelope.action.instruction, now);
@@ -360,14 +543,55 @@ export async function executeSeasonPlanAction(input: {
 
   if (envelope.action.kind === "build_story_arcs") {
     const selected = draft.ideas.filter((idea) => idea.preference === "up").length;
-    if (selected < 5 || selected > 7) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose five to seven story ideas before building the arcs.");
+    if (selected < 1) throw new SeasonPlanServiceError("INVALID_ACTION", "Shortlist at least one Story beat before enriching the spine.");
   }
   if (envelope.action.kind === "approve_story_spine" && !draft.spine.length) throw new SeasonPlanServiceError("INVALID_ACTION", "Build the story spine before exploring Story beats.");
   if (envelope.action.kind === "retry_missing_episodes" && !draft.episodeGenerationIssues.length) throw new SeasonPlanServiceError("INVALID_ACTION", "There are no missing episodes to retry.");
   if (envelope.action.kind === "apply_season_revision" && !draft.revisionPreview) throw new SeasonPlanServiceError("INVALID_ACTION", "Preview the story change before applying it.");
 
-  if (envelope.action.kind === "save_season_plan") {
-    const changed = draft.sourceReceipt?.sourceHash !== source.receipt.sourceHash;
+  if (envelope.action.kind === "fork_season_route") {
+    const action = envelope.action;
+    const version = draft.phaseVersions.find((item) => item.id === action.versionId && item.phase === action.phase && item.status === "approved");
+    if (!version) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose an approved phase version to start the new route.");
+    const replacementSessionId = randomUUID();
+    const replacementDraft = forkDraftAtVersion(draft, version, now);
+    database.transaction((tx) => {
+      const row = tx.select().from(plotLabSessions).where(and(eq(plotLabSessions.id, session.sessionId), eq(plotLabSessions.revision, envelope.expectedRevision), eq(plotLabSessions.status, "active"))).get();
+      if (!row) throw new SeasonPlanServiceError("SESSION_STALE", "The story route changed before it could be forked.", 409);
+      const archived = tx.update(plotLabSessions).set({ status: "archived", archivedAt: now, revision: row.revision + 1, updatedAt: now }).where(and(eq(plotLabSessions.id, row.id), eq(plotLabSessions.revision, row.revision))).run();
+      if (archived.changes !== 1) throw new SeasonPlanServiceError("SESSION_STALE", "The story route changed before it could be forked.", 409);
+      const routeCount = tx.select({ id: plotLabSessions.id }).from(plotLabSessions).where(eq(plotLabSessions.documentId, input.documentId)).all().length;
+      tx.insert(plotLabSessions).values({
+        ...row,
+        id: replacementSessionId,
+        status: "active",
+        phase: "complete",
+        revision: 0,
+        activeJobId: null,
+        pendingSyncActionId: null,
+        failedStage: null,
+        seasonPlanDraftJson: JSON.stringify(replacementDraft),
+        seasonRouteDisposition: "draft",
+        seasonRouteLabel: `Story route ${routeCount + 1}`,
+        seasonRouteParentSessionId: row.id,
+        seasonRouteForkPhase: action.phase,
+        seasonRouteForkVersionId: action.versionId,
+        seasonRouteMasteredAt: null,
+        seasonRouteMasteredBy: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+      }).run();
+      tx.insert(plotLabActions).values({ id: envelope.actionId, actionId: envelope.actionId, documentId: input.documentId, sessionId: row.id, createdBy: input.userId, requestHash: hash, actionKind: envelope.action.kind, baseRevision: envelope.expectedRevision, status: "completed", requestJson: JSON.stringify(envelope), responseJson: JSON.stringify({ replacementSessionId }), jobId: null, createdAt: now, completedAt: now }).run();
+    });
+    return new DrizzlePlotLabRepository(database).getSessionThread({ documentId: input.documentId, userId: input.userId, isAdmin: input.isAdmin, sessionId: replacementSessionId, limit: 50 });
+  }
+
+  if (["save_season_plan", "save_candidate_route", "promote_route_to_master"].includes(envelope.action.kind)) {
+    const episodeProposal = latestPhaseVersion(draft, "episode_plan", "proposal");
+    const approvedEpisodePlan = latestPhaseVersion(draft, "episode_plan", "approved");
+    if (episodeProposal || !approvedEpisodePlan) throw new SeasonPlanServiceError("INVALID_ACTION", "Approve the current episode plan before saving or promoting this route.");
+    const changed = draft.sourceReceipt?.sourceHash !== currentSource.receipt.sourceHash;
     const acceptedConflict = draft.conflicts.some((conflict) => conflict.resolution === "change_direction");
     if (changed && !acceptedConflict) {
       const conflict: SeasonPlanConflict = { id: randomUUID(), message: "The source story changed after this plan was created, so choose whether to preserve the existing story or use this new direction.", sourceRef: "Current Plot Lab source", proposedChange: "Save the approved full-series plan" };
@@ -377,7 +601,8 @@ export async function executeSeasonPlanAction(input: {
     } else {
       if (!draft.episodes.length || !draft.arcs.length) throw new SeasonPlanServiceError("INVALID_ACTION", "Build and review the episode plan before saving.");
       if (draft.episodeGenerationIssues.length) throw new SeasonPlanServiceError("INVALID_ACTION", "Retry the missing episodes before saving the plan.");
-      persistPlan = true;
+      saveCandidate = true;
+      promoteMaster = envelope.action.kind === "promote_route_to_master";
       draft = { ...draft, status: "saved", savedAt: now.toISOString(), updatedAt: now.toISOString() };
     }
   }
@@ -394,27 +619,55 @@ export async function executeSeasonPlanAction(input: {
   database.transaction((tx) => {
     const row = tx.select().from(plotLabSessions).where(and(eq(plotLabSessions.id, session.sessionId), eq(plotLabSessions.revision, envelope.expectedRevision))).get();
     if (!row) throw new SeasonPlanServiceError("SESSION_STALE", "The story plan changed in another window.", 409);
-    if (persistPlan) {
+    if (saveCandidate) {
       const tabRows = tx.select().from(tabs).where(eq(tabs.documentId, input.documentId)).all();
       const plots = tabRows.find((tab) => tab.type === "microdrama_plots");
       const decisions = tabRows.find((tab) => tab.type === "plot_lab_decisions");
       if (!plots || !decisions) throw new SeasonPlanServiceError("INVALID_ACTION", "The canonical Plot Lab tabs are missing.");
-      const existingNumbers = new Set(extractEpisodeSections(plots.content).map((episode) => episode.number));
-      const duplicate = draft.episodes.find((episode) => existingNumbers.has(episode.number));
-      if (duplicate) throw new SeasonPlanServiceError("SOURCE_CONFLICT", `Episode ${duplicate.number} already exists in Microdrama Plots.`, 409);
-      tx.update(tabs).set({ content: appendTagged(decisions.content, decisionsTagged(draft)), updatedAt: now }).where(eq(tabs.id, decisions.id)).run();
-      tx.update(tabs).set({ content: appendTagged(plots.content, plotsTagged(draft)), updatedAt: now }).where(eq(tabs.id, plots.id)).run();
+      const candidateUid = draft.routeProjection.decisionsSectionUid ?? `${session.sessionId}:candidate`;
+      const currentCandidateHash = managedSectionHash(decisions.content, candidateUid);
+      if (draft.routeProjection.decisionsSectionHash && currentCandidateHash !== draft.routeProjection.decisionsSectionHash) {
+        throw new SeasonPlanServiceError("SOURCE_CONFLICT", "The candidate route was edited in Plot Lab Decisions. Import and preview those edits before making it master.", 409);
+      }
+      const candidate = upsertManagedSection(decisions.content, candidateUid, decisionsTagged(draft, candidateUid));
+      tx.update(tabs).set({ content: candidate.content, updatedAt: now }).where(eq(tabs.id, decisions.id)).run();
+      draft = { ...draft, routeProjection: { ...draft.routeProjection, decisionsSectionUid: candidateUid, decisionsSectionHash: candidate.hash } };
+
+      if (promoteMaster) {
+        const previousMaster = tx.select().from(plotLabSessions).where(and(eq(plotLabSessions.documentId, input.documentId), eq(plotLabSessions.seasonRouteDisposition, "master"), ne(plotLabSessions.id, session.sessionId))).get();
+        const previousDraft = previousMaster?.seasonPlanDraftJson ? hydrateSeasonPlanDraft(JSON.parse(previousMaster.seasonPlanDraftJson)) : undefined;
+        const previousUids = previousDraft?.routeProjection.managedPlotSectionUids ?? [];
+        const editedPrevious = previousUids.some((uid) => managedSectionHash(plots.content, uid) !== previousDraft?.routeProjection.managedPlotSectionHashes[uid]);
+        if (editedPrevious) throw new SeasonPlanServiceError("SOURCE_CONFLICT", "The current master was edited after promotion. Import or preserve those edits before replacing it.", 409);
+
+        let nextPlots = removeManagedSections(plots.content, previousUids);
+        const existingNumbers = new Set(extractEpisodeSections(nextPlots).map((episode) => episode.number));
+        const duplicate = draft.episodes.find((episode) => existingNumbers.has(episode.number));
+        if (duplicate) throw new SeasonPlanServiceError("SOURCE_CONFLICT", `Episode ${duplicate.number} already exists outside Levi's managed master sections.`, 409);
+        const managedPlotSectionUids: string[] = [];
+        const managedPlotSectionHashes: Record<string, string> = {};
+        for (const episode of draft.episodes) {
+          const uid = episodeSectionUid(session.sessionId, episode.number);
+          const result = upsertManagedSection(nextPlots, uid, episodeTagged(session.sessionId, episode));
+          nextPlots = result.content;
+          managedPlotSectionUids.push(uid);
+          managedPlotSectionHashes[uid] = result.hash;
+        }
+        tx.update(tabs).set({ content: nextPlots, updatedAt: now }).where(eq(tabs.id, plots.id)).run();
+        if (previousMaster) tx.update(plotLabSessions).set({ seasonRouteDisposition: "superseded", updatedAt: now }).where(eq(plotLabSessions.id, previousMaster.id)).run();
+        draft = { ...draft, routeProjection: { ...draft.routeProjection, managedPlotSectionUids, managedPlotSectionHashes } };
+      }
     }
     if (jobId && mode) {
-      tx.insert(aiJobs).values({ id: jobId, documentId: input.documentId, promptKind: "plot_lab_season_plan", status: "pending", modelId, thinking: true, createdBy: input.userId, plotLabSessionId: session.sessionId, concurrencyKey: `plot-lab-season:${session.sessionId}`, sessionRevision: envelope.expectedRevision + 1, inputSnapshotJson: JSON.stringify({ mode, source, draft, actionId: envelope.actionId, instruction: "instruction" in envelope.action ? envelope.action.instruction : undefined, targetIdeaId: envelope.action.kind === "request_idea_variant" ? envelope.action.ideaId : undefined, target: "target" in envelope.action ? envelope.action.target : undefined }), currentStage: mode === "arcs" ? "season_arc_planning" : mode === "episodes" || mode === "revision" ? "season_episode_writing" : mode === "ideas" || mode === "additional_page" || mode === "variant" ? "season_ideation" : "season_mapping", createdAt: now }).run();
+      tx.insert(aiJobs).values({ id: jobId, documentId: input.documentId, promptKind: "plot_lab_season_plan", status: "pending", modelId, thinking: true, createdBy: input.userId, plotLabSessionId: session.sessionId, concurrencyKey: `plot-lab-season:${session.sessionId}`, sessionRevision: envelope.expectedRevision + 1, inputSnapshotJson: JSON.stringify({ mode, source, draft, actionId: envelope.actionId, instruction: "instruction" in envelope.action ? envelope.action.instruction : undefined, voiceTakeId: envelope.action.kind === "submit_phase_feedback" ? envelope.action.voiceTakeId : undefined, targetIdeaId: envelope.action.kind === "request_idea_variant" ? envelope.action.ideaId : undefined, target: "target" in envelope.action ? envelope.action.target : undefined }), currentStage: mode === "arcs" ? "season_arc_planning" : mode === "episodes" || mode === "revision" ? "season_episode_writing" : mode === "ideas" || mode === "additional_page" || mode === "variant" ? "season_ideation" : "season_mapping", createdAt: now }).run();
     }
     tx.insert(plotLabActions).values({ id: envelope.actionId, actionId: envelope.actionId, documentId: input.documentId, sessionId: session.sessionId, createdBy: input.userId, requestHash: hash, actionKind: envelope.action.kind, baseRevision: envelope.expectedRevision, status: jobId ? "queued" : "completed", requestJson: JSON.stringify(envelope), responseJson: jobId ? null : JSON.stringify({ seasonPlan: true }), jobId: jobId ?? null, createdAt: now, completedAt: jobId ? null : now }).run();
-    const messageText = envelope.action.kind === "season_chat" ? envelope.action.text : envelope.action.kind === "request_idea_page" || envelope.action.kind === "request_idea_variant" || envelope.action.kind === "preview_spine_revision" || envelope.action.kind === "build_story_arcs" || envelope.action.kind === "preview_season_revision" ? envelope.action.instruction : envelope.action.kind === "rate_story_idea" || envelope.action.kind === "rate_season_artifact" || envelope.action.kind === "rate_season_session" ? envelope.action.note : undefined;
+    const messageText = envelope.action.kind === "season_chat" ? envelope.action.text : envelope.action.kind === "request_idea_page" || envelope.action.kind === "request_idea_variant" || envelope.action.kind === "preview_spine_revision" || envelope.action.kind === "build_story_arcs" || envelope.action.kind === "preview_season_revision" || envelope.action.kind === "submit_phase_feedback" ? envelope.action.instruction : envelope.action.kind === "rate_story_idea" || envelope.action.kind === "rate_season_artifact" || envelope.action.kind === "rate_season_session" ? envelope.action.note : undefined;
     if (messageText?.trim()) {
       const latest = tx.select({ sequence: plotLabMessages.sequence }).from(plotLabMessages).where(eq(plotLabMessages.sessionId, session.sessionId)).orderBy(desc(plotLabMessages.sequence)).limit(1).get();
       tx.insert(plotLabMessages).values({ id: `${envelope.actionId}:writer`, sessionId: session.sessionId, sequence: (latest?.sequence ?? 0) + 1, role: "writer", kind: envelope.action.kind === "season_chat" ? "season_chat" : "season_feedback", content: messageText.trim(), payloadJson: JSON.stringify({ action: envelope.action }), actionId: envelope.actionId, dependencyIdsJson: "[]", replayScope: "session", createdAt: now }).run();
     }
-    const update = tx.update(plotLabSessions).set({ seasonPlanDraftJson: JSON.stringify(draft), revision: envelope.expectedRevision + 1, phase: jobId ? "queued" : "complete", activeJobId: jobId ?? null, failedStage: null, updatedAt: now }).where(and(eq(plotLabSessions.id, session.sessionId), eq(plotLabSessions.revision, envelope.expectedRevision))).run();
+    const update = tx.update(plotLabSessions).set({ seasonPlanDraftJson: JSON.stringify(draft), seasonRouteDisposition: promoteMaster ? "master" : saveCandidate ? "candidate" : row.seasonRouteDisposition ?? (draft.spine.length ? "draft" : null), seasonRouteLabel: row.seasonRouteLabel ?? routeLabel(draft), seasonRouteMasteredAt: promoteMaster ? now : row.seasonRouteMasteredAt, seasonRouteMasteredBy: promoteMaster ? input.userId : row.seasonRouteMasteredBy, revision: envelope.expectedRevision + 1, phase: jobId ? "queued" : "complete", activeJobId: jobId ?? null, failedStage: null, updatedAt: now }).where(and(eq(plotLabSessions.id, session.sessionId), eq(plotLabSessions.revision, envelope.expectedRevision))).run();
     if (update.changes !== 1) throw new SeasonPlanServiceError("SESSION_STALE", "The story plan changed in another window.", 409);
   });
 

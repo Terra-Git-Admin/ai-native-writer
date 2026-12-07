@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { aiJobs, plotLabActions, plotLabMessages, plotLabSessions } from "@/lib/db/schema";
 import type { PlotLabGenerationStage } from "@/lib/plot-lab-v2/contracts";
-import { hydrateSeasonPlanDraft, type PlotLabSeasonPlanDraft, type SeasonArc, type SeasonEpisodeGenerationIssue, type SeasonEpisodePlot } from "@/lib/plot-lab-v2/season-plan-contracts";
+import { hydrateSeasonPlanDraft, type PlotLabSeasonPlanDraft, type SeasonArc, type SeasonEpisodeGenerationIssue, type SeasonEpisodePlot, type SeasonPhaseVersion, type SeasonPlanPhase } from "@/lib/plot-lab-v2/season-plan-contracts";
 import {
   critiqueSeasonArcs, curateSeasonIdeaPages, generateIdeaVariant, generateSeasonIdeas, mapSeasonStory, planSeasonArcs, previewSpineRevision,
   resolveSeasonPlanGemini, reviewSeasonPlan, writeSeasonArcEpisodes,
@@ -11,7 +12,7 @@ import { SEASON_PLAN_PROMPT_VERSION } from "@/lib/plot-lab-v2/season-plan-prompt
 import type { SeasonPlanSourcePacket } from "@/lib/plot-lab-v2/season-plan-source";
 
 type JobMode = "spine" | "spine_revision" | "ideas" | "arcs" | "episodes" | "full" | "revision" | "additional_page" | "variant";
-interface JobInput { mode: JobMode; source: SeasonPlanSourcePacket; draft: PlotLabSeasonPlanDraft; actionId: string; instruction?: string; targetIdeaId?: string; target?: { artifactType: string; artifactId: string; artifactVersion: number } }
+interface JobInput { mode: JobMode; source: SeasonPlanSourcePacket; draft: PlotLabSeasonPlanDraft; actionId: string; instruction?: string; voiceTakeId?: string; targetIdeaId?: string; target?: { artifactType: string; artifactId: string; artifactVersion: number } }
 interface TraceAttempt { stage: string; attempt: number; status: "completed" | "failed"; startedAt: string; completedAt: string; durationMs: number; modelId: string; promptVersion: string; input: unknown; output?: unknown; error?: { code: string; message: string } }
 
 const running = new Set<string>();
@@ -98,6 +99,73 @@ function checkpoint(jobId: string, draft: PlotLabSeasonPlanDraft): void {
   });
 }
 
+function phaseContent(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, mode: JobMode): unknown {
+  if (phase === "story_spine") return mode === "spine_revision" && draft.spineRevisionPreview ? draft.spineRevisionPreview.proposedSpine : draft.spine;
+  if (phase === "story_beats") return { ideaPages: draft.ideaPages, ideas: draft.ideas };
+  if (phase === "enriched_spine") return { arcs: draft.arcs, threadPlan: draft.threadPlan, seasonPromise: draft.seasonPromise };
+  return { episodes: draft.episodes, episodeGenerationIssues: draft.episodeGenerationIssues };
+}
+
+function versionForPhase(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, mode: JobMode, jobId: string, now: Date, author: SeasonPhaseVersion["author"], status: SeasonPhaseVersion["status"], voiceTakeId?: string): SeasonPhaseVersion {
+  const parent = [...draft.phaseVersions].reverse().find((version) => version.phase === phase && version.status === "approved");
+  const changedItemIds = phase === "story_spine" && draft.spineRevisionPreview
+    ? draft.spineRevisionPreview.directlyChangedMovementIds
+    : [];
+  const preservedItemIds = phase === "story_spine" && draft.spineRevisionPreview
+    ? draft.spineRevisionPreview.preservedMovementIds
+    : [];
+  return {
+    id: randomUUID(),
+    phase,
+    parentVersionId: parent?.id,
+    status,
+    author,
+    content: phaseContent(draft, phase, mode),
+    changeSummary: inputSummary(mode, draft),
+    preservedItemIds,
+    changedItemIds,
+    removedItemIds: [],
+    jobId,
+    voiceTakeId,
+    createdAt: now.toISOString(),
+  };
+}
+
+function inputSummary(mode: JobMode, draft: PlotLabSeasonPlanDraft): string {
+  if (mode === "spine_revision") return draft.spineRevisionPreview?.explanation ?? "Revised the story spine.";
+  if (mode === "additional_page") return "Added another Story beat batch.";
+  if (mode === "arcs") return "Wove the selected Story beats into the approved spine.";
+  if (mode === "revision") return "Revised the episode plan while preserving approved upstream phases.";
+  if (mode === "episodes" || mode === "full") return "Built the episode plan from the enriched spine.";
+  if (mode === "ideas" || mode === "variant") return "Generated Story beats against the approved spine.";
+  return "Built the high-level story spine from the existing story.";
+}
+
+function addCompletionVersions(draft: PlotLabSeasonPlanDraft, input: JobInput, jobId: string, now: Date): PlotLabSeasonPlanDraft {
+  const author: SeasonPhaseVersion["author"] = input.mode === "full" ? "autobuild" : "levi";
+  const add = (current: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, status: SeasonPhaseVersion["status"], mode = input.mode): PlotLabSeasonPlanDraft => {
+    const version = versionForPhase(current, phase, mode, jobId, now, author, status, input.voiceTakeId);
+    return {
+      ...current,
+      activePhase: phase,
+      phaseVersions: [
+        ...current.phaseVersions.map((item) => item.phase === phase && item.status === "proposal" ? { ...item, status: "rejected" as const } : item),
+        version,
+      ],
+    };
+  };
+  if (input.mode === "full") {
+    let next = add(draft, "story_spine", "approved", "spine");
+    next = add(next, "story_beats", "approved", "ideas");
+    next = add(next, "enriched_spine", "approved", "arcs");
+    return add(next, "episode_plan", "proposal", "episodes");
+  }
+  if (input.mode === "spine" || input.mode === "spine_revision") return add(draft, "story_spine", "proposal");
+  if (["ideas", "additional_page", "variant"].includes(input.mode)) return add(draft, "story_beats", "approved");
+  if (input.mode === "arcs") return add(draft, "enriched_spine", "proposal");
+  return add(draft, "episode_plan", "proposal");
+}
+
 function complete(jobId: string, input: JobInput, draft: PlotLabSeasonPlanDraft): void {
   const now = new Date();
   db.transaction((tx) => {
@@ -105,13 +173,14 @@ function complete(jobId: string, input: JobInput, draft: PlotLabSeasonPlanDraft)
     if (!job?.plotLabSessionId) throw new Error("Season planning job is missing its session.");
     const row = tx.select().from(plotLabSessions).where(and(eq(plotLabSessions.id, job.plotLabSessionId), eq(plotLabSessions.activeJobId, jobId))).get();
     if (!row) throw new Error("Season planning session changed.");
-    const finalDraft = { ...draft, activeJobId: undefined, failedStage: undefined, failure: undefined, version: draft.version + 1, updatedAt: now.toISOString() };
+    const versionedDraft = addCompletionVersions(draft, input, jobId, now);
+    const finalDraft = { ...versionedDraft, activeJobId: undefined, failedStage: undefined, failure: undefined, version: draft.version + 1, updatedAt: now.toISOString() };
     const latest = tx.select({ sequence: plotLabMessages.sequence }).from(plotLabMessages).where(eq(plotLabMessages.sessionId, row.id)).orderBy(desc(plotLabMessages.sequence)).limit(1).get();
     const content = input.mode === "spine" ? "I built a provisional five-movement story spine from the existing story." : input.mode === "spine_revision" ? "I prepared the requested spine change and its downstream impact for approval." : input.mode === "additional_page" ? "I added another page of Story beats around your instruction." : input.mode === "variant" ? "I kept the theme and added a different Story beat take beside the original." : input.mode === "arcs" ? "I enriched the approved spine into final major arcs and checked that every selected Story beat closes." : input.mode === "episodes" || input.mode === "revision" || input.mode === "full" ? "I finished the episode plan and reviewed continuity and payoff." : "I created four pages of distinct Story beats against the complete spine.";
     tx.insert(plotLabMessages).values({ id: `${jobId}:levi`, sessionId: row.id, sequence: (latest?.sequence ?? 0) + 1, role: "levi", kind: "season_result", content, payloadJson: JSON.stringify({ mode: input.mode, seasonPlanVersion: finalDraft.version }), actionId: input.actionId, dependencyIdsJson: "[]", replayScope: "derived", createdAt: now }).run();
     tx.update(aiJobs).set({ status: "completed", resultJson: JSON.stringify({ seasonPlanVersion: finalDraft.version, finalDraft }), completedAt: now }).where(eq(aiJobs.id, jobId)).run();
     tx.update(plotLabActions).set({ status: "completed", responseJson: JSON.stringify({ seasonPlanVersion: finalDraft.version }), completedAt: now }).where(eq(plotLabActions.actionId, input.actionId)).run();
-    tx.update(plotLabSessions).set({ phase: "complete", activeJobId: null, failedStage: null, seasonPlanDraftJson: JSON.stringify(finalDraft), revision: row.revision + 1, updatedAt: now }).where(eq(plotLabSessions.id, row.id)).run();
+    tx.update(plotLabSessions).set({ phase: "complete", activeJobId: null, failedStage: null, seasonPlanDraftJson: JSON.stringify(finalDraft), seasonRouteDisposition: row.seasonRouteDisposition ?? "draft", seasonRouteLabel: row.seasonRouteLabel ?? "Story route 1", revision: row.revision + 1, updatedAt: now }).where(eq(plotLabSessions.id, row.id)).run();
   });
 }
 

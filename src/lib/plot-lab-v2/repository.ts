@@ -18,6 +18,7 @@ import type {
   PlotLabMutationProposal,
   PlotLabPurposeMap,
   PlotLabSessionState,
+  PlotLabSessionHistoryEntry,
 } from "./contracts";
 import type {
   PlotLabActionRecord,
@@ -96,6 +97,15 @@ function toSession(row: SessionRow): PlotLabSessionState {
     seasonPlanDraft: row.seasonPlanDraftJson
       ? hydrateSeasonPlanDraft(parseJson(row.seasonPlanDraftJson, undefined))
       : undefined,
+    seasonRoute: row.seasonRouteDisposition ? {
+      disposition: row.seasonRouteDisposition,
+      label: row.seasonRouteLabel ?? "Story route",
+      parentSessionId: row.seasonRouteParentSessionId ?? undefined,
+      forkPhase: row.seasonRouteForkPhase ?? undefined,
+      forkVersionId: row.seasonRouteForkVersionId ?? undefined,
+      masteredAt: toIso(row.seasonRouteMasteredAt),
+      masteredBy: row.seasonRouteMasteredBy ?? undefined,
+    } : undefined,
     archivedAt: toIso(row.archivedAt),
   };
 }
@@ -165,6 +175,13 @@ function sessionInsertValues(state: PlotLabSessionState, now: Date) {
     modelAssignmentsJson: JSON.stringify(state.modelAssignments),
     trainingPackVersion: state.trainingPackVersion,
     seasonPlanDraftJson: state.seasonPlanDraft ? JSON.stringify(state.seasonPlanDraft) : null,
+    seasonRouteDisposition: state.seasonRoute?.disposition ?? null,
+    seasonRouteLabel: state.seasonRoute?.label ?? null,
+    seasonRouteParentSessionId: state.seasonRoute?.parentSessionId ?? null,
+    seasonRouteForkPhase: state.seasonRoute?.forkPhase ?? null,
+    seasonRouteForkVersionId: state.seasonRoute?.forkVersionId ?? null,
+    seasonRouteMasteredAt: state.seasonRoute?.masteredAt ? new Date(state.seasonRoute.masteredAt) : null,
+    seasonRouteMasteredBy: state.seasonRoute?.masteredBy ?? null,
     createdAt: now,
     updatedAt: now,
     archivedAt: state.archivedAt ? new Date(state.archivedAt) : null,
@@ -192,6 +209,13 @@ function mutableSessionValues(state: PlotLabSessionState, now: Date) {
     modelAssignmentsJson: JSON.stringify(state.modelAssignments),
     trainingPackVersion: state.trainingPackVersion,
     seasonPlanDraftJson: state.seasonPlanDraft ? JSON.stringify(state.seasonPlanDraft) : null,
+    seasonRouteDisposition: state.seasonRoute?.disposition ?? null,
+    seasonRouteLabel: state.seasonRoute?.label ?? null,
+    seasonRouteParentSessionId: state.seasonRoute?.parentSessionId ?? null,
+    seasonRouteForkPhase: state.seasonRoute?.forkPhase ?? null,
+    seasonRouteForkVersionId: state.seasonRoute?.forkVersionId ?? null,
+    seasonRouteMasteredAt: state.seasonRoute?.masteredAt ? new Date(state.seasonRoute.masteredAt) : null,
+    seasonRouteMasteredBy: state.seasonRoute?.masteredBy ?? null,
     updatedAt: now,
     archivedAt: state.archivedAt ? new Date(state.archivedAt) : null,
   };
@@ -413,7 +437,7 @@ export class DrizzlePlotLabRepository implements PlotLabRepository {
     isAdmin?: boolean;
     limit?: number;
     beforeArchivedAt?: string;
-  }): Promise<PlotLabSessionState[]> {
+  }): Promise<PlotLabSessionHistoryEntry[]> {
     requireDocumentAccess(this.database, input.documentId, input.userId, input.isAdmin);
     const filters = [
       eq(plotLabSessions.documentId, input.documentId),
@@ -423,13 +447,39 @@ export class DrizzlePlotLabRepository implements PlotLabRepository {
       filters.push(lt(plotLabSessions.archivedAt, new Date(input.beforeArchivedAt)));
     }
     return this.database
-      .select()
+      .select({
+        id: plotLabSessions.id,
+        seed: plotLabSessions.seed,
+        phase: plotLabSessions.phase,
+        archivedAt: plotLabSessions.archivedAt,
+        routeDisposition: plotLabSessions.seasonRouteDisposition,
+        routeLabel: plotLabSessions.seasonRouteLabel,
+        parentSessionId: plotLabSessions.seasonRouteParentSessionId,
+        forkPhase: plotLabSessions.seasonRouteForkPhase,
+        forkVersionId: plotLabSessions.seasonRouteForkVersionId,
+        masteredAt: plotLabSessions.seasonRouteMasteredAt,
+        masteredBy: plotLabSessions.seasonRouteMasteredBy,
+      })
       .from(plotLabSessions)
       .where(and(...filters))
       .orderBy(desc(plotLabSessions.archivedAt))
       .limit(Math.min(Math.max(input.limit ?? 20, 1), 50))
       .all()
-      .map(toSession);
+      .map((row) => ({
+        sessionId: row.id,
+        seed: row.seed ?? undefined,
+        phase: row.phase,
+        archivedAt: row.archivedAt?.toISOString() ?? new Date(0).toISOString(),
+        seasonRoute: row.routeDisposition ? {
+          disposition: row.routeDisposition,
+          label: row.routeLabel ?? "Story route",
+          parentSessionId: row.parentSessionId ?? undefined,
+          forkPhase: row.forkPhase ?? undefined,
+          forkVersionId: row.forkVersionId ?? undefined,
+          masteredAt: row.masteredAt?.toISOString(),
+          masteredBy: row.masteredBy ?? undefined,
+        } : undefined,
+      }));
   }
 
   async createIntakeSession(input: {

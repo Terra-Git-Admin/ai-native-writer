@@ -6,6 +6,7 @@ import type {
   PlotLabMutationProposal,
   PlotLabPurposeMap,
   PlotLabSessionState,
+  PlotLabSessionHistoryEntry,
 } from "@/lib/plot-lab-v2/contracts";
 
 export type PlotLabActionStatus =
@@ -91,7 +92,7 @@ export interface PlotLabRepository {
     isAdmin?: boolean;
     limit?: number;
     beforeArchivedAt?: string;
-  }): Promise<PlotLabSessionState[]>;
+  }): Promise<PlotLabSessionHistoryEntry[]>;
 
   createIntakeSession(input: {
     documentId: string;
