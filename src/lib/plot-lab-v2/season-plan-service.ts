@@ -192,7 +192,7 @@ function episodeTagged(sessionId: string, episode: PlotLabSeasonPlanDraft["episo
 function phaseContent(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase): unknown {
   if (phase === "story_spine") return draft.spine;
   if (phase === "story_beats") return { ideaPages: draft.ideaPages, ideas: draft.ideas };
-  if (phase === "enriched_spine") return { arcs: draft.arcs, threadPlan: draft.threadPlan, seasonPromise: draft.seasonPromise };
+  if (phase === "enriched_spine") return { arcs: draft.arcs, threadPlan: draft.threadPlan, characterThreads: draft.characterThreads, seasonPromise: draft.seasonPromise };
   return { episodes: draft.episodes, episodeGenerationIssues: draft.episodeGenerationIssues };
 }
 
@@ -204,11 +204,17 @@ function restorePhaseContent(draft: PlotLabSeasonPlanDraft, version: SeasonPhase
   if (version.phase === "story_spine") return { ...draft, spine: version.content as PlotLabSeasonPlanDraft["spine"] };
   if (version.phase === "story_beats") {
     const content = version.content as { ideaPages: PlotLabSeasonPlanDraft["ideaPages"]; ideas: PlotLabSeasonPlanDraft["ideas"] };
-    return { ...draft, ...content };
+    const ideas = (content.ideas ?? []).map((idea) => ({ ...idea, characterAnchorUses: idea.characterAnchorUses ?? [] }));
+    const ideaById = new Map(ideas.map((idea) => [idea.id, idea]));
+    const ideaPages = (content.ideaPages ?? []).map((page) => ({
+      ...page,
+      ideas: (page.ideas ?? []).map((idea) => ideaById.get(idea.id) ?? { ...idea, characterAnchorUses: idea.characterAnchorUses ?? [] }),
+    }));
+    return { ...draft, ideas, ideaPages };
   }
   if (version.phase === "enriched_spine") {
-    const content = version.content as { arcs: PlotLabSeasonPlanDraft["arcs"]; threadPlan: PlotLabSeasonPlanDraft["threadPlan"]; seasonPromise?: string };
-    return { ...draft, ...content };
+    const content = version.content as { arcs: PlotLabSeasonPlanDraft["arcs"]; threadPlan: PlotLabSeasonPlanDraft["threadPlan"]; characterThreads?: PlotLabSeasonPlanDraft["characterThreads"]; seasonPromise?: string };
+    return { ...draft, ...content, characterThreads: content.characterThreads ?? [] };
   }
   const content = version.content as { episodes: PlotLabSeasonPlanDraft["episodes"]; episodeGenerationIssues: PlotLabSeasonPlanDraft["episodeGenerationIssues"] };
   return { ...draft, ...content };
@@ -251,8 +257,8 @@ function recordWriterVersion(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPha
 
 function forkDraftAtVersion(draft: PlotLabSeasonPlanDraft, version: SeasonPhaseVersion, now: Date): PlotLabSeasonPlanDraft {
   let next = restorePhaseContent(draft, version);
-  if (version.phase === "story_spine") next = { ...next, ideaPages: [], ideas: [], arcs: [], threadPlan: [], episodes: [], episodeGenerationIssues: [], status: "spine_ready" };
-  if (version.phase === "story_beats") next = { ...next, arcs: [], threadPlan: [], episodes: [], episodeGenerationIssues: [], status: "ideas_ready" };
+  if (version.phase === "story_spine") next = { ...next, ideaPages: [], ideas: [], arcs: [], threadPlan: [], characterThreads: [], episodes: [], episodeGenerationIssues: [], status: "spine_ready" };
+  if (version.phase === "story_beats") next = { ...next, arcs: [], threadPlan: [], characterThreads: [], episodes: [], episodeGenerationIssues: [], status: "ideas_ready" };
   if (version.phase === "enriched_spine") next = { ...next, episodes: [], episodeGenerationIssues: [], status: "arcs_ready" };
   if (version.phase === "episode_plan") next = { ...next, status: "review" };
   return {
@@ -527,7 +533,7 @@ export async function executeSeasonPlanAction(input: {
   } else if (envelope.action.kind === "add_story_idea") {
     const shouldShortlist = selectedStoryBeatIds(draft).length < MAX_SELECTED_STORY_BEATS;
     const firstMovement = draft.spine[0]?.id; const lastMovement = draft.spine.at(-1)?.id;
-    const idea = { id: `writer-${randomUUID()}`, title: envelope.action.title.trim(), promise: envelope.action.promise.trim(), characters: [], canonBridge: "Added by the writer.", exampleEscalation: "Levi will develop this across the approved spine.", possiblePayoff: "Levi will close this by the ending.", episodeReach: "Across multiple spine movements.", origin: "writer" as const, boldness: "grounded" as const, spineJourney: { introducedMovementIds: firstMovement ? [firstMovement] : [], developedMovementIds: draft.spine.slice(1, -1).map((movement) => movement.id), turnMovementIds: draft.spine.length > 2 ? [draft.spine[Math.floor(draft.spine.length / 2)].id] : [], payoffMovementIds: lastMovement ? [lastMovement] : [], aftermathMovementIds: [] }, selected: shouldShortlist, preference: shouldShortlist ? "up" as const : "neutral" as const, whyItWorks: "This is an explicit writer priority.", watchout: "Levi should connect it to existing canon rather than bolt it on.", artifactVersion: 1 };
+    const idea = { id: `writer-${randomUUID()}`, title: envelope.action.title.trim(), promise: envelope.action.promise.trim(), characters: [], canonBridge: "Added by the writer.", exampleEscalation: "Levi will develop this across the approved spine.", possiblePayoff: "Levi will close this by the ending.", episodeReach: "Across multiple spine movements.", origin: "writer" as const, boldness: "grounded" as const, spineJourney: { introducedMovementIds: firstMovement ? [firstMovement] : [], developedMovementIds: draft.spine.slice(1, -1).map((movement) => movement.id), turnMovementIds: draft.spine.length > 2 ? [draft.spine[Math.floor(draft.spine.length / 2)].id] : [], payoffMovementIds: lastMovement ? [lastMovement] : [], aftermathMovementIds: [] }, characterAnchorUses: [], selected: shouldShortlist, preference: shouldShortlist ? "up" as const : "neutral" as const, whyItWorks: "This is an explicit writer priority.", watchout: "Levi should connect it to existing canon rather than bolt it on.", artifactVersion: 1 };
     const pageIndex = draft.ideaPages.findIndex((page) => page.lens === "writer");
     const ideaPages = pageIndex >= 0 ? draft.ideaPages.map((page, index) => index === pageIndex ? { ...page, ideas: [...page.ideas, idea] } : page) : [...draft.ideaPages, { id: "writer-ideas", title: "My ideas", lens: "writer" as const, ideas: [idea], generatedAt: now.toISOString() }];
     draft = { ...draft, ideas: [...draft.ideas, idea], ideaPages, updatedAt: now.toISOString() };

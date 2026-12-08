@@ -52,13 +52,13 @@ async function writeEpisodes(jobId: string, input: { source: SeasonPlanSourcePac
   const firstWritableEpisode = (input.source.latestPlottedEpisode ?? 1) + 1;
   const arcs = input.arcs.filter((arc) => arc.status !== "completed" && arc.endEpisode >= firstWritableEpisode && (input.revisionInstruction || Array.from({ length: arc.endEpisode - Math.max(arc.startEpisode, firstWritableEpisode) + 1 }, (_, index) => Math.max(arc.startEpisode, firstWritableEpisode) + index).some((number) => !existingNumbers.has(number))));
   const requests = arcs.map((arc) => ({ arc, numbers: Array.from({ length: arc.endEpisode - Math.max(arc.startEpisode, firstWritableEpisode) + 1 }, (_, index) => Math.max(arc.startEpisode, firstWritableEpisode) + index).filter((number) => input.revisionInstruction || !existingNumbers.has(number)) }));
-  const settled = await Promise.allSettled(requests.map(({ arc, numbers }) => traced(jobId, `season_episode_writing_${arc.id}`, input.model.modelId, { arcIds: [arc.id], requestedEpisodeNumbers: numbers, revisionInstruction: input.revisionInstruction, guidance: input.draft.guidance }, () => writeSeasonArcEpisodes({ source: input.source, storyState: input.draft.storyState!, ideas: input.draft.ideas, arcs: [arc], allArcs: input.draft.arcs, guidance: input.draft.guidance, model: input.model, existingEpisodes: input.draft.episodes, revisionInstruction: input.revisionInstruction, requestedEpisodeNumbers: numbers }))));
+  const settled = await Promise.allSettled(requests.map(({ arc, numbers }) => traced(jobId, `season_episode_writing_${arc.id}`, input.model.modelId, { arcIds: [arc.id], requestedEpisodeNumbers: numbers, revisionInstruction: input.revisionInstruction, guidance: input.draft.guidance }, () => writeSeasonArcEpisodes({ source: input.source, storyState: input.draft.storyState!, ideas: input.draft.ideas, arcs: [arc], allArcs: input.draft.arcs, guidance: input.draft.guidance, model: input.model, existingEpisodes: input.draft.episodes, characterThreads: input.draft.characterThreads, revisionInstruction: input.revisionInstruction, requestedEpisodeNumbers: numbers }))));
   const completed = settled.flatMap((result) => result.status === "fulfilled" ? result.value.episodes : []);
   let combined = replaceEpisodes(input.draft.episodes, completed);
   const missingByArc = requests.map(({ arc, numbers }, index) => ({ arc, numbers: settled[index].status === "fulfilled" ? settled[index].value.missingEpisodeNumbers : numbers })).filter((request) => request.numbers.length);
   if (completed.length) checkpoint(jobId, { ...input.draft, episodes: combined, status: "generating_episodes" });
 
-  const repairs = await Promise.allSettled(missingByArc.map(({ arc, numbers }) => traced(jobId, `season_episode_repair_${arc.id}`, input.model.modelId, { arcIds: [arc.id], requestedEpisodeNumbers: numbers, guidance: input.draft.guidance }, () => writeSeasonArcEpisodes({ source: input.source, storyState: input.draft.storyState!, ideas: input.draft.ideas, arcs: [arc], allArcs: input.draft.arcs, guidance: input.draft.guidance, model: input.model, existingEpisodes: combined, requestedEpisodeNumbers: numbers, revisionInstruction: "Generate only the missing episode slots. Preserve all completed episodes and maintain the handoff from the nearest completed episode." }), 2)));
+  const repairs = await Promise.allSettled(missingByArc.map(({ arc, numbers }) => traced(jobId, `season_episode_repair_${arc.id}`, input.model.modelId, { arcIds: [arc.id], requestedEpisodeNumbers: numbers, guidance: input.draft.guidance }, () => writeSeasonArcEpisodes({ source: input.source, storyState: input.draft.storyState!, ideas: input.draft.ideas, arcs: [arc], allArcs: input.draft.arcs, guidance: input.draft.guidance, model: input.model, existingEpisodes: combined, characterThreads: input.draft.characterThreads, requestedEpisodeNumbers: numbers, revisionInstruction: "Generate only the missing episode slots. Preserve all completed episodes and maintain the handoff from the nearest completed episode." }), 2)));
   const repaired = repairs.flatMap((result) => result.status === "fulfilled" ? result.value.episodes : []);
   combined = replaceEpisodes(combined, repaired);
   const issues = missingByArc.flatMap(({ arc, numbers }, index) => {
@@ -103,7 +103,7 @@ function checkpoint(jobId: string, draft: PlotLabSeasonPlanDraft): void {
 function phaseContent(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, mode: JobMode): unknown {
   if (phase === "story_spine") return mode === "spine_revision" && draft.spineRevisionPreview ? draft.spineRevisionPreview.proposedSpine : draft.spine;
   if (phase === "story_beats") return { ideaPages: draft.ideaPages, ideas: draft.ideas };
-  if (phase === "enriched_spine") return { arcs: draft.arcs, threadPlan: draft.threadPlan, seasonPromise: draft.seasonPromise };
+  if (phase === "enriched_spine") return { arcs: draft.arcs, threadPlan: draft.threadPlan, characterThreads: draft.characterThreads, seasonPromise: draft.seasonPromise };
   return { episodes: draft.episodes, episodeGenerationIssues: draft.episodeGenerationIssues };
 }
 
@@ -281,7 +281,7 @@ async function run(jobId: string): Promise<void> {
       if (planned.blockingFindings.length) throw new Error(`Arc validation failed after repair: ${planned.blockingFindings.join(" ")}`);
       const result = planned.result; const firstPlanned = result.arcs.find((arc) => arc.status !== "completed");
       const firstEpisodeToWrite = firstPlanned?.status === "current" ? (input.source.latestPlottedEpisode ?? 1) + 1 : firstPlanned?.startEpisode;
-      draft = { ...draft, arcs: result.arcs, threadPlan: result.threadPlan, seasonPromise: result.seasonPromise, startEpisode: firstEpisodeToWrite, endingEpisode: result.endingEpisode, recommendedEndingEpisode: result.endingEpisode, warnings: [...new Set([...draft.warnings, ...warnings])], status: "generating_episodes" }; checkpoint(jobId, draft);
+      draft = { ...draft, arcs: result.arcs, threadPlan: result.threadPlan, characterThreads: result.characterThreads, seasonPromise: result.seasonPromise, startEpisode: firstEpisodeToWrite, endingEpisode: result.endingEpisode, recommendedEndingEpisode: result.endingEpisode, warnings: [...new Set([...draft.warnings, ...warnings])], status: "generating_episodes" }; checkpoint(jobId, draft);
     }
 
     if (input.mode === "arcs" || input.mode === "episodes" || input.mode === "full") {
@@ -305,18 +305,15 @@ async function run(jobId: string): Promise<void> {
 
     stage = "season_review"; setStage(jobId, stage, "generating_episodes");
     const [continuity, creative] = await Promise.all([
-      traced(jobId, "season_review_continuity", model.modelId, { arcs: draft.arcs, episodes: draft.episodes }, () => reviewSeasonPlan({ storyState: draft.storyState!, ideas: draft.ideas, arcs: draft.arcs, episodes: draft.episodes, model, kind: "continuity" })),
-      traced(jobId, "season_review_creative", model.modelId, { arcs: draft.arcs, episodes: draft.episodes }, () => reviewSeasonPlan({ storyState: draft.storyState!, ideas: draft.ideas, arcs: draft.arcs, episodes: draft.episodes, model, kind: "creative" })),
+      traced(jobId, "season_review_continuity", model.modelId, { arcs: draft.arcs, episodes: draft.episodes }, () => reviewSeasonPlan({ storyState: draft.storyState!, ideas: draft.ideas, arcs: draft.arcs, characterThreads: draft.characterThreads, episodes: draft.episodes, model, kind: "continuity" })),
+      traced(jobId, "season_review_creative", model.modelId, { arcs: draft.arcs, episodes: draft.episodes }, () => reviewSeasonPlan({ storyState: draft.storyState!, ideas: draft.ideas, arcs: draft.arcs, characterThreads: draft.characterThreads, episodes: draft.episodes, model, kind: "creative" })),
     ]);
     const findings = [...continuity.findings, ...creative.findings];
-    const isLineageFinding = (message: string) => /idea id|beat id|tagged|mapping|mapped|wrong (?:story )?beat|thread payoff/i.test(message);
-    const repairFindings = findings.filter((finding) => finding.severity === "blocking" || isLineageFinding(finding.message));
-    const namedRepairArcIds = [...new Set(repairFindings.flatMap((finding) => finding.arcIds))];
-    const repairAllPlannedArcs = repairFindings.some((finding) => !finding.arcIds.length);
-    const repairArcIds = repairAllPlannedArcs ? draft.arcs.filter((arc) => arc.status !== "completed").map((arc) => arc.id) : namedRepairArcIds;
-    if (repairArcIds.length) { stage = "season_repair"; setStage(jobId, stage, "generating_episodes"); const repairInstruction = repairFindings.map((finding) => finding.message).join(" "); const repairArcs = draft.arcs.filter((arc) => repairArcIds.includes(arc.id) && arc.status !== "completed"); const repaired = await writeEpisodes(jobId, { source: input.source, draft, arcs: repairArcs, model, revisionInstruction: repairInstruction }); draft = { ...draft, episodes: replaceEpisodes(draft.episodes, repaired.episodes), episodeGenerationIssues: repaired.issues, warnings: [...new Set([...draft.warnings, "Levi repaired continuity, payoff, or Story beat lineage issues before review."])] }; }
-    const advisoryFindings = findings.filter((finding) => finding.severity === "advisory" && !isLineageFinding(finding.message));
-    draft = { ...draft, status: "review", warnings: [...new Set([...draft.warnings, ...advisoryFindings.map((finding) => finding.message)])] }; complete(jobId, input, draft);
+    const reviewNotes = findings.map((finding) => {
+      const episodes = finding.episodeNumbers.length ? `Episodes ${finding.episodeNumbers.join(", ")}: ` : "";
+      return `${episodes}${finding.message}`;
+    });
+    draft = { ...draft, status: "review", warnings: [...new Set([...draft.warnings, ...reviewNotes])] }; complete(jobId, input, draft);
   } catch (error) { fail(jobId, stage, error); }
 }
 
