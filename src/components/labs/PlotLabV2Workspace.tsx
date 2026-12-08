@@ -35,7 +35,6 @@ import type {
   PlotLabSessionState,
   PlotLabSessionHistoryEntry,
 } from "@/lib/plot-lab-v2/contracts";
-import { canRestartPlotLabSession } from "@/lib/plot-lab-v2/contracts";
 import SeasonPlanWorkspace from "@/components/labs/SeasonPlanWorkspace";
 
 interface PlotLabV2WorkspaceProps {
@@ -67,10 +66,10 @@ interface QuestionFeedback {
   updatedAt: string;
 }
 
-const MIN_WIDTH = 360;
-const MAX_WIDTH = 680;
-const DEFAULT_WIDTH = 440;
-const WIDTH_STEP = 24;
+const MIN_WIDTH = 560;
+const MAX_WIDTH = 900;
+const DEFAULT_WIDTH = 760;
+const WIDTH_STEP = 32;
 
 function clampWidth(width: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width));
@@ -436,6 +435,15 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   }, [documentId]);
 
   const restart = useCallback(async () => {
+    if (!thread.session) {
+      setThread({ session: null, messages: [] });
+      setError(null);
+      setRestartOpen(false);
+      setSeed("");
+      setReferences([]);
+      setComposer("");
+      return;
+    }
     const restarted = await sendAction({ kind: "restart" });
     if (restarted) {
       setRestartOpen(false);
@@ -443,7 +451,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
       setReferences([]);
       setComposer("");
     }
-  }, [sendAction]);
+  }, [sendAction, thread.session]);
 
   const retryFailedGeneration = useCallback(async () => {
     const jobId = thread.session?.activeJobId;
@@ -501,9 +509,12 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   }, [setPaneWidth]);
 
   const visibleThread = archivedThread ?? thread;
-  const canRestart = canRestartPlotLabSession(thread.session);
   const desktopLayout = viewportWidth >= 1024;
-  const responsiveWidth = desktopLayout ? width : viewportWidth >= 768 ? Math.min(680, viewportWidth) : viewportWidth;
+  const responsiveWidth = desktopLayout
+    ? Math.min(width, Math.max(MIN_WIDTH, viewportWidth - 440))
+    : viewportWidth >= 768
+      ? Math.min(DEFAULT_WIDTH, viewportWidth - 24)
+      : viewportWidth;
 
   useEffect(() => {
     if (desktopLayout) return;
@@ -602,7 +613,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
               </button>
               <button
                 type="button"
-                disabled={!canRestart}
+                disabled={mutating}
                 onClick={() => {
                   setMenuOpen(false);
                   setRestartOpen(true);
@@ -780,7 +791,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
               if (purposeMap) {
                 const isCurrent = !archivedThread && thread.session?.phase === "purpose_review" && latestPurposeMessage?.id === message.id;
                 return (
-                  <div key={message.id} className="rounded-xl border border-violet-200 bg-violet-50/30 p-3 shadow-sm dark:border-violet-900/70 dark:bg-violet-950/20">
+                  <div key={message.id} className="border-y border-violet-300 bg-violet-50/20 py-4 dark:border-violet-900/70 dark:bg-violet-950/10">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <p className="text-sm font-semibold text-foreground">{message.content}</p>
@@ -839,7 +850,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
               }
               if (batch) {
                 return (
-                  <div key={message.id} className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-3 shadow-sm dark:border-indigo-900/70 dark:bg-indigo-950/20">
+                  <div key={message.id} className="border-y border-indigo-300 bg-indigo-50/20 py-4 dark:border-indigo-900/70 dark:bg-indigo-950/10">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <p className="text-sm font-semibold text-foreground">{message.content}</p>
@@ -927,7 +938,8 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
                         </div>
                       </div>
                     ) : (
-                      <div className={`group rounded-lg px-3.5 py-3 text-sm leading-6 ${isWriter ? "bg-indigo-600 text-white" : message.kind === "mutation_proposal" ? "border border-violet-300 bg-violet-50 text-violet-950 shadow-sm dark:border-violet-800 dark:bg-violet-950/30 dark:text-violet-100" : message.role === "system" ? "border border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100" : "border border-border bg-card text-foreground shadow-sm"}`}>
+                      <div className={`group px-3.5 py-3 text-sm leading-6 ${isWriter ? "ml-auto max-w-[78%] rounded-xl rounded-br-sm bg-indigo-600 text-white" : message.kind === "mutation_proposal" ? "w-full border-y border-violet-300 bg-violet-50/40 text-violet-950 dark:border-violet-800 dark:bg-violet-950/20 dark:text-violet-100" : message.role === "system" ? "w-full border-y border-border bg-muted/30 text-muted-foreground" : "max-w-[72ch] text-foreground"}`}>
+                        <p className={`mb-1 text-[11px] font-semibold uppercase tracking-wide ${isWriter ? "text-indigo-100" : message.kind === "mutation_proposal" ? "text-violet-700 dark:text-violet-300" : "text-muted-foreground"}`}>{isWriter ? "You" : message.kind === "mutation_proposal" ? "Generated proposal" : message.role === "system" ? "System" : "Levi"}</p>
                         <p className="whitespace-pre-wrap">{message.content}</p>
                         {message.kind === "mutation_proposal" ? (
                           <div className="mt-3 rounded-md border border-violet-300/80 bg-background/70 px-3 py-2 text-xs leading-5 dark:border-violet-800">
@@ -1133,7 +1145,9 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
           <div role="dialog" aria-modal="true" aria-labelledby="plot-lab-restart-title" className="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-xl">
             <h3 id="plot-lab-restart-title" className="text-base font-semibold text-foreground">Restart with Levi?</h3>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              This clears the current seed, references, interview answers, and generated work. The current session stays available as read-only history. Document tabs are not changed.
+              {thread.session
+                ? "This clears the current seed, references, interview answers, and generated work. The current session stays available as read-only history. Document tabs are not changed."
+                : "This clears the current seed, references, and any unsent feedback so you can begin again with a clean Levi workspace."}
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setRestartOpen(false)} disabled={mutating} className="min-h-10 rounded-md px-3 text-sm font-medium hover:bg-muted">Cancel</button>

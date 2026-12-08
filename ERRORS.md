@@ -4,6 +4,13 @@ Failed approaches and what worked instead. Check before trying similar approache
 
 ---
 
+## 2026-12-08 - Unbounded Story Beat selection made a later phase look like a generation failure
+
+- **What failed:** The writer could shortlist more beats than the enriched-spine contract could reliably absorb. Continuing then failed repeatedly with an incomplete major-arc map, leaving the writer stuck even though the selected beats and prior spine were valid.
+- **Root cause:** The UI presented shortlisting as open-ended while the generation contract implicitly expected a smaller set. Validation treated an incomplete creative mapping as a phase-level hard failure instead of preserving a usable draft with review notes.
+- **What worked:** Make the selection contract explicit and enforce it before generation: choose 3-4, recommend 3, replace an existing selection at capacity, and keep the continue action disabled with an explanatory count below the minimum. Preserve structurally usable generation with warnings and retain valid partial episode output for targeted recovery.
+- **Note for next time:** Every generative phase must expose the input cardinality it can safely consume. Validate that boundary in both UI and service code, and never let an avoidable selection state become an expensive downstream failure.
+
 ## 2026-12-01 - Full-season feedback, selection, and lineage looked interactive but lost intent
 
 - **What failed:** In the Prince dogfood, thumbs-down opened a distant global composer without durably attaching the explanation to the episode; four thumbs-up clicks were rejected after the seven-beat ceiling without a clear guard; generated episodes looked disconnected from approved arcs because exported output artifact references were empty; and forge/blacksmith imagery repeated across every lens and nine of 26 episodes.

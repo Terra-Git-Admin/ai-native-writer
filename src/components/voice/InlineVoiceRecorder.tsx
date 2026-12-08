@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { LoaderCircle, Mic, Pause, Play, RotateCcw, Square, Trash2 } from "lucide-react";
+import { Check, LoaderCircle, Mic, Pause, Play, RotateCcw, Square, Trash2 } from "lucide-react";
 
 type RecorderState = "idle" | "recording" | "uploading" | "transcribing" | "ready" | "failed";
 
@@ -188,18 +188,25 @@ export default function InlineVoiceRecorder({
     return <button type="button" onClick={() => void start()} disabled={disabled} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50" aria-label="Record feedback"><Mic className="h-4 w-4" aria-hidden="true" /></button>;
   }
 
+  if (state === "ready") {
+    return (
+      <div className="col-span-full flex min-h-9 items-center gap-2 px-1 py-1" role="status" aria-live="polite">
+        <Check className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+        <span className="flex-1 text-sm text-muted-foreground">Voice transcript added — review before sending.</span>
+        <button type="button" onClick={reset} className="min-h-9 rounded-md px-2 text-sm font-medium hover:bg-muted">Done</button>
+      </div>
+    );
+  }
+
   return (
     <div className="col-span-full flex min-h-11 flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
-      <span className="sr-only" role="status" aria-atomic="true">{state === "recording" ? paused ? "Recording paused." : "Recording feedback." : state === "uploading" ? "Saving recording." : state === "transcribing" ? "Transcribing recording." : state === "ready" ? "Transcript added. Review before sending." : state === "failed" ? "Voice recording failed. Use the visible recovery options." : ""}</span>
+      <span className="sr-only" role="status" aria-atomic="true">{state === "recording" ? paused ? "Recording paused." : "Recording feedback." : state === "uploading" ? "Saving recording." : state === "transcribing" ? "Transcribing recording." : "Voice recording failed. Use the visible recovery options."}</span>
       {state === "recording" ? <>
         <span className="min-w-24 flex-1 text-sm font-medium">{paused ? "Paused" : "Recording"} · {formatTime(seconds)}</span>
         <button type="button" onClick={togglePause} className="inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm font-medium hover:bg-background">{paused ? <Play className="h-4 w-4" aria-hidden="true" /> : <Pause className="h-4 w-4" aria-hidden="true" />}{paused ? "Resume" : "Pause"}</button>
         <button type="button" onClick={stop} className="inline-flex min-h-11 items-center gap-2 rounded-md bg-rose-600 px-3 text-sm font-semibold text-white"><Square className="h-4 w-4" aria-hidden="true" />Stop</button>
         <button type="button" onClick={cancelRecording} className="inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-red-600" aria-label="Cancel recording"><Trash2 className="h-4 w-4" aria-hidden="true" /></button>
-      </> : state === "uploading" || state === "transcribing" ? <span className="flex items-center gap-2 text-sm font-medium"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />{state === "uploading" ? "Saving recording…" : "Transcribing…"}</span> : state === "ready" ? <>
-        <span className="flex-1 text-sm font-medium text-emerald-700 dark:text-emerald-300">Transcript added. Review it before sending.</span>
-        <button type="button" onClick={reset} className="min-h-11 rounded-md px-3 text-sm font-medium hover:bg-background">Done</button>
-      </> : <>
+      </> : state === "uploading" || state === "transcribing" ? <span className="flex items-center gap-2 text-sm font-medium"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />{state === "uploading" ? "Saving recording…" : "Transcribing…"}</span> : <>
         <span className="min-w-0 flex-1 text-sm text-red-700 dark:text-red-300">{error}</span>
         {takeId ? <button type="button" onClick={() => void retry()} className="inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm font-semibold hover:bg-background"><RotateCcw className="h-4 w-4" aria-hidden="true" />Retry</button> : <button type="button" onClick={() => void start()} className="inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm font-semibold hover:bg-background"><Play className="h-4 w-4" aria-hidden="true" />Try again</button>}
         <button type="button" onClick={reset} className="min-h-11 rounded-md px-3 text-sm font-medium hover:bg-background">Use typed feedback</button>

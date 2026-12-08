@@ -1,14 +1,14 @@
 # Plot Lab Product Contract
 
 Date: 2026-10-05
-Status: Archived product contract. Superseded by `docs/plot-lab-levi-cockpit-spec.md`.
+Status: Archived product contract. Current implementation is documented in `docs/plot-lab-levi-v2-current.md`.
 
-Canonical source of truth: `docs/plot-lab-levi-cockpit-spec.md`
+Canonical current source of truth: `docs/plot-lab-levi-v2-current.md`
 Docs index: `docs/plot-lab-docs-index.md`
 
 ## Supersession Note
 
-This document captures the earlier paywall-first product plan. It is useful background, but it is no longer the controlling contract for UI, UX, prompt behavior, state behavior, locking, feedback, mini-agent routing, or implementation.
+This document captures the earlier paywall-first product plan. It is useful background, but it is no longer the controlling contract for UI, UX, prompt behavior, state behavior, locking, feedback, mini-agent routing, or implementation. The V1 cockpit spec is also historical; use the Levi V2 current handoff for present work.
 
 Use this doc only when you need historical context on why Plot Lab moved away from a simple paywall-first prototype. Do not implement from the sections below without checking the cockpit spec first.
 

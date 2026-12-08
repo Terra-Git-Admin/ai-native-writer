@@ -12,6 +12,7 @@ import type {
   SeasonStoryState,
   SeasonThreadPlan,
 } from "@/lib/plot-lab-v2/season-plan-contracts";
+import { MAX_SELECTED_STORY_BEATS, MIN_SELECTED_STORY_BEATS } from "@/lib/plot-lab-v2/season-plan-contracts";
 import type { SeasonPlanSourcePacket } from "@/lib/plot-lab-v2/season-plan-source";
 import { formatSeasonPlanSource } from "@/lib/plot-lab-v2/season-plan-source";
 import {
@@ -21,8 +22,8 @@ import {
   SEASON_CONTINUITY_REVIEW_PROMPT,
   SEASON_CREATIVE_REVIEW_PROMPT,
   SEASON_EPISODE_WRITER_PROMPT,
-  SEASON_IDEA_CURATOR_PROMPT,
   SEASON_IDEA_LENS_PROMPTS,
+  SEASON_IDEA_PORTFOLIO_PROMPT,
   SEASON_IDEA_VARIANT_PROMPT,
   SEASON_MAPPER_PROMPT,
   SEASON_SPINE_REVISION_PROMPT,
@@ -140,7 +141,7 @@ const ideasOutput = Output.object({
     type: "object",
     additionalProperties: false,
     required: ["ideas"],
-    properties: { ideas: { type: "array", minItems: 6, maxItems: 6, items: ideaSchema } },
+    properties: { ideas: { type: "array", minItems: 4, maxItems: 4, items: ideaSchema } },
   }),
 });
 
@@ -148,7 +149,7 @@ const ideaPagesOutput = Output.object({
   name: "plot_lab_season_idea_portfolio",
   schema: jsonSchema<{ pages: Array<{ id: string; title: string; lens: SeasonIdeaLens; ideas: SeasonStoryIdea[] }> }>({
     type: "object", additionalProperties: false, required: ["pages"],
-    properties: { pages: { type: "array", minItems: 4, maxItems: 4, items: { type: "object", additionalProperties: false, required: ["id", "title", "lens", "ideas"], properties: { id: { type: "string" }, title: { type: "string" }, lens: { type: "string", enum: ["roles", "relationships", "power", "cinematic"] }, ideas: { type: "array", minItems: 6, maxItems: 6, items: ideaSchema } } } } },
+    properties: { pages: { type: "array", minItems: 4, maxItems: 4, items: { type: "object", additionalProperties: false, required: ["id", "title", "lens", "ideas"], properties: { id: { type: "string" }, title: { type: "string" }, lens: { type: "string", enum: ["roles", "relationships", "power", "cinematic"] }, ideas: { type: "array", minItems: 2, maxItems: 2, items: ideaSchema } } } } },
   }),
 });
 
@@ -172,7 +173,7 @@ const arcPlanOutput = Output.object({
     properties: {
       seasonPromise: { type: "string" },
       endingEpisode: { type: "integer", minimum: 20, maximum: 60 },
-      selectedIdeaIds: { type: "array", minItems: 5, maxItems: 7, items: { type: "string" } },
+      selectedIdeaIds: { type: "array", maxItems: MAX_SELECTED_STORY_BEATS, items: { type: "string" } },
       arcs: {
         type: "array", minItems: 4, maxItems: 6,
         items: {
@@ -187,7 +188,7 @@ const arcPlanOutput = Output.object({
           },
         },
       },
-      threadPlan: { type: "array", minItems: 5, maxItems: 7, items: { type: "object", additionalProperties: false, required: ["ideaId", "introducedArcId", "developedArcIds", "payoffArcId", "resolution"], properties: { ideaId: { type: "string" }, introducedArcId: { type: "string" }, developedArcIds: stringArray, payoffArcId: { type: "string" }, resolution: { type: "string" } } } },
+      threadPlan: { type: "array", maxItems: MAX_SELECTED_STORY_BEATS, items: { type: "object", additionalProperties: false, required: ["ideaId", "introducedArcId", "developedArcIds", "payoffArcId", "resolution"], properties: { ideaId: { type: "string" }, introducedArcId: { type: "string" }, developedArcIds: stringArray, payoffArcId: { type: "string" }, resolution: { type: "string" } } } },
     },
   }),
 });
@@ -290,10 +291,46 @@ function withValidSpineJourney(idea: SeasonStoryIdea, spine: SeasonSpineMovement
     aftermathMovementIds: filter(idea.spineJourney?.aftermathMovementIds),
   };
   const touched = new Set(Object.values(spineJourney).flat());
-  if (!spineJourney.introducedMovementIds.length || !spineJourney.payoffMovementIds.length || touched.size < 2) {
-    throw new Error("Gemini returned a Story beat that does not travel across multiple valid spine movements.");
-  }
-  return { ...idea, spineJourney };
+  if (spineJourney.introducedMovementIds.length && spineJourney.payoffMovementIds.length && touched.size >= Math.min(2, spine.length)) return { ...idea, spineJourney };
+  const ids = spine.map((movement) => movement.id);
+  return {
+    ...idea,
+    spineJourney: {
+      introducedMovementIds: ids[0] ? [ids[0]] : [],
+      developedMovementIds: ids.slice(1, -1),
+      turnMovementIds: ids.length > 2 ? [ids[Math.floor(ids.length / 2)]] : [],
+      payoffMovementIds: ids.at(-1) ? [ids.at(-1)!] : [],
+      aftermathMovementIds: [],
+    },
+  };
+}
+
+export async function generateSeasonIdeaPortfolio(input: {
+  source: SeasonPlanSourcePacket;
+  storyState: SeasonStoryState;
+  spine: SeasonSpineMovement[];
+  guidance: string;
+  model: SeasonPlanGemini;
+}): Promise<SeasonIdeaPage[]> {
+  const result = await call<{ pages: Array<{ id: string; title: string; lens: SeasonIdeaLens; ideas: SeasonStoryIdea[] }> }>(
+    input.model.model,
+    SEASON_IDEA_PORTFOLIO_PROMPT,
+    { storyState: input.storyState, completeProvisionalSpine: input.spine, bindingWriterGuidance: input.guidance, source: formatSeasonPlanSource(input.source) },
+    ideaPagesOutput,
+  );
+  const now = new Date().toISOString();
+  return result.pages.map((page, pageIndex) => ({
+    ...page,
+    id: page.id || `idea-page-${pageIndex + 1}`,
+    generatedAt: now,
+    ideas: page.ideas.map((idea, ideaIndex) => ({
+      ...withValidSpineJourney(idea, input.spine),
+      id: `${page.lens}-${idea.id || ideaIndex + 1}`,
+      preference: "neutral",
+      selected: false,
+      artifactVersion: 1,
+    })),
+  }));
 }
 
 export async function generateSeasonIdeas(input: {
@@ -301,7 +338,7 @@ export async function generateSeasonIdeas(input: {
   storyState: SeasonStoryState;
   spine: SeasonSpineMovement[];
   model: SeasonPlanGemini;
-  lane: "roles" | "relationships" | "power" | "cinematic" | "additional";
+  lane: "additional";
   instruction?: string;
   priorIdeas?: Array<Pick<SeasonStoryIdea, "title" | "promise">>;
 }): Promise<SeasonStoryIdea[]> {
@@ -318,12 +355,6 @@ export async function generateSeasonIdeas(input: {
     selected: false,
     artifactVersion: 1,
   }));
-}
-
-export async function curateSeasonIdeaPages(input: { candidates: Record<"roles" | "relationships" | "power" | "cinematic", SeasonStoryIdea[]>; storyState: SeasonStoryState; spine: SeasonSpineMovement[]; model: SeasonPlanGemini }): Promise<SeasonIdeaPage[]> {
-  const result = await call<{ pages: Array<{ id: string; title: string; lens: SeasonIdeaLens; ideas: SeasonStoryIdea[] }> }>(input.model.model, SEASON_IDEA_CURATOR_PROMPT, { storyState: input.storyState, completeProvisionalSpine: input.spine, pages: input.candidates }, ideaPagesOutput);
-  const now = new Date().toISOString();
-  return result.pages.map((page, pageIndex) => ({ ...page, id: page.id || `idea-page-${pageIndex + 1}`, generatedAt: now, ideas: page.ideas.map((idea, ideaIndex) => ({ ...withValidSpineJourney(idea, input.spine), id: `${page.lens}-${idea.id || ideaIndex + 1}`, preference: "neutral", selected: false, artifactVersion: 1 })) }));
 }
 
 export async function generateIdeaVariant(input: { parent: SeasonStoryIdea; instruction: string; storyState: SeasonStoryState; spine: SeasonSpineMovement[]; source: SeasonPlanSourcePacket; model: SeasonPlanGemini }): Promise<SeasonStoryIdea> {
@@ -354,42 +385,57 @@ export function validateArcPlanLegacy(input: {
   return { ...result, selectedIdeaIds, arcs };
 }
 
-export function validateArcPlan(input: { result: SeasonArcPlanResult; nextEpisode: number; ideaIds: Set<string>; spineIds?: Set<string> }): { result: SeasonArcPlanResult; findings: string[] } {
-  const { result, nextEpisode, ideaIds, spineIds } = input;
-  const findings: string[] = [];
-  if (result.endingEpisode < 20 || result.endingEpisode > 60) findings.push("The proposed season length is outside the supported planning range.");
-  if (result.arcs.length < 4 || result.arcs.length > 6) findings.push("The complete season must contain four to six major arcs.");
-  if (spineIds && (result.arcs.length !== spineIds.size || result.arcs.some((arc) => !spineIds.has(arc.id)))) findings.push("Final arcs must preserve every approved spine movement ID without adding a competing layer.");
+export function validateArcPlan(input: { result: SeasonArcPlanResult; nextEpisode: number; ideaIds: Set<string>; spine?: SeasonSpineMovement[] }): { result: SeasonArcPlanResult; warnings: string[]; blockingFindings: string[] } {
+  const { result, nextEpisode, ideaIds, spine } = input;
+  const warnings: string[] = [];
+  const blockingFindings: string[] = [];
   const selectedIdeaIds = [...new Set(result.selectedIdeaIds.filter((id) => ideaIds.has(id)))];
-  if (selectedIdeaIds.length < 5 || selectedIdeaIds.length > 7) findings.push("Five to seven valid writer ideas must be preserved.");
+  if (selectedIdeaIds.length < MIN_SELECTED_STORY_BEATS || selectedIdeaIds.length > MAX_SELECTED_STORY_BEATS) blockingFindings.push(`Preserve ${MIN_SELECTED_STORY_BEATS}–${MAX_SELECTED_STORY_BEATS} valid writer-selected Story beats.`);
+  if (result.arcs.length < 4 || result.arcs.length > 6) blockingFindings.push("The complete season must contain four to six major arcs.");
+  if (spine && result.arcs.length !== spine.length) blockingFindings.push("Final arcs must preserve every approved spine movement without adding a competing layer.");
+
+  const ordered = [...result.arcs].sort((a, b) => a.order - b.order);
+  const idMap = new Map<string, string>();
+  ordered.forEach((arc, index) => idMap.set(arc.id, spine?.[index]?.id ?? arc.id));
   let expected = 1;
-  let plannedBoundaryFound = false;
-  const arcs = [...result.arcs].sort((a, b) => a.order - b.order).map((arc, index) => {
-    if (arc.startEpisode !== expected || arc.endEpisode < arc.startEpisode) findings.push(`Arc ${index + 1} has a broken or overlapping episode range.`);
-    const validIdeaIds = [...new Set((arc.ideaIds ?? []).filter((id) => ideaIds.has(id)))];
-    if (!validIdeaIds.length) findings.push(`Arc ${index + 1} does not advance a selected story idea.`);
-    const status = arc.endEpisode < nextEpisode ? "completed" : "planned";
-    if (arc.startEpisode < nextEpisode && arc.endEpisode >= nextEpisode) findings.push(`Arc ${index + 1} crosses the immutable Episode ${nextEpisode - 1} boundary.`);
-    if (arc.startEpisode === nextEpisode) plannedBoundaryFound = true;
+  const arcs = ordered.map((arc, index) => {
+    const approvedId = spine?.[index]?.id ?? arc.id;
+    if (arc.id !== approvedId) warnings.push(`Arc ${index + 1} was restored to its approved spine movement ID.`);
+    if (arc.startEpisode !== expected || arc.endEpisode < arc.startEpisode) blockingFindings.push(`Arc ${index + 1} has a broken or overlapping episode range.`);
+    const validIdeaIds = [...new Set((arc.ideaIds ?? []).filter((id) => selectedIdeaIds.includes(id)))];
+    if (!validIdeaIds.length) warnings.push(`Arc ${index + 1} does not yet advance a selected Story beat.`);
+    const status: "completed" | "current" | "planned" = arc.endEpisode < nextEpisode ? "completed" : arc.startEpisode < nextEpisode ? "current" : "planned";
     expected = arc.endEpisode + 1;
-    return { ...arc, order: index + 1, status: status as "completed" | "planned", ideaIds: validIdeaIds, contractVersion: 1, artifactVersion: arc.artifactVersion || 1 };
+    return { ...arc, id: approvedId, order: index + 1, status, ideaIds: validIdeaIds, contractVersion: 1, artifactVersion: arc.artifactVersion || 1 };
   });
-  if (!plannedBoundaryFound) findings.push(`A planned arc must begin at Episode ${nextEpisode}.`);
-  if (expected - 1 !== result.endingEpisode) findings.push("Arc ranges must reach the recommended ending without gaps.");
-  if (!arcs.at(-1)?.isClimaxClosure) findings.push("The final arc must be explicitly marked as climax and closure.");
-  const threadByIdea = new Map((result.threadPlan ?? []).map((thread) => [thread.ideaId, thread]));
+  const normalizedEnding = arcs.at(-1)?.endEpisode ?? result.endingEpisode;
+  if (normalizedEnding < 20 || normalizedEnding > 60) blockingFindings.push("The proposed season length is outside the supported planning range.");
+  if (expected - 1 !== normalizedEnding) blockingFindings.push("Arc ranges must reach the ending without gaps.");
+  if (result.endingEpisode !== normalizedEnding) warnings.push("The ending episode was aligned to the final approved movement.");
+  if (!arcs.at(-1)?.isClimaxClosure) warnings.push("The final arc should more clearly combine climax and closure.");
+  if (!arcs.some((arc) => arc.status === "current" || arc.status === "planned")) blockingFindings.push(`The plan must continue after locked Episode ${nextEpisode - 1}.`);
+
+  const threadPlan = (result.threadPlan ?? [])
+    .filter((thread) => selectedIdeaIds.includes(thread.ideaId))
+    .map((thread) => ({
+      ...thread,
+      introducedArcId: idMap.get(thread.introducedArcId) ?? thread.introducedArcId,
+      developedArcIds: [...new Set((thread.developedArcIds ?? []).map((id) => idMap.get(id) ?? id))],
+      payoffArcId: idMap.get(thread.payoffArcId) ?? thread.payoffArcId,
+    }));
+  const threadByIdea = new Map(threadPlan.map((thread) => [thread.ideaId, thread]));
   const arcById = new Map(arcs.map((arc) => [arc.id, arc]));
   for (const ideaId of selectedIdeaIds) {
     const thread = threadByIdea.get(ideaId);
-    if (!thread?.introducedArcId || !thread.payoffArcId || !thread.resolution?.trim()) findings.push(`Selected idea ${ideaId} lacks a complete introduction, payoff, and resolution.`);
+    if (!thread?.introducedArcId || !thread.payoffArcId || !thread.resolution?.trim()) warnings.push(`Selected Story beat ${ideaId} needs a clearer introduction, payoff, or resolution.`);
     if (!thread) continue;
     for (const arcId of [...new Set([thread.introducedArcId, ...(thread.developedArcIds ?? []), thread.payoffArcId])]) {
       const arc = arcById.get(arcId);
-      if (!arc) findings.push(`Selected idea ${ideaId} references missing arc ${arcId}.`);
-      else if (!arc.ideaIds.includes(ideaId)) findings.push(`Selected idea ${ideaId} is missing from arc ${arcId} even though its thread plan says it develops or pays off there.`);
+      if (!arc) warnings.push(`Selected Story beat ${ideaId} references missing arc ${arcId}.`);
+      else if (!arc.ideaIds.includes(ideaId)) warnings.push(`Selected Story beat ${ideaId} is not visibly carried by arc ${arcId}.`);
     }
   }
-  return { result: { ...result, selectedIdeaIds, arcs }, findings: [...new Set(findings)] };
+  return { result: { ...result, endingEpisode: normalizedEnding, selectedIdeaIds, arcs, threadPlan }, warnings: [...new Set(warnings)], blockingFindings: [...new Set(blockingFindings)] };
 }
 
 export async function planSeasonArcs(input: {
@@ -401,7 +447,7 @@ export async function planSeasonArcs(input: {
   guidance: string;
   model: SeasonPlanGemini;
   repair?: { invalidPlan: SeasonArcPlanResult; findings: string[] };
-}): Promise<{ result: SeasonArcPlanResult; findings: string[] }> {
+}): Promise<{ result: SeasonArcPlanResult; warnings: string[]; blockingFindings: string[] }> {
   const startEpisode = Math.max(2, (input.source.latestPlottedEpisode ?? 1) + 1);
   const generated = await call<SeasonArcPlanResult>(input.model.model, input.repair ? SEASON_ARC_REPAIR_PROMPT : SEASON_ARC_PLANNER_PROMPT, {
     storyState: input.storyState,
@@ -410,6 +456,7 @@ export async function planSeasonArcs(input: {
     writerSelectedIdeaIds: input.selectedIdeaIds ?? [],
     writerGuidance: input.guidance,
     requiredStartEpisode: startEpisode,
+    lockedThroughEpisode: startEpisode - 1,
     targetEndingRange: [32, 35],
     episodeCountRule: "This is a creative target, not a hard limit. Choose the ending the approved story needs.",
     invalidPlan: input.repair?.invalidPlan,
@@ -417,7 +464,7 @@ export async function planSeasonArcs(input: {
   }, arcPlanOutput);
   // Writer-approved selections are application state, not model-authored output.
   const result = input.selectedIdeaIds?.length ? { ...generated, selectedIdeaIds: [...new Set(input.selectedIdeaIds)] } : generated;
-  const validated = validateArcPlan({ result, nextEpisode: startEpisode, ideaIds: new Set(input.ideas.map((idea) => idea.id)), spineIds: input.spine.length ? new Set(input.spine.map((movement) => movement.id)) : undefined });
+  const validated = validateArcPlan({ result, nextEpisode: startEpisode, ideaIds: new Set(input.ideas.map((idea) => idea.id)), spine: input.spine.length ? input.spine : undefined });
   return validated;
 }
 
@@ -431,6 +478,7 @@ export async function writeSeasonArcEpisodes(input: {
   ideas: SeasonStoryIdea[];
   arcs: SeasonArc[];
   allArcs: SeasonArc[];
+  guidance: string;
   model: SeasonPlanGemini;
   existingEpisodes?: SeasonEpisodePlot[];
   revisionInstruction?: string;
@@ -441,6 +489,7 @@ export async function writeSeasonArcEpisodes(input: {
     selectedIdeas: input.ideas.filter((idea) => idea.preference === "up"),
     assignedArcs: input.arcs,
     completeArcMap: input.allArcs,
+    bindingWriterGuidance: input.guidance,
     immutableHistoryEnding: input.source.latestPlottedEpisode ?? 1,
     existingEpisodePlan: input.existingEpisodes ?? [],
     revisionInstruction: input.revisionInstruction ?? "",

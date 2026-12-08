@@ -6,9 +6,12 @@ import { aiJobs, documents, plotLabActions, plotLabMessages, plotLabSessions, ta
 import { extractEpisodeSections } from "@/lib/editor/episode-sections";
 import type { PlotLabSessionState } from "@/lib/plot-lab-v2/contracts";
 import {
+  MAX_SELECTED_STORY_BEATS,
+  MIN_SELECTED_STORY_BEATS,
   createEmptySeasonPlanDraft,
   hydrateSeasonPlanDraft,
   isSeasonPlanAction,
+  selectedStoryBeatIds,
   type PlotLabSeasonPlanAction,
   type PlotLabSeasonPlanDraft,
   type SeasonPhaseVersion,
@@ -36,7 +39,7 @@ export interface SeasonPlanEnvelope {
 }
 
 export class SeasonPlanServiceError extends Error {
-  readonly code: "INVALID_ACTION" | "SESSION_STALE" | "ACTION_IN_PROGRESS" | "SOURCE_CONFLICT";
+  readonly code: "INVALID_ACTION" | "SESSION_STALE" | "ACTION_IN_PROGRESS" | "SOURCE_CONFLICT" | "AI_UNAVAILABLE";
   readonly status: number;
 
   constructor(code: SeasonPlanServiceError["code"], message: string, status = 422) {
@@ -44,6 +47,14 @@ export class SeasonPlanServiceError extends Error {
     this.name = "SeasonPlanServiceError";
     this.code = code;
     this.status = status;
+  }
+}
+
+async function resolveSeasonPlanModel() {
+  try {
+    return await resolveSeasonPlanGemini();
+  } catch (error) {
+    throw new SeasonPlanServiceError("AI_UNAVAILABLE", error instanceof Error ? error.message : "Levi's AI provider is unavailable.", 503);
   }
 }
 
@@ -82,6 +93,9 @@ export function parseSeasonPlanEnvelope(value: unknown): SeasonPlanEnvelope | nu
       break;
     case "set_story_idea":
       if (!nonEmpty(action.ideaId, 200) || typeof action.selected !== "boolean") throw new SeasonPlanServiceError("INVALID_ACTION", "Choose a valid story idea.");
+      break;
+    case "replace_story_idea_selection":
+      if (!nonEmpty(action.addIdeaId, 200) || !nonEmpty(action.removeIdeaId, 200) || action.addIdeaId === action.removeIdeaId) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose the shortlisted Story beat to replace.");
       break;
     case "rate_story_idea":
       if (!nonEmpty(action.ideaId, 200) || !["up", "down", "neutral"].includes(String(action.rating)) || (action.note != null && typeof action.note !== "string")) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose a valid idea rating.");
@@ -363,6 +377,9 @@ export async function executeSeasonPlanAction(input: {
   envelope: SeasonPlanEnvelope;
 }): Promise<{ session: PlotLabSessionState; messages: unknown[] }> {
   const { database, envelope } = input;
+  // Verify the provider before creating the first durable session so a local
+  // configuration problem cannot leave behind a partial intake session.
+  const startModel = envelope.action.kind === "begin_season_plan" ? await resolveSeasonPlanModel() : undefined;
   const session = await ensureSession(database, { ...input, expectedRevision: envelope.expectedRevision, action: envelope.action });
   if (session.revision !== envelope.expectedRevision) throw new SeasonPlanServiceError("SESSION_STALE", "The story plan changed in another window.", 409);
   const existingAction = database.select().from(plotLabActions).where(eq(plotLabActions.actionId, envelope.actionId)).get();
@@ -399,7 +416,7 @@ export async function executeSeasonPlanAction(input: {
     draft = {
       ...draft,
       activePhase: action.phase,
-      guidance: action.phase === "enriched_spine" ? [draft.guidance, action.instruction.trim()].filter(Boolean).join("\n") : draft.guidance,
+      guidance: [draft.guidance, `[${action.phase.replaceAll("_", " ")} feedback] ${action.instruction.trim()}`].filter(Boolean).join("\n"),
       revisionPreview: action.phase === "episode_plan" ? revisionPreview(draft, action.instruction) : draft.revisionPreview,
       updatedAt: now.toISOString(),
     };
@@ -458,13 +475,21 @@ export async function executeSeasonPlanAction(input: {
   } else if (envelope.action.kind === "set_story_idea") {
     const { ideaId, selected } = envelope.action;
     if (draft.status !== "ideas_ready") throw new SeasonPlanServiceError("INVALID_ACTION", "Wait until the story ideas are ready.");
+    const target = draft.ideas.find((idea) => idea.id === ideaId);
+    if (!target) throw new SeasonPlanServiceError("INVALID_ACTION", "That Story beat no longer exists.");
+    if (selected && target.preference !== "up" && selectedStoryBeatIds(draft).length >= MAX_SELECTED_STORY_BEATS) throw new SeasonPlanServiceError("INVALID_ACTION", `Replace one shortlisted Story beat to keep the maximum of ${MAX_SELECTED_STORY_BEATS}.`);
     const preference = selected ? "up" as const : "neutral" as const;
     const ideas = draft.ideas.map((idea) => idea.id === ideaId ? { ...idea, selected, preference } : idea);
+    draft = { ...draft, activePhase: "story_beats", ideas, ideaPages: draft.ideaPages.map((page) => ({ ...page, ideas: page.ideas.map((idea) => ideas.find((item) => item.id === idea.id) ?? idea) })), updatedAt: now.toISOString() };
+  } else if (envelope.action.kind === "replace_story_idea_selection") {
+    const { addIdeaId, removeIdeaId } = envelope.action;
+    if (!draft.ideas.some((idea) => idea.id === addIdeaId) || !draft.ideas.some((idea) => idea.id === removeIdeaId && idea.preference === "up")) throw new SeasonPlanServiceError("INVALID_ACTION", "That Story beat replacement is no longer available.");
+    const ideas = draft.ideas.map((idea) => idea.id === addIdeaId ? { ...idea, selected: true, preference: "up" as const } : idea.id === removeIdeaId ? { ...idea, selected: false, preference: "neutral" as const } : idea);
     draft = { ...draft, activePhase: "story_beats", ideas, ideaPages: draft.ideaPages.map((page) => ({ ...page, ideas: page.ideas.map((idea) => ideas.find((item) => item.id === idea.id) ?? idea) })), updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "rate_story_idea") {
     const { ideaId, rating, note } = envelope.action;
     const selectedCount = draft.ideas.filter((idea) => idea.preference === "up" && idea.id !== ideaId).length;
-    if (rating === "up" && selectedCount >= 7) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose no more than seven story ideas.");
+    if (rating === "up" && selectedCount >= MAX_SELECTED_STORY_BEATS) throw new SeasonPlanServiceError("INVALID_ACTION", `Choose no more than ${MAX_SELECTED_STORY_BEATS} Story beats.`);
     const target = draft.ideas.find((idea) => idea.id === ideaId); if (!target) throw new SeasonPlanServiceError("INVALID_ACTION", "That story idea no longer exists.");
     const ideas = draft.ideas.map((idea) => idea.id === ideaId ? { ...idea, preference: rating, selected: rating === "up", feedback: note?.trim() || idea.feedback } : idea);
     const event = { id: randomUUID(), artifactType: "idea" as const, artifactId: ideaId, artifactVersion: target.artifactVersion, rating, note: note?.trim() || undefined, createdAt: now.toISOString() };
@@ -475,7 +500,7 @@ export async function executeSeasonPlanAction(input: {
     const variant = draft.ideas.find((idea) => idea.id === variantIdeaId && idea.parentIdeaId === parentIdeaId);
     if (!parent || !variant) throw new SeasonPlanServiceError("INVALID_ACTION", "That Story beat comparison is no longer available.");
     const selectedWithoutPair = draft.ideas.filter((idea) => idea.preference === "up" && idea.id !== parentIdeaId && idea.id !== variantIdeaId).length;
-    if (selectedWithoutPair >= 7) throw new SeasonPlanServiceError("INVALID_ACTION", "Remove one shortlisted Story beat before choosing this take.");
+    if (selectedWithoutPair >= MAX_SELECTED_STORY_BEATS) throw new SeasonPlanServiceError("INVALID_ACTION", "Replace one shortlisted Story beat before choosing this take.");
     const chosenId = resolution === "use_variant" ? variantIdeaId : parentIdeaId;
     const rejectedId = resolution === "use_variant" ? parentIdeaId : variantIdeaId;
     const ideas = draft.ideas.map((idea) => idea.id === chosenId ? { ...idea, preference: "up" as const, selected: true } : idea.id === rejectedId ? { ...idea, preference: "down" as const, selected: false } : idea);
@@ -500,8 +525,9 @@ export async function executeSeasonPlanAction(input: {
     const { rating, note } = envelope.action;
     draft = { ...draft, sessionRating: rating, sessionFeedback: note?.trim() || draft.sessionFeedback, feedbackEvents: [...draft.feedbackEvents, { id: randomUUID(), artifactType: "session", artifactId: session.sessionId, artifactVersion: draft.version, rating, note: note?.trim() || undefined, createdAt: now.toISOString() }], updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "add_story_idea") {
+    const shouldShortlist = selectedStoryBeatIds(draft).length < MAX_SELECTED_STORY_BEATS;
     const firstMovement = draft.spine[0]?.id; const lastMovement = draft.spine.at(-1)?.id;
-    const idea = { id: `writer-${randomUUID()}`, title: envelope.action.title.trim(), promise: envelope.action.promise.trim(), characters: [], canonBridge: "Added by the writer.", exampleEscalation: "Levi will develop this across the approved spine.", possiblePayoff: "Levi will close this by the ending.", episodeReach: "Across multiple spine movements.", origin: "writer" as const, boldness: "grounded" as const, spineJourney: { introducedMovementIds: firstMovement ? [firstMovement] : [], developedMovementIds: draft.spine.slice(1, -1).map((movement) => movement.id), turnMovementIds: draft.spine.length > 2 ? [draft.spine[Math.floor(draft.spine.length / 2)].id] : [], payoffMovementIds: lastMovement ? [lastMovement] : [], aftermathMovementIds: [] }, selected: true, preference: "up" as const, whyItWorks: "This is an explicit writer priority.", watchout: "Levi should connect it to existing canon rather than bolt it on.", artifactVersion: 1 };
+    const idea = { id: `writer-${randomUUID()}`, title: envelope.action.title.trim(), promise: envelope.action.promise.trim(), characters: [], canonBridge: "Added by the writer.", exampleEscalation: "Levi will develop this across the approved spine.", possiblePayoff: "Levi will close this by the ending.", episodeReach: "Across multiple spine movements.", origin: "writer" as const, boldness: "grounded" as const, spineJourney: { introducedMovementIds: firstMovement ? [firstMovement] : [], developedMovementIds: draft.spine.slice(1, -1).map((movement) => movement.id), turnMovementIds: draft.spine.length > 2 ? [draft.spine[Math.floor(draft.spine.length / 2)].id] : [], payoffMovementIds: lastMovement ? [lastMovement] : [], aftermathMovementIds: [] }, selected: shouldShortlist, preference: shouldShortlist ? "up" as const : "neutral" as const, whyItWorks: "This is an explicit writer priority.", watchout: "Levi should connect it to existing canon rather than bolt it on.", artifactVersion: 1 };
     const pageIndex = draft.ideaPages.findIndex((page) => page.lens === "writer");
     const ideaPages = pageIndex >= 0 ? draft.ideaPages.map((page, index) => index === pageIndex ? { ...page, ideas: [...page.ideas, idea] } : page) : [...draft.ideaPages, { id: "writer-ideas", title: "My ideas", lens: "writer" as const, ideas: [idea], generatedAt: now.toISOString() }];
     draft = { ...draft, ideas: [...draft.ideas, idea], ideaPages, updatedAt: now.toISOString() };
@@ -542,8 +568,8 @@ export async function executeSeasonPlanAction(input: {
   }
 
   if (envelope.action.kind === "build_story_arcs") {
-    const selected = draft.ideas.filter((idea) => idea.preference === "up").length;
-    if (selected < 1) throw new SeasonPlanServiceError("INVALID_ACTION", "Shortlist at least one Story beat before enriching the spine.");
+    const selected = selectedStoryBeatIds(draft).length;
+    if (selected < MIN_SELECTED_STORY_BEATS || selected > MAX_SELECTED_STORY_BEATS) throw new SeasonPlanServiceError("INVALID_ACTION", `Shortlist ${MIN_SELECTED_STORY_BEATS}–${MAX_SELECTED_STORY_BEATS} Story beats before generating episodes.`);
   }
   if (envelope.action.kind === "approve_story_spine" && !draft.spine.length) throw new SeasonPlanServiceError("INVALID_ACTION", "Build the story spine before exploring Story beats.");
   if (envelope.action.kind === "retry_missing_episodes" && !draft.episodeGenerationIssues.length) throw new SeasonPlanServiceError("INVALID_ACTION", "There are no missing episodes to retry.");
@@ -610,7 +636,7 @@ export async function executeSeasonPlanAction(input: {
   let jobId: string | undefined;
   let modelId = "none";
   if (mode) {
-    const model = await resolveSeasonPlanGemini();
+    const model = startModel ?? (await resolveSeasonPlanModel());
     modelId = model.modelId;
     jobId = randomUUID();
     draft = { ...draft, status: statusFor(mode), activeJobId: jobId, failedStage: undefined, updatedAt: now.toISOString() };

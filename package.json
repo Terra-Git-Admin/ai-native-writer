@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:levi": "next dev -p 3012",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

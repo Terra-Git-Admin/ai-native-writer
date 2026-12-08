@@ -125,6 +125,7 @@ export interface PlotLabSessionState {
 export interface PlotLabSessionHistoryEntry {
   sessionId: string;
   seed?: string;
+  status: "archived";
   phase: PlotLabSessionPhase;
   archivedAt: string;
   seasonRoute?: PlotLabSessionState["seasonRoute"];

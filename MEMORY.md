@@ -4,6 +4,21 @@ Decision log and session summaries. Read at every session start.
 
 ---
 
+## Session - 2026-12-08 (Levi V2 phase UX and end-to-end test handoff)
+
+- Project/worktree: `D:/codex-global/anw-plot-lab-levi-v2-execution`; branch `feat/plot-lab-levi-v2-execution`; localhost `http://localhost:3012/doc/z5d_mcSWWCok`.
+- Implemented the writer-reviewed four-phase flow: scope confirmation, compact Story spine, controlled Story Beat selection, compact Enriched spine, and inline collapsible Episode plan.
+- The pane is wider and uses a consistent message taxonomy for writer, Levi, system/status, generated proposals, and approved artifacts.
+- Spine cards now use title, summary, and three prioritized progression bullets; expand and edit share the same compact surface.
+- Approval and feedback are mutually exclusive. `Suggest changes` opens typed/voice feedback; revisions require explicit approval and preserve the approved version.
+- Story Beat selection is explicit and limited to 3-4, with replacement at capacity, progressive `View more`, prompt-first `More Story beats`, and `Add my own`.
+- Loading now replaces the entire active phase; usable drafts survive quality warnings; targeted missing-episode recovery preserves valid episodes.
+- Verification passed: focused ESLint, season-plan regression, Plot Lab V2 regression, real-AI contract regression, production build, diff check, and localhost HTTP 200.
+- Visual browser automation was unavailable. No fresh paid AI generation, commit, push, PR, merge, migration, shared write, deployment, cloud mutation, or external send occurred.
+- Canonical current handoff: `docs/plot-lab-levi-v2-current.md`; older V1 cockpit/product docs are historical.
+- Next 2026-12-08: run the full writer flow end to end on localhost, including restart, scope, all approvals/feedback, voice, beat limits, episode recovery, history, and test-session export.
+- Fresh real-AI generation remains explicitly approval-gated.
+
 ## Session — 2026-07-20 (Multi-Step Episode Pipeline — LOCAL TESTING COMPLETE, ready for staging)
 
 - **Status:** All 8 build-steps coded + local testing done end-to-end. Branch `feat/multi-step-episode-pipeline`. NOT pushed to staging yet.

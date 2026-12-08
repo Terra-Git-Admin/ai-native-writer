@@ -468,6 +468,7 @@ export class DrizzlePlotLabRepository implements PlotLabRepository {
       .map((row) => ({
         sessionId: row.id,
         seed: row.seed ?? undefined,
+        status: "archived" as const,
         phase: row.phase,
         archivedAt: row.archivedAt?.toISOString() ?? new Date(0).toISOString(),
         seasonRoute: row.routeDisposition ? {

@@ -1,10 +1,36 @@
 "use client";
 
-import { ChevronDown, ClipboardCopy, Download, Loader2, Pencil, Plus, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  ClipboardCopy,
+  Download,
+  Info,
+  Loader2,
+  MessageSquare,
+  Pencil,
+  Plus,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import InlineVoiceRecorder from "@/components/voice/InlineVoiceRecorder";
-import type { PlotLabAction, PlotLabMessage, PlotLabSessionState } from "@/lib/plot-lab-v2/contracts";
-import type { PlotLabSeasonPlanDraft, SeasonPhaseVersion, SeasonPlanPhase, SeasonSpineMovement, SeasonStoryIdea, SeasonArc } from "@/lib/plot-lab-v2/season-plan-contracts";
+import type {
+  PlotLabAction,
+  PlotLabMessage,
+  PlotLabSessionState,
+} from "@/lib/plot-lab-v2/contracts";
+import {
+  MAX_SELECTED_STORY_BEATS,
+  MIN_SELECTED_STORY_BEATS,
+  TARGET_SELECTED_STORY_BEATS,
+  storyBeatSelectionMessage,
+  type PlotLabSeasonPlanDraft,
+  type SeasonPhaseVersion,
+  type SeasonPlanPhase,
+  type SeasonSpineMovement,
+  type SeasonStoryIdea,
+} from "@/lib/plot-lab-v2/season-plan-contracts";
 
 interface Props {
   documentId: string;
@@ -15,28 +41,134 @@ interface Props {
   readOnly?: boolean;
   sendAction: (action: PlotLabAction) => Promise<boolean>;
 }
-
 type EditableItem =
-  | { phase: "story_spine"; id: string; values: Pick<SeasonSpineMovement, "title" | "dramaticPurpose" | "whatChanges" | "dramaticQuestion" | "irreversibleTurn"> }
-  | { phase: "story_beats"; id: string; values: Pick<SeasonStoryIdea, "title" | "promise" | "whyItWorks" | "watchout"> }
-  | { phase: "enriched_spine"; id: string; values: Pick<SeasonArc, "title" | "phasePurpose" | "seasonChange" | "dramaticQuestion" | "irreversibleTurn"> }
-  | { phase: "episode_plan"; id: string; values: { title: string; plot: string } };
+  | {
+      phase: "story_spine";
+      id: string;
+      text: string;
+    }
+  | {
+      phase: "episode_plan";
+      id: string;
+      values: { title: string; plot: string };
+    };
 
-const PHASES: Array<{ id: SeasonPlanPhase; label: string; decision: string }> = [
-  { id: "story_spine", label: "Story spine", decision: "Is this the right high-level shape?" },
-  { id: "story_beats", label: "Story beats", decision: "Which narrative threads deserve space?" },
-  { id: "enriched_spine", label: "Enriched spine", decision: "Are the selected beats woven into the story shape?" },
-  { id: "episode_plan", label: "Episode plan", decision: "Does every episode perform a clear job?" },
-];
+const PHASES: Array<{ id: SeasonPlanPhase; label: string; decision: string }> =
+  [
+    {
+      id: "story_spine",
+      label: "Story spine",
+      decision: "Is this the right high-level shape?",
+    },
+    {
+      id: "story_beats",
+      label: "Story beats",
+      decision: "Which narrative threads deserve space?",
+    },
+    {
+      id: "episode_plan",
+      label: "Episode plan",
+      decision: "Does every episode perform a clear job?",
+    },
+  ];
+const busyStatuses = new Set([
+  "generating_spine",
+  "generating_ideas",
+  "generating_arcs",
+  "generating_episodes",
+  "saving",
+]);
+const buttonBase =
+  "inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50";
+const beatLabels: Record<string, string> = {
+  roles: "Character / Goal",
+  relationships: "Relationship",
+  power: "Opposition / Secret",
+  cinematic: "World / Institution",
+  writer: "Writer idea",
+  additional: "New direction",
+  legacy: "Earlier idea",
+};
+const fieldLabels: Record<string, string> = {
+  title: "Title",
+  whatChanges: "Summary",
+  seasonChange: "Summary",
+  dramaticPurpose: "Key progression 1",
+  phasePurpose: "Key progression 1",
+  dramaticQuestion: "Key progression 2",
+  irreversibleTurn: "Key progression 3",
+  plot: "Episode summary",
+};
 
-const busyStatuses = new Set(["generating_spine", "generating_ideas", "generating_arcs", "generating_episodes", "saving"]);
-const buttonBase = "inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50";
-
-function latestVersion(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, status: SeasonPhaseVersion["status"]) {
-  return [...draft.phaseVersions].reverse().find((version) => version.phase === phase && version.status === status);
+function latestVersion(
+  draft: PlotLabSeasonPlanDraft,
+  phase: SeasonPlanPhase,
+  status: SeasonPhaseVersion["status"],
+) {
+  return [...draft.phaseVersions]
+    .reverse()
+    .find((version) => version.phase === phase && version.status === status);
+}
+function displayedPhase(draft: PlotLabSeasonPlanDraft): SeasonPlanPhase {
+  if (draft.status === "generating_spine") return "story_spine";
+  if (draft.status === "generating_ideas") return "story_beats";
+  if (draft.status === "generating_arcs") return "episode_plan";
+  if (["generating_episodes", "review", "saving"].includes(draft.status))
+    return "episode_plan";
+  return draft.activePhase === "enriched_spine"
+    ? "episode_plan"
+    : draft.activePhase;
 }
 
-function insertTranscript(current: string, transcript: string, textarea: HTMLTextAreaElement | null) {
+function spineDocument(movement: SeasonSpineMovement): string {
+  const bullets = [
+    movement.dramaticPurpose,
+    movement.dramaticQuestion,
+    ...movement.irreversibleTurn.split("\n"),
+  ]
+    .map((item) => item.replace(/^\s*[-•]\s*/, "").trim())
+    .filter(Boolean);
+  return [
+    `# ${movement.title}`,
+    "",
+    movement.whatChanges,
+    "",
+    ...bullets.map((item) => `- ${item}`),
+  ].join("\n");
+}
+
+function parseSpineDocument(text: string) {
+  const lines = text.split("\n").map((line) => line.trim());
+  const titleIndex = lines.findIndex(Boolean);
+  if (titleIndex < 0) return null;
+  const title = lines[titleIndex].replace(/^#\s*/, "").trim();
+  const firstBulletIndex = lines.findIndex(
+    (line, index) => index > titleIndex && /^[-•]\s+/.test(line),
+  );
+  if (firstBulletIndex < 0) return null;
+  const whatChanges = lines
+    .slice(titleIndex + 1, firstBulletIndex)
+    .filter(Boolean)
+    .join(" ");
+  const bullets = lines
+    .slice(firstBulletIndex)
+    .filter(Boolean)
+    .map((line) => line.replace(/^[-•]\s+/, "").trim())
+    .filter(Boolean);
+  if (!title || !whatChanges || !bullets.length) return null;
+  return {
+    title,
+    whatChanges,
+    dramaticPurpose: bullets[0],
+    dramaticQuestion: bullets[1] ?? bullets[0],
+    irreversibleTurn: bullets.slice(2).join("\n") || bullets.at(-1)!,
+  };
+}
+function insertTranscript(
+  current: string,
+  transcript: string,
+  textarea: HTMLTextAreaElement | null,
+) {
   const start = textarea?.selectionStart ?? current.length;
   const end = textarea?.selectionEnd ?? current.length;
   const before = current.slice(0, start);
@@ -44,115 +176,604 @@ function insertTranscript(current: string, transcript: string, textarea: HTMLTex
   return `${before}${before && !before.endsWith("\n") ? "\n\n" : ""}${transcript}${after && !after.startsWith("\n") ? "\n\n" : ""}${after}`;
 }
 
-function DisclosureRow({ id, open, onToggle, summary, meta, changed, children }: { id: string; open: boolean; onToggle: () => void; summary: React.ReactNode; meta?: React.ReactNode; changed?: boolean; children: React.ReactNode }) {
-  return <div className="border-b border-border last:border-b-0">
-    <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={`${id}-details`} className="flex min-h-14 w-full items-start gap-3 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500">
-      <span className="min-w-0 flex-1">{summary}{meta ? <span className="mt-1 block text-sm text-muted-foreground">{meta}</span> : null}</span>
-      {changed ? <span className="mt-0.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300">Changed</span> : null}
-      <ChevronDown className={`mt-0.5 h-5 w-5 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
-    </button>
-    {open ? <div id={`${id}-details`} className="pb-5 text-base leading-7">{children}</div> : null}
-  </div>;
+function CompactRow({
+  id,
+  open,
+  onToggle,
+  onEdit,
+  title,
+  meta,
+  subtitle,
+  changed,
+  editing = false,
+  editor,
+  children,
+}: {
+  id: string;
+  open: boolean;
+  onToggle: () => void;
+  onEdit?: () => void;
+  title: ReactNode;
+  meta: ReactNode;
+  subtitle: ReactNode;
+  changed?: boolean;
+  editing?: boolean;
+  editor?: ReactNode;
+  children: ReactNode;
+}) {
+  if (editing)
+    return (
+      <article className="border-b border-border py-4 last:border-b-0">
+        {editor}
+      </article>
+    );
+  return (
+    <article className="border-b border-border last:border-b-0">
+      <div className="flex items-start gap-1 py-3">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={open}
+          aria-controls={`${id}-details`}
+          className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+        >
+          <span className="flex flex-wrap items-center gap-2">
+            {title}
+            {changed ? (
+              <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                Changed
+              </span>
+            ) : null}
+          </span>
+          <span className="mt-1 block text-xs font-medium text-muted-foreground">
+            {meta}
+          </span>
+          <span className="mt-1.5 block text-sm leading-6 text-muted-foreground">
+            {subtitle}
+          </span>
+        </button>
+        {onEdit ? (
+          <button
+            type="button"
+            onClick={onEdit}
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            aria-label="Edit this section"
+          >
+            <Pencil className="h-4 w-4" aria-hidden="true" />
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={open}
+          aria-controls={`${id}-details`}
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          aria-label={open ? "Collapse details" : "Expand details"}
+        >
+          <ChevronDown
+            className={`h-5 w-5 transition-transform ${open ? "rotate-180" : ""}`}
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+      {open ? (
+        <div id={`${id}-details`} className="pb-5 text-sm leading-6">
+          {children}
+        </div>
+      ) : null}
+    </article>
+  );
+}
+function BulletDetails({ items }: { items: string[] }) {
+  const bullets = items
+    .flatMap((item) => item.split("\n"))
+    .map((item) => item.replace(/^\s*[-•]\s*/, "").trim())
+    .filter(Boolean);
+  return (
+    <ul className="space-y-2 pl-5 text-muted-foreground">
+      {bullets.map((item, index) => (
+        <li key={`${index}-${item.slice(0, 24)}`} className="list-disc pl-1">
+          {item}
+        </li>
+      ))}
+    </ul>
+  );
+}
+function Editor({
+  item,
+  busy,
+  onChange,
+  onCancel,
+  onSave,
+}: {
+  item: EditableItem;
+  busy: boolean;
+  onChange: (next: EditableItem) => void;
+  onCancel: () => void;
+  onSave: () => void;
+}) {
+  if (item.phase !== "story_spine") {
+    const fields = Object.entries(item.values);
+    return (
+      <div>
+        {fields.map(([key, value]) => (
+          <label
+            key={key}
+            className={`block text-sm font-medium ${key === "title" ? "" : "mt-3"}`}
+          >
+            {fieldLabels[key] ?? key}
+            {key === "title" ? (
+              <input
+                value={value}
+                onChange={(event) =>
+                  onChange({
+                    ...item,
+                    values: { ...item.values, [key]: event.target.value },
+                  } as EditableItem)
+                }
+                className="mt-1.5 min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            ) : (
+              <textarea
+                value={value}
+                rows={8}
+                onChange={(event) =>
+                  onChange({
+                    ...item,
+                    values: { ...item.values, [key]: event.target.value },
+                  } as EditableItem)
+                }
+                className="mt-1.5 w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            )}
+          </label>
+        ))}
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className={`${buttonBase} hover:bg-muted`}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={busy || fields.some(([, value]) => !value.trim())}
+            onClick={onSave}
+            className={`${buttonBase} bg-indigo-600 text-white`}
+          >
+            Save changes
+          </button>
+        </div>
+      </div>
+    );
+  }
+  const parsed = parseSpineDocument(item.text);
+  return (
+    <div className="border-l-2 border-indigo-500 pl-4">
+      <label className="block text-sm font-medium">
+        Edit this story movement
+        <span className="mt-1 block text-xs font-normal text-muted-foreground">
+          Keep the first line as the title, the next paragraph as the summary,
+          and use one dash per story progression. Add as many bullets as needed.
+        </span>
+        <textarea
+          value={item.text}
+          rows={Math.max(10, item.text.split("\n").length + 1)}
+          onChange={(event) => onChange({ ...item, text: event.target.value })}
+          className="mt-1.5 w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+      </label>
+      <div className="mt-4 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className={`${buttonBase} hover:bg-muted`}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          disabled={busy || !parsed}
+          onClick={onSave}
+          className={`${buttonBase} bg-indigo-600 text-white`}
+        >
+          Save changes
+        </button>
+      </div>
+    </div>
+  );
+}
+function LoadingPhase({ label }: { label: string }) {
+  return (
+    <div
+      className="rounded-xl border border-indigo-300/50 bg-indigo-50/70 p-5 dark:border-indigo-900 dark:bg-indigo-950/25"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+    >
+      <div className="flex items-center gap-3">
+        <Loader2
+          className="h-5 w-5 animate-spin text-indigo-600"
+          aria-hidden="true"
+        />
+        <div>
+          <p className="font-semibold">
+            Levi is building the {label.toLowerCase()}
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Approved work remains safe. This view will update when the new draft
+            is ready.
+          </p>
+        </div>
+      </div>
+      <div className="mt-6 space-y-3" aria-hidden="true">
+        <div className="h-5 w-2/3 animate-pulse rounded bg-indigo-200/60 dark:bg-indigo-900/50" />
+        <div className="h-16 animate-pulse rounded bg-indigo-100/80 dark:bg-indigo-950/60" />
+        <div className="h-16 animate-pulse rounded bg-indigo-100/80 dark:bg-indigo-950/60" />
+        <div className="h-16 animate-pulse rounded bg-indigo-100/80 dark:bg-indigo-950/60" />
+      </div>
+    </div>
+  );
 }
 
-function Detail({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div className="mt-3"><p className="text-sm font-semibold text-foreground">{label}</p><div className="mt-1 text-muted-foreground">{children}</div></div>;
+function ConversationTimeline({ messages }: { messages: PlotLabMessage[] }) {
+  const visible = messages.filter((message) => !message.supersededAt).slice(-8);
+  if (!visible.length) return null;
+  return (
+    <details className="mb-4 border-b border-border pb-3">
+      <summary className="cursor-pointer text-sm font-medium text-muted-foreground hover:text-foreground">
+        Levi notes ({visible.length})
+      </summary>
+      <div className="mt-4 space-y-4" aria-label="Levi conversation">
+        {visible.map((message) => {
+          if (message.role === "system")
+            return (
+              <div
+                key={message.id}
+                className="flex items-start gap-2 border-y border-border bg-muted/30 px-3 py-2.5 text-sm leading-6 text-muted-foreground"
+              >
+                <Info className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
+                <p>{message.content}</p>
+              </div>
+            );
+          if (message.role === "writer")
+            return (
+              <div key={message.id} className="flex justify-end">
+                <div className="max-w-[75%] rounded-xl rounded-br-sm bg-indigo-600/90 px-4 py-3 text-sm leading-6 text-white">
+                  <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-indigo-100">
+                    You
+                  </p>
+                  <p className="whitespace-pre-wrap">{message.content}</p>
+                </div>
+              </div>
+            );
+          return (
+            <div key={message.id} className="max-w-[72ch] text-sm leading-7">
+              <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                Levi
+              </p>
+              <p className="whitespace-pre-wrap text-foreground">
+                {message.content}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+    </details>
+  );
 }
 
-function Editor({ item, busy, onChange, onCancel, onSave }: { item: EditableItem; busy: boolean; onChange: (next: EditableItem) => void; onCancel: () => void; onSave: () => void }) {
-  const fields = Object.entries(item.values);
-  return <div className="mt-4 space-y-3 rounded-lg border border-border bg-muted/30 p-3">
-    {fields.map(([key, value]) => <label key={key} className="block text-sm font-medium capitalize">{key.replace(/([A-Z])/g, " $1")}
-      {key === "title" ? <input value={value} onChange={(event) => onChange({ ...item, values: { ...item.values, [key]: event.target.value } } as EditableItem)} className="mt-1.5 min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base outline-none focus:ring-2 focus:ring-indigo-500" /> : <textarea value={value} rows={key === "plot" ? 8 : 3} onChange={(event) => onChange({ ...item, values: { ...item.values, [key]: event.target.value } } as EditableItem)} className="mt-1.5 w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500" />}
-    </label>)}
-    <div className="flex justify-end gap-2"><button type="button" onClick={onCancel} className={`${buttonBase} hover:bg-muted`}>Cancel</button><button type="button" disabled={busy || fields.some(([, value]) => !value.trim())} onClick={onSave} className={`${buttonBase} bg-indigo-600 text-white`}>Save</button></div>
-  </div>;
+function ArtifactHeader({
+  label,
+  version,
+  meta,
+  revised,
+}: {
+  label: string;
+  version?: number;
+  meta: string;
+  revised?: boolean;
+}) {
+  return (
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-y border-border py-3">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-indigo-700 dark:text-indigo-300">
+          {label}
+          {version ? ` · Version ${version}` : ""}
+        </p>
+        <p className="mt-1 text-sm text-muted-foreground">{meta}</p>
+      </div>
+      {revised ? (
+        <span className="rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+          Revision ready
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
-export default function SeasonPlanWorkspace({ documentId, session, messages, mutating, error, readOnly = false, sendAction }: Props) {
+export default function SeasonPlanWorkspace({
+  documentId,
+  session,
+  messages,
+  mutating,
+  error,
+  readOnly = false,
+  sendAction,
+}: Props) {
   const draft = session?.seasonPlanDraft;
-  const phase = draft?.activePhase ?? "story_spine";
-  const phaseIndex = Math.max(0, PHASES.findIndex((item) => item.id === phase));
+  const phase = draft ? displayedPhase(draft) : "story_spine";
+  const phaseIndex = Math.max(
+    0,
+    PHASES.findIndex((item) => item.id === phase),
+  );
   const phaseContract = PHASES[phaseIndex];
   const [guidance, setGuidance] = useState("");
-  const [composerDrafts, setComposerDrafts] = useState<Partial<Record<SeasonPlanPhase, string>>>({});
+  const [composerDrafts, setComposerDrafts] = useState<
+    Partial<Record<SeasonPlanPhase, string>>
+  >({});
   const composer = composerDrafts[phase] ?? "";
-  const setComposer = (next: string | ((current: string) => string)) => setComposerDrafts((drafts) => ({ ...drafts, [phase]: typeof next === "function" ? next(drafts[phase] ?? "") : next }));
+  const setComposer = (next: string | ((current: string) => string)) =>
+    setComposerDrafts((drafts) => ({
+      ...drafts,
+      [phase]: typeof next === "function" ? next(drafts[phase] ?? "") : next,
+    }));
   const [voiceTakeId, setVoiceTakeId] = useState<string | null>(null);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [openRows, setOpenRows] = useState<Set<string>>(new Set());
   const [editor, setEditor] = useState<EditableItem | null>(null);
+  const [lockedEdit, setLockedEdit] = useState<{
+    item: EditableItem;
+    rowId: string;
+  } | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [scopeConfirmed, setScopeConfirmed] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [customTitle, setCustomTitle] = useState("");
   const [customPromise, setCustomPromise] = useState("");
+  const [morePromptOpen, setMorePromptOpen] = useState(false);
+  const [moreInstruction, setMoreInstruction] = useState("");
+  const [showMoreBeats, setShowMoreBeats] = useState(false);
+  const [openBeatPageIds, setOpenBeatPageIds] = useState<Set<string>>(
+    new Set(),
+  );
+  const [replacementCandidate, setReplacementCandidate] =
+    useState<SeasonStoryIdea | null>(null);
   const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const guidanceRef = useRef<HTMLTextAreaElement>(null);
+  const moreRef = useRef<HTMLTextAreaElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const replaceFirstRef = useRef<HTMLButtonElement>(null);
   const clientEvents = useRef<Array<Record<string, string>>>([]);
-  const phaseReadOnly = readOnly;
 
   const isBusy = Boolean(draft && busyStatuses.has(draft.status));
-  const selectedIdeas = draft?.ideas.filter((idea) => idea.preference === "up") ?? [];
+  const selectedIdeas =
+    draft?.ideas.filter((idea) => idea.preference === "up") ?? [];
   const proposal = draft ? latestVersion(draft, phase, "proposal") : undefined;
   const approved = draft ? latestVersion(draft, phase, "approved") : undefined;
-  const changedIds = useMemo(() => new Set(proposal?.changedItemIds ?? []), [proposal]);
-  const spine = draft?.spineRevisionPreview?.proposedSpine ?? draft?.spine ?? [];
-  const episodeGroups = useMemo(() => draft?.arcs.filter((section) => section.status !== "completed").map((section) => ({ section, episodes: draft.episodes.filter((episode) => episode.arcId === section.id) })) ?? [], [draft]);
+  const changedIds = useMemo(
+    () => new Set(proposal?.changedItemIds ?? []),
+    [proposal],
+  );
+  const spine =
+    draft?.spineRevisionPreview?.proposedSpine ?? draft?.spine ?? [];
+  const episodeGroups = useMemo(
+    () =>
+      draft?.arcs
+        .filter((section) => section.status !== "completed")
+        .map((section) => ({
+          section,
+          episodes: draft.episodes.filter(
+            (episode) => episode.arcId === section.id,
+          ),
+        })) ?? [],
+    [draft],
+  );
+  const ideaPageById = useMemo(
+    () =>
+      new Map(
+        draft?.ideaPages.flatMap((page) =>
+          page.ideas.map((idea) => [idea.id, page] as const),
+        ) ?? [],
+      ),
+    [draft?.ideaPages],
+  );
+  const newBeatPages = useMemo(
+    () =>
+      [...(draft?.ideaPages ?? [])]
+        .filter((page) => page.lens === "additional")
+        .reverse(),
+    [draft?.ideaPages],
+  );
+  const additionalIdeaIds = useMemo(
+    () =>
+      new Set(
+        newBeatPages.flatMap((page) => page.ideas.map((idea) => idea.id)),
+      ),
+    [newBeatPages],
+  );
+  const primaryBeatIds = useMemo(
+    () =>
+      new Set(
+        (draft?.ideaPages
+          .filter((page) =>
+            ["roles", "relationships", "power", "cinematic"].includes(
+              page.lens,
+            ),
+          )
+          .slice(0, 4)
+          .map((page) => page.ideas[0]?.id)
+          .filter(Boolean) ?? []) as string[],
+      ),
+    [draft?.ideaPages],
+  );
+  const visibleIdeas = useMemo(() => {
+    if (!draft) return [];
+    const existingIdeas = draft.ideas.filter(
+      (idea) => !additionalIdeaIds.has(idea.id),
+    );
+    return showMoreBeats
+      ? existingIdeas
+      : existingIdeas.filter(
+          (idea) => primaryBeatIds.has(idea.id) || idea.origin === "writer",
+        );
+  }, [additionalIdeaIds, draft, primaryBeatIds, showMoreBeats]);
+  const hiddenBeatCount = Math.max(
+    0,
+    (draft?.ideas.filter((idea) => !additionalIdeaIds.has(idea.id)).length ??
+      0) - visibleIdeas.length,
+  );
+  const latestLockedEpisode = draft?.sourceReceipt?.latestPlottedEpisode ?? 0;
+  const scopeKey = session
+    ? `plot-lab-season-scope:${session.sessionId}:${draft?.sourceReceipt?.sourceHash ?? "draft"}`
+    : "";
+  const needsScopeConfirmation =
+    phase === "story_spine" && Boolean(proposal) && !scopeConfirmed && !isBusy;
+  const episodeGroupsRef = useRef(episodeGroups);
+  const changedIdsRef = useRef(changedIds);
+  episodeGroupsRef.current = episodeGroups;
+  changedIdsRef.current = changedIds;
 
   useEffect(() => {
-    if (phase === "episode_plan" && episodeGroups[0]) setOpenRows(new Set([`section-${episodeGroups[0].section.id}`]));
-    else setOpenRows(new Set(changedIds));
+    const currentEpisodeGroups = episodeGroupsRef.current;
+    if (phase === "episode_plan" && currentEpisodeGroups[0])
+      setOpenRows(new Set([`section-${currentEpisodeGroups[0].section.id}`]));
+    else setOpenRows(new Set(changedIdsRef.current));
     setEditor(null);
-  }, [changedIds, episodeGroups, phase, proposal?.id]);
-
+    setFeedbackOpen(false);
+    scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
+  }, [phase, proposal?.id]);
   useEffect(() => {
-    const handleVoiceBusy = (event: Event) => setVoiceBusy(Boolean((event as CustomEvent<boolean>).detail));
+    if (!scopeKey) return;
+    try {
+      setScopeConfirmed(sessionStorage.getItem(scopeKey) === "confirmed");
+    } catch {
+      setScopeConfirmed(false);
+    }
+  }, [scopeKey]);
+  useEffect(() => {
+    if (!replacementCandidate) return;
+    replaceFirstRef.current?.focus();
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setReplacementCandidate(null);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [replacementCandidate]);
+  useEffect(() => {
+    const handleVoiceBusy = (event: Event) =>
+      setVoiceBusy(Boolean((event as CustomEvent<boolean>).detail));
     window.addEventListener("plot-lab-voice-busy", handleVoiceBusy);
-    return () => window.removeEventListener("plot-lab-voice-busy", handleVoiceBusy);
+    return () =>
+      window.removeEventListener("plot-lab-voice-busy", handleVoiceBusy);
   }, []);
 
-  const toggle = (id: string) => setOpenRows((current) => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
-
-  const addTranscript = (transcript: string, target: "guidance" | "composer") => {
+  const toggle = (id: string) =>
+    setOpenRows((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const startEditor = (item: EditableItem, rowId = item.id) => {
+    setOpenRows((current) => new Set(current).add(rowId));
+    setEditor(item);
+  };
+  const openEditor = (item: EditableItem, rowId = item.id, locked = false) => {
+    if (locked) setLockedEdit({ item, rowId });
+    else startEditor(item, rowId);
+  };
+  const addTranscript = (
+    transcript: string,
+    target: "guidance" | "composer" | "more",
+  ) => {
     if (target === "guidance") {
-      setGuidance((current) => insertTranscript(current, transcript, guidanceRef.current));
+      setGuidance((current) =>
+        insertTranscript(current, transcript, guidanceRef.current),
+      );
       window.requestAnimationFrame(() => guidanceRef.current?.focus());
+    } else if (target === "more") {
+      setMoreInstruction((current) =>
+        insertTranscript(current, transcript, moreRef.current),
+      );
+      window.requestAnimationFrame(() => moreRef.current?.focus());
     } else {
-      setComposer((current) => insertTranscript(current, transcript, composerRef.current));
+      setComposer((current) =>
+        insertTranscript(current, transcript, composerRef.current),
+      );
       window.requestAnimationFrame(() => composerRef.current?.focus());
     }
   };
-
   const sendFeedback = async () => {
-    if (!draft || !composer.trim() || phaseReadOnly || voiceBusy) return;
-    const ok = await sendAction({ kind: "submit_phase_feedback", phase, instruction: composer.trim(), baseVersionId: approved?.id, voiceTakeId: voiceTakeId ?? undefined });
-    if (ok) { setComposer(""); setVoiceTakeId(null); }
+    if (!draft || !composer.trim() || readOnly || voiceBusy) return;
+    if (
+      await sendAction({
+        kind: "submit_phase_feedback",
+        phase,
+        instruction: composer.trim(),
+        baseVersionId: approved?.id,
+        voiceTakeId: voiceTakeId ?? undefined,
+      })
+    ) {
+      setComposer("");
+      setVoiceTakeId(null);
+      setFeedbackOpen(false);
+    }
   };
-
   const saveEditor = async () => {
-    if (!editor) return;
-    const ok = await sendAction({ kind: "edit_phase_item", phase: editor.phase, itemId: editor.id, patch: editor.values });
-    if (ok) setEditor(null);
+    const patch =
+      editor?.phase === "story_spine"
+        ? parseSpineDocument(editor.text)
+        : editor?.values;
+    if (
+      editor &&
+      patch &&
+      (await sendAction({
+        kind: "edit_phase_item",
+        phase: editor.phase,
+        itemId: editor.id,
+        patch,
+      }))
+    )
+      setEditor(null);
   };
-
   const copyEpisodes = async () => {
     if (!draft?.episodes.length) return;
-    await navigator.clipboard.writeText(draft.episodes.map((episode) => `Episode ${episode.number}${episode.title ? `: ${episode.title}` : ""}\n${episode.plot}`).join("\n\n"));
+    await navigator.clipboard.writeText(
+      draft.episodes
+        .map(
+          (episode) =>
+            `Episode ${episode.number}${episode.title ? `: ${episode.title}` : ""}\n${episode.plot}`,
+        )
+        .join("\n\n"),
+    );
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);
   };
-
   const exportSession = async () => {
     if (!session) return;
     setExporting(true);
     try {
-      const response = await fetch(`/api/documents/${documentId}/plot-lab/export`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: session.sessionId, clientEvents: clientEvents.current }) });
-      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || "Could not export this test session.");
+      const response = await fetch(
+        `/api/documents/${documentId}/plot-lab/export`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId: session.sessionId,
+            clientEvents: clientEvents.current,
+          }),
+        },
+      );
+      if (!response.ok)
+        throw new Error(
+          (await response.json().catch(() => null))?.error ||
+            "Could not export this test session.",
+        );
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -160,45 +781,1078 @@ export default function SeasonPlanWorkspace({ documentId, session, messages, mut
       anchor.download = `plot-lab-test-session-${session.sessionId}.json`;
       anchor.click();
       URL.revokeObjectURL(url);
-    } finally { setExporting(false); }
+    } finally {
+      setExporting(false);
+    }
   };
 
-  if (!draft) return <section className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6" aria-label="Full story planner">
-    <div className="mx-auto max-w-xl">
-      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"><Sparkles className="h-5 w-5" aria-hidden="true" /></div>
-      <h3 className="mt-4 text-xl font-semibold">Build the full story</h3>
-      <p className="mt-2 text-base leading-7 text-muted-foreground">Levi will shape the story spine, explore Story beats, and turn the approved direction into an episode plan.</p>
-      <label htmlFor="season-guidance" className="mt-6 block text-sm font-semibold">What should Levi protect or explore?</label>
-      <p className="mt-1 text-sm text-muted-foreground">Give Levi at least one priority before choosing how you want to build.</p>
-      <div className="mt-2 grid grid-cols-[1fr_auto] items-end gap-2"><textarea ref={guidanceRef} id="season-guidance" value={guidance} onChange={(event) => setGuidance(event.target.value)} rows={5} placeholder="Keep the romance slow-burn, give the rival a redemptive turn…" className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500" /><InlineVoiceRecorder documentId={documentId} disabled={mutating} onTranscript={(text) => addTranscript(text, "guidance")} onBusyChange={setVoiceBusy} /></div>
-      {error ? <p role="alert" className="mt-3 text-sm text-red-600">{error}</p> : null}
-      <button type="button" disabled={mutating || !guidance.trim()} onClick={() => void sendAction({ kind: "begin_season_plan", mode: "direct", guidance: guidance.trim() })} className={`${buttonBase} mt-6 w-full justify-start border border-indigo-500 bg-indigo-600 px-4 text-left text-white`}><span><span className="block">Autobuild with Levi (I am feeling lucky)</span><span className="mt-1 block text-xs font-normal text-indigo-100">Levi creates the complete episode plan. You review before anything is saved.</span></span></button>
-      <button type="button" disabled={mutating || !guidance.trim()} onClick={() => void sendAction({ kind: "begin_season_plan", mode: "guided", guidance: guidance.trim() })} className={`${buttonBase} mt-3 w-full justify-start border border-border bg-background px-4 text-left hover:bg-muted`}><span><span className="block">Build slowly with Levi</span><span className="mt-1 block text-xs font-normal text-muted-foreground">Review the spine, choose beats, and approve each stage.</span></span></button>
-    </div>
-  </section>;
+  if (!draft)
+    return (
+      <section
+        className="min-h-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable] sm:p-6"
+        aria-label="Full story planner"
+      >
+        <div className="mx-auto max-w-xl">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+            <Sparkles className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <h3 className="mt-4 text-xl font-semibold">Build the full story</h3>
+          <p className="mt-2 text-base leading-7 text-muted-foreground">
+            Levi will shape the story spine, explore Story beats, and turn the
+            approved direction into an episode plan.
+          </p>
+          <label
+            htmlFor="season-guidance"
+            className="mt-6 block text-sm font-semibold"
+          >
+            What should Levi protect or explore?
+          </label>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Give Levi at least one priority before choosing how you want to
+            build.
+          </p>
+          <div className="mt-2 grid grid-cols-[1fr_auto] items-end gap-2">
+            <textarea
+              ref={guidanceRef}
+              id="season-guidance"
+              value={guidance}
+              onChange={(event) => setGuidance(event.target.value)}
+              rows={5}
+              placeholder="Keep the romance slow-burn, give the rival a redemptive turn…"
+              className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <InlineVoiceRecorder
+              documentId={documentId}
+              disabled={mutating}
+              onTranscript={(text) => addTranscript(text, "guidance")}
+              onBusyChange={setVoiceBusy}
+            />
+          </div>
+          {error ? (
+            <p role="alert" className="mt-3 text-sm text-red-600">
+              {error}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            disabled={mutating || !guidance.trim()}
+            onClick={() =>
+              void sendAction({
+                kind: "begin_season_plan",
+                mode: "direct",
+                guidance: guidance.trim(),
+              })
+            }
+            className={`${buttonBase} mt-6 w-full justify-start border border-indigo-500 bg-indigo-600 px-4 text-left text-white`}
+          >
+            <span>
+              <span className="block">
+                Autobuild with Levi (I am feeling lucky)
+              </span>
+              <span className="mt-1 block text-xs font-normal text-indigo-100">
+                Levi creates the complete episode plan. You review before
+                anything is saved.
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={mutating || !guidance.trim()}
+            onClick={() =>
+              void sendAction({
+                kind: "begin_season_plan",
+                mode: "guided",
+                guidance: guidance.trim(),
+              })
+            }
+            className={`${buttonBase} mt-3 w-full justify-start border border-border bg-background px-4 text-left hover:bg-muted`}
+          >
+            <span>
+              <span className="block">Build slowly with Levi</span>
+              <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                Review the spine, choose beats, and approve each stage.
+              </span>
+            </span>
+          </button>
+        </div>
+      </section>
+    );
 
   const approveProposal = async () => {
     if (!proposal) return;
-    if (phase === "story_spine") await sendAction({ kind: "approve_story_spine" });
-    else if (phase === "enriched_spine") await sendAction({ kind: "approve_story_arcs" });
-    else await sendAction({ kind: "approve_phase_version", phase, versionId: proposal.id });
+    if (phase === "story_spine")
+      await sendAction({ kind: "approve_story_spine" });
+    else
+      await sendAction({
+        kind: "approve_phase_version",
+        phase,
+        versionId: proposal.id,
+      });
   };
+  const renderSpine = () => (
+    <div>
+      <ArtifactHeader
+        label="Story spine"
+        version={draft.version}
+        revised={Boolean(proposal?.parentVersionId)}
+        meta={`${latestLockedEpisode ? `Episodes 1–${latestLockedEpisode} locked` : "No locked episodes"} · Planning Episodes ${latestLockedEpisode + 1}–${draft.endingEpisode ?? spine.at(-1)?.approximateEndEpisode ?? "?"}`}
+      />
+      <div>
+        {spine.map((movement) => {
+          const locked = Boolean(
+            latestLockedEpisode &&
+              movement.approximateStartEpisode <= latestLockedEpisode,
+          );
+          const lockLabel = locked
+            ? movement.approximateEndEpisode <= latestLockedEpisode
+              ? `Locked · Episodes ${movement.approximateStartEpisode}–${movement.approximateEndEpisode}`
+              : `Locked through Episode ${latestLockedEpisode} · planned after`
+            : `Planned · Episodes ${movement.approximateStartEpisode}–${movement.approximateEndEpisode}`;
+          const editItem: EditableItem = {
+            phase: "story_spine",
+            id: movement.id,
+            text: spineDocument(movement),
+          };
+          const editing =
+            editor?.phase === "story_spine" && editor.id === movement.id;
+          return (
+            <CompactRow
+              key={movement.id}
+              id={movement.id}
+              open={openRows.has(movement.id)}
+              onToggle={() => toggle(movement.id)}
+              changed={changedIds.has(movement.id)}
+              onEdit={
+                readOnly
+                  ? undefined
+                  : () => openEditor(editItem, movement.id, locked)
+              }
+              title={
+                <span className="text-base font-semibold">
+                  {movement.order}. {movement.title}
+                </span>
+              }
+              meta={lockLabel}
+              subtitle={movement.whatChanges}
+              editing={editing}
+              editor={
+                editing ? (
+                  <Editor
+                    item={editor!}
+                    busy={mutating}
+                    onChange={setEditor}
+                    onCancel={() => setEditor(null)}
+                    onSave={() => void saveEditor()}
+                  />
+                ) : null
+              }
+            >
+              <BulletDetails
+                items={[
+                  movement.dramaticPurpose,
+                  movement.dramaticQuestion,
+                  movement.irreversibleTurn,
+                ]}
+              />
+            </CompactRow>
+          );
+        })}
+      </div>
+    </div>
+  );
 
-  const proposalBanner = proposal ? <div className="mb-5 flex flex-wrap items-center gap-3 border-y border-indigo-200 bg-indigo-50/70 px-1 py-3 text-sm dark:border-indigo-900 dark:bg-indigo-950/20"><div className="min-w-48 flex-1"><p className="font-semibold">Revision proposed</p><p className="mt-1 text-muted-foreground">{proposal.changeSummary}</p></div><button type="button" disabled={mutating || phaseReadOnly} onClick={() => void approveProposal()} className={`${buttonBase} bg-indigo-600 text-white`}>{phase === "story_spine" ? "Use this spine" : phase === "enriched_spine" ? "Use spine & write episodes" : "Use this version"}</button>{proposal.parentVersionId ? <button type="button" disabled={mutating || phaseReadOnly} onClick={() => void sendAction({ kind: "reject_phase_version", phase, versionId: proposal.id })} className={`${buttonBase} border border-border bg-background`}>Keep current</button> : null}</div> : null;
+  const chooseBeat = (idea: SeasonStoryIdea) => {
+    if (idea.preference === "up")
+      void sendAction({
+        kind: "set_story_idea",
+        ideaId: idea.id,
+        selected: false,
+      });
+    else if (selectedIdeas.length >= MAX_SELECTED_STORY_BEATS)
+      setReplacementCandidate(idea);
+    else
+      void sendAction({
+        kind: "set_story_idea",
+        ideaId: idea.id,
+        selected: true,
+      });
+  };
+  const renderBeats = () => (
+    <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          Choose{" "}
+          <span className="font-semibold text-foreground">
+            {MIN_SELECTED_STORY_BEATS}–{MAX_SELECTED_STORY_BEATS}
+          </span>{" "}
+          additive threads. {TARGET_SELECTED_STORY_BEATS} is recommended.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={mutating || isBusy || readOnly}
+            onClick={() => setMorePromptOpen((open) => !open)}
+            className={`${buttonBase} border border-border bg-background`}
+          >
+            More Story beats
+          </button>
+          <button
+            type="button"
+            disabled={isBusy || readOnly}
+            onClick={() => setCustomOpen((open) => !open)}
+            className={`${buttonBase} gap-2 border border-border bg-background`}
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Add my own
+          </button>
+        </div>
+      </div>
+      {draft.status === "generating_ideas" ? (
+        <div
+          className="mb-4 flex items-center gap-3 rounded-lg border border-indigo-300/60 bg-indigo-50/60 px-4 py-3 text-sm dark:border-indigo-900 dark:bg-indigo-950/25"
+          role="status"
+          aria-live="polite"
+        >
+          <Loader2
+            className="h-4 w-4 shrink-0 animate-spin text-indigo-600"
+            aria-hidden="true"
+          />
+          <div>
+            <p className="font-semibold">Levi is creating more Story beats</p>
+            <p className="text-muted-foreground">
+              Keep reviewing the beats already here. The new batch will appear
+              above this list when it is ready.
+            </p>
+          </div>
+        </div>
+      ) : null}
+      {newBeatPages.map((page, pageIndex) => {
+        const open = openBeatPageIds.has(page.id);
+        return (
+          <section
+            key={page.id}
+            className="mb-4 overflow-hidden rounded-lg border border-indigo-300/60 dark:border-indigo-900"
+          >
+            <button
+              type="button"
+              onClick={() =>
+                setOpenBeatPageIds((current) => {
+                  const next = new Set(current);
+                  if (next.has(page.id)) next.delete(page.id);
+                  else next.add(page.id);
+                  return next;
+                })
+              }
+              className="flex min-h-14 w-full items-center justify-between gap-3 bg-indigo-50/60 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:bg-indigo-950/25"
+              aria-expanded={open}
+            >
+              <span>
+                <span className="block text-sm font-semibold">
+                  {pageIndex === 0
+                    ? "New beats ready"
+                    : "Earlier generated beats"}
+                </span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">
+                  {page.ideas.length} options · {page.instruction || page.title}
+                </span>
+              </span>
+              <ChevronDown
+                className={`h-5 w-5 shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
+                aria-hidden="true"
+              />
+            </button>
+            {open ? (
+              <div className="divide-y divide-border px-4">
+                {page.ideas.map((idea) => {
+                  const selected = idea.preference === "up";
+                  return (
+                    <article
+                      key={idea.id}
+                      className="flex items-start gap-3 py-4"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          {beatLabels[page.lens] ?? "New direction"}
+                        </p>
+                        <h4 className="mt-1 text-base font-semibold">
+                          {idea.title}
+                        </h4>
+                        <p className="mt-1 text-sm leading-6 text-muted-foreground">
+                          {idea.promise}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={mutating || isBusy || readOnly}
+                        aria-pressed={selected}
+                        onClick={() => chooseBeat(idea)}
+                        className={`${buttonBase} shrink-0 border ${selected ? "border-indigo-400 bg-background text-indigo-700 dark:text-indigo-300" : "border-border bg-background"}`}
+                      >
+                        {selected ? "Remove" : "Select"}
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : null}
+          </section>
+        );
+      })}
+      {morePromptOpen ? (
+        <div className="mb-5 rounded-lg border border-border bg-muted/30 p-3">
+          <label htmlFor="more-story-beats" className="text-sm font-semibold">
+            What kind of Story beats should Levi explore?
+          </label>
+          <div className="mt-2 grid grid-cols-[1fr_auto] items-end gap-2">
+            <textarea
+              ref={moreRef}
+              id="more-story-beats"
+              value={moreInstruction}
+              onChange={(event) => setMoreInstruction(event.target.value)}
+              rows={3}
+              placeholder="Explore a thread around the rival's divided loyalty…"
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <InlineVoiceRecorder
+              documentId={documentId}
+              disabled={mutating || isBusy}
+              onTranscript={(text) => addTranscript(text, "more")}
+            />
+          </div>
+          <div className="mt-3 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setMorePromptOpen(false)}
+              className={buttonBase}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={mutating || isBusy || !moreInstruction.trim()}
+              onClick={async () => {
+                if (
+                  await sendAction({
+                    kind: "request_idea_page",
+                    instruction: moreInstruction.trim(),
+                  })
+                ) {
+                  setMoreInstruction("");
+                  setMorePromptOpen(false);
+                }
+              }}
+              className={`${buttonBase} bg-indigo-600 text-white`}
+            >
+              Generate 4 beats
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {customOpen ? (
+        <div className="mb-5 space-y-3 border-l-2 border-indigo-500 pl-4">
+          <label className="block text-sm font-medium">
+            Beat title
+            <input
+              value={customTitle}
+              onChange={(event) => setCustomTitle(event.target.value)}
+              className="mt-1.5 min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Story promise
+            <textarea
+              value={customPromise}
+              onChange={(event) => setCustomPromise(event.target.value)}
+              rows={3}
+              className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </label>
+          {selectedIdeas.length >= MAX_SELECTED_STORY_BEATS ? (
+            <p className="text-sm text-amber-700 dark:text-amber-300">
+              This will be added as an option. Choose it afterward to replace
+              one of your four selected beats.
+            </p>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setCustomOpen(false)}
+              className={buttonBase}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={
+                mutating ||
+                isBusy ||
+                !customTitle.trim() ||
+                !customPromise.trim()
+              }
+              onClick={async () => {
+                if (
+                  await sendAction({
+                    kind: "add_story_idea",
+                    title: customTitle.trim(),
+                    promise: customPromise.trim(),
+                  })
+                ) {
+                  setCustomOpen(false);
+                  setCustomTitle("");
+                  setCustomPromise("");
+                }
+              }}
+              className={`${buttonBase} bg-indigo-600 text-white`}
+            >
+              {selectedIdeas.length >= MAX_SELECTED_STORY_BEATS
+                ? "Add as option"
+                : "Add & select"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <ArtifactHeader
+        label="Story beats"
+        version={draft.version}
+        meta={`${selectedIdeas.length} selected · Choose ${MIN_SELECTED_STORY_BEATS}–${MAX_SELECTED_STORY_BEATS}`}
+      />
+      <div className="divide-y divide-border border-b border-border">
+        {visibleIdeas.map((idea) => {
+          const selected = idea.preference === "up";
+          const page = ideaPageById.get(idea.id);
+          return (
+            <article
+              key={idea.id}
+              className={`py-4 transition-colors ${selected ? "-mx-3 bg-indigo-50/70 px-3 dark:bg-indigo-950/25" : ""}`}
+            >
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-h-5 flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold uppercase tracking-wide">
+                    {selected ? (
+                      <span className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300">
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                        Selected ·{" "}
+                        {selectedIdeas.findIndex(
+                          (item) => item.id === idea.id,
+                        ) + 1}{" "}
+                        of {MAX_SELECTED_STORY_BEATS} max
+                      </span>
+                    ) : null}
+                    <span className="text-muted-foreground">
+                      {beatLabels[page?.lens ?? ""] ?? "Story beat"}
+                    </span>
+                  </div>
+                  <h4 className="mt-1 text-base font-semibold">{idea.title}</h4>
+                  <p className="mt-1 max-w-[72ch] text-sm leading-6 text-muted-foreground">
+                    {idea.promise}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={mutating || isBusy || readOnly}
+                  aria-pressed={selected}
+                  onClick={() => chooseBeat(idea)}
+                  className={`${buttonBase} shrink-0 border ${selected ? "border-indigo-400 bg-background text-indigo-700 dark:text-indigo-300" : "border-border bg-background"}`}
+                >
+                  {selected ? "Remove" : "Select"}
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {hiddenBeatCount ? (
+        <button
+          type="button"
+          onClick={() => setShowMoreBeats(true)}
+          className={`${buttonBase} mt-3 w-full border border-border bg-background`}
+        >
+          View {hiddenBeatCount} more
+        </button>
+      ) : null}
+    </div>
+  );
 
-  const renderSpine = () => <div>{proposalBanner}<div className="border-t border-border">{spine.map((movement) => <DisclosureRow key={movement.id} id={movement.id} open={openRows.has(movement.id)} onToggle={() => toggle(movement.id)} changed={changedIds.has(movement.id)} summary={<span className="text-base font-semibold">{movement.order}. {movement.title}</span>} meta={<>Episodes {movement.approximateStartEpisode}–{movement.approximateEndEpisode} · {movement.whatChanges}{movement.establishedByExistingEpisodes ? " · From your story" : ""}</>}><Detail label="Purpose">{movement.dramaticPurpose}</Detail><Detail label="Central question">{movement.dramaticQuestion}</Detail><Detail label="Irreversible turn">{movement.irreversibleTurn}</Detail>{!readOnly ? <button type="button" onClick={() => setEditor({ phase: "story_spine", id: movement.id, values: { title: movement.title, dramaticPurpose: movement.dramaticPurpose, whatChanges: movement.whatChanges, dramaticQuestion: movement.dramaticQuestion, irreversibleTurn: movement.irreversibleTurn } })} className={`${buttonBase} mt-3 gap-2 px-0 text-indigo-700 dark:text-indigo-300`}><Pencil className="h-4 w-4" aria-hidden="true" />Edit movement</button> : null}{editor?.phase === "story_spine" && editor.id === movement.id ? <Editor item={editor} busy={mutating} onChange={setEditor} onCancel={() => setEditor(null)} onSave={() => void saveEditor()} /> : null}</DisclosureRow>)}</div></div>;
+  const renderEpisodes = () => (
+    <div>
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-indigo-700 dark:text-indigo-300">
+            Series promise
+          </p>
+          <p className="mt-1 max-w-[75ch] text-base leading-7">
+            {draft.seasonPromise}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void copyEpisodes()}
+          className={`${buttonBase} gap-2 border border-border bg-background`}
+        >
+          <ClipboardCopy className="h-4 w-4" aria-hidden="true" />
+          {copied ? "Copied" : "Copy plan"}
+        </button>
+      </div>
+      <div className="mb-3 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={() =>
+            setOpenRows(
+              new Set(
+                episodeGroups.map(({ section }) => `section-${section.id}`),
+              ),
+            )
+          }
+          className="min-h-11 px-2 text-sm font-medium text-muted-foreground hover:text-foreground"
+        >
+          Expand all
+        </button>
+        <button
+          type="button"
+          onClick={() => setOpenRows(new Set())}
+          className="min-h-11 px-2 text-sm font-medium text-muted-foreground hover:text-foreground"
+        >
+          Collapse all
+        </button>
+      </div>
+      <div className="border-t border-border">
+        {episodeGroups.map(({ section, episodes }) => (
+          <CompactRow
+            key={section.id}
+            id={`section-${section.id}`}
+            open={openRows.has(`section-${section.id}`)}
+            onToggle={() => toggle(`section-${section.id}`)}
+            title={
+              <span className="text-base font-semibold">{section.title}</span>
+            }
+            meta={`Episodes ${section.startEpisode}–${section.endEpisode}`}
+            subtitle={`${episodes.length} episode${episodes.length === 1 ? "" : "s"} generated`}
+          >
+            <div className="border-t border-border">
+              {episodes.map((episode) => {
+                const editItem: EditableItem = {
+                  phase: "episode_plan",
+                  id: String(episode.number),
+                  values: { title: episode.title ?? "", plot: episode.plot },
+                };
+                const editing =
+                  editor?.phase === "episode_plan" &&
+                  editor.id === String(episode.number);
+                return (
+                  <CompactRow
+                    key={episode.number}
+                    id={`episode-${episode.number}`}
+                    open={openRows.has(`episode-${episode.number}`)}
+                    onToggle={() => toggle(`episode-${episode.number}`)}
+                    onEdit={
+                      readOnly
+                        ? undefined
+                        : () =>
+                            openEditor(editItem, `episode-${episode.number}`)
+                    }
+                    title={
+                      <span className="text-base font-semibold">
+                        Episode {episode.number}
+                        {episode.title ? ` · ${episode.title}` : ""}
+                      </span>
+                    }
+                    meta={
+                      episode.ideaIds
+                        .map(
+                          (id) =>
+                            draft.ideas.find((idea) => idea.id === id)?.title ??
+                            id,
+                        )
+                        .join(" · ") || "No selected Story beat"
+                    }
+                    subtitle={
+                      episode.changedState || episode.plot.slice(0, 180)
+                    }
+                    editing={editing}
+                    editor={
+                      editing ? (
+                        <Editor
+                          item={editor!}
+                          busy={mutating}
+                          onChange={setEditor}
+                          onCancel={() => setEditor(null)}
+                          onSave={() => void saveEditor()}
+                        />
+                      ) : null
+                    }
+                  >
+                    <p className="text-muted-foreground">{episode.plot}</p>
+                  </CompactRow>
+                );
+              })}
+              {draft.episodeGenerationIssues
+                .filter((issue) => issue.arcId === section.id)
+                .map((issue) => (
+                  <div
+                    key={issue.episodeNumber}
+                    className="border-b border-border py-4"
+                  >
+                    <p className="font-semibold">
+                      Episode {issue.episodeNumber} · Missing
+                    </p>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      {issue.message}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={mutating || readOnly}
+                      onClick={() =>
+                        void sendAction({ kind: "retry_missing_episodes" })
+                      }
+                      className={`${buttonBase} mt-2 border border-border bg-background`}
+                    >
+                      Retry missing episode
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </CompactRow>
+        ))}
+      </div>
+      {!readOnly ? (
+        <div className="mt-6 grid gap-3">
+          <button
+            type="button"
+            disabled={mutating || draft.episodeGenerationIssues.length > 0}
+            onClick={() => void sendAction({ kind: "save_candidate_route" })}
+            className={`${buttonBase} border border-border bg-background`}
+          >
+            Save as candidate route
+          </button>
+          <button
+            type="button"
+            disabled={mutating || draft.episodeGenerationIssues.length > 0}
+            onClick={() => {
+              if (
+                window.confirm(
+                  "Copy this complete plan into the Microdrama Plots workbook and replace the current Levi-managed plan? Previous routes remain recoverable.",
+                )
+              )
+                void sendAction({
+                  kind: "promote_route_to_master",
+                  confirmReplaceEditedMaster: true,
+                });
+            }}
+            className={`${buttonBase} bg-indigo-600 text-white`}
+          >
+            Copy all episodes to Workbook
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
 
-  const renderBeats = () => <div><div className="mb-4 flex flex-wrap items-center justify-between gap-2"><p className="text-sm text-muted-foreground"><span className="font-semibold text-foreground">{selectedIdeas.length} shortlisted</span> · Aim for 5–7 when the story supports it.</p><div className="flex gap-2"><button type="button" disabled={mutating || readOnly} onClick={() => void sendAction({ kind: "request_idea_page", instruction: "Generate another distinct batch of Story beats that adds new narrative substance without repeating the current options." })} className={`${buttonBase} border border-border bg-background`}>More Story beats</button><button type="button" disabled={readOnly} onClick={() => setCustomOpen((open) => !open)} className={`${buttonBase} gap-2 border border-border bg-background`}><Plus className="h-4 w-4" aria-hidden="true" />Add my own</button></div></div>
-    {customOpen ? <div className="mb-5 space-y-3 rounded-lg border border-border bg-muted/30 p-3"><label className="block text-sm font-medium">Beat title<input value={customTitle} onChange={(event) => setCustomTitle(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base" /></label><label className="block text-sm font-medium">Story promise<textarea value={customPromise} onChange={(event) => setCustomPromise(event.target.value)} rows={3} className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-base leading-7" /></label><div className="flex justify-end gap-2"><button type="button" onClick={() => setCustomOpen(false)} className={buttonBase}>Cancel</button><button type="button" disabled={mutating || !customTitle.trim() || !customPromise.trim()} onClick={async () => { if (await sendAction({ kind: "add_story_idea", title: customTitle.trim(), promise: customPromise.trim() })) { setCustomOpen(false); setCustomTitle(""); setCustomPromise(""); } }} className={`${buttonBase} bg-indigo-600 text-white`}>Add & shortlist</button></div></div> : null}
-    <div className="grid gap-3">{draft.ideaPages.flatMap((page) => page.ideas).map((idea) => { const selected = idea.preference === "up"; return <article key={idea.id} className={`rounded-lg border p-4 ${selected ? "border-indigo-400 bg-indigo-50/50 dark:bg-indigo-950/20" : "border-border"}`}><div className="flex items-start gap-3"><div className="min-w-0 flex-1"><h4 className="text-base font-semibold">{idea.title}</h4><p className="mt-1 text-base leading-7 text-muted-foreground">{idea.promise}</p><p className="mt-2 text-sm"><span className="font-semibold">Why it matters:</span> <span className="text-muted-foreground">{idea.whyItWorks}</span></p></div><button type="button" disabled={mutating || readOnly} aria-pressed={selected} onClick={() => void sendAction({ kind: "set_story_idea", ideaId: idea.id, selected: !selected })} className={`${buttonBase} shrink-0 border ${selected ? "border-indigo-500 bg-indigo-600 text-white" : "border-border bg-background"}`}>{selected ? "✓ Shortlisted" : "Shortlist"}</button></div><DisclosureRow id={`beat-${idea.id}`} open={openRows.has(`beat-${idea.id}`)} onToggle={() => toggle(`beat-${idea.id}`)} summary={<span className="text-sm font-semibold">Details</span>}><Detail label="Possible payoff">{idea.possiblePayoff}</Detail><Detail label="Risk to watch">{idea.watchout}</Detail><Detail label="Characters">{idea.characters.join(", ") || "Levi will determine this from the approved spine."}</Detail>{!readOnly ? <button type="button" onClick={() => setEditor({ phase: "story_beats", id: idea.id, values: { title: idea.title, promise: idea.promise, whyItWorks: idea.whyItWorks, watchout: idea.watchout } })} className={`${buttonBase} mt-3 gap-2 px-0 text-indigo-700 dark:text-indigo-300`}><Pencil className="h-4 w-4" aria-hidden="true" />Edit Story beat</button> : null}{editor?.phase === "story_beats" && editor.id === idea.id ? <Editor item={editor} busy={mutating} onChange={setEditor} onCancel={() => setEditor(null)} onSave={() => void saveEditor()} /> : null}</DisclosureRow></article>; })}</div>{!readOnly ? <button type="button" disabled={mutating || selectedIdeas.length < 1} onClick={() => void sendAction({ kind: "build_story_arcs" })} className={`${buttonBase} mt-6 w-full bg-indigo-600 text-white`}>Continue to enriched spine</button> : null}</div>;
+  const selectionValid =
+    selectedIdeas.length >= MIN_SELECTED_STORY_BEATS &&
+    selectedIdeas.length <= MAX_SELECTED_STORY_BEATS;
+  const decision =
+    draft.status === "recoverable_error" ? (
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="min-w-48 flex-1 text-sm text-red-700 dark:text-red-300">
+          {draft.failure?.message}
+        </p>
+        <button
+          type="button"
+          disabled={mutating || readOnly}
+          onClick={() => void sendAction({ kind: "retry_season_stage" })}
+          className={`${buttonBase} border border-border bg-background`}
+        >
+          Retry this phase
+        </button>
+      </div>
+    ) : proposal ? (
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {proposal.parentVersionId ? (
+          <>
+            <button
+              type="button"
+              disabled={mutating || readOnly}
+              onClick={() =>
+                void sendAction({
+                  kind: "reject_phase_version",
+                  phase,
+                  versionId: proposal.id,
+                })
+              }
+              className={`${buttonBase} border border-border bg-background`}
+            >
+              Keep approved version
+            </button>
+            <button
+              type="button"
+              disabled={mutating || readOnly}
+              onClick={() => void approveProposal()}
+              className={`${buttonBase} bg-indigo-600 text-white`}
+            >
+              Approve revision
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              disabled={mutating || readOnly}
+              onClick={() => setFeedbackOpen(true)}
+              className={`${buttonBase} border border-border bg-background`}
+            >
+              <MessageSquare className="mr-2 h-4 w-4" aria-hidden="true" />
+              Make changes
+            </button>
+            <button
+              type="button"
+              disabled={mutating || readOnly}
+              onClick={() => void approveProposal()}
+              className={`${buttonBase} bg-indigo-600 text-white`}
+            >
+              {phase === "story_spine"
+                ? "Approve spine & explore Story beats"
+                : "Approve episode plan"}
+            </button>
+          </>
+        )}
+      </div>
+    ) : phase === "story_beats" ? (
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="min-w-48 flex-1 text-sm text-muted-foreground">
+          {storyBeatSelectionMessage(selectedIdeas.length)}
+        </p>
+        <button
+          type="button"
+          disabled={mutating || readOnly}
+          onClick={() => setFeedbackOpen(true)}
+          className={`${buttonBase} border border-border bg-background`}
+        >
+          <MessageSquare className="mr-2 h-4 w-4" aria-hidden="true" />
+          Make changes
+        </button>
+        <button
+          type="button"
+          disabled={mutating || readOnly || !selectionValid}
+          onClick={() => void sendAction({ kind: "build_story_arcs" })}
+          className={`${buttonBase} bg-indigo-600 text-white`}
+        >
+          Approve beats & generate episodes
+        </button>
+      </div>
+    ) : draft.warnings.length ? (
+      <p className="text-sm text-amber-700 dark:text-amber-300">
+        Draft kept with {draft.warnings.length} review note
+        {draft.warnings.length === 1 ? "" : "s"}.
+      </p>
+    ) : (
+      <button
+        type="button"
+        disabled={mutating || readOnly}
+        onClick={() => setFeedbackOpen(true)}
+        className={`${buttonBase} border border-border bg-background`}
+      >
+        <MessageSquare className="mr-2 h-4 w-4" aria-hidden="true" />
+        Make changes
+      </button>
+    );
 
-  const renderEnriched = () => <div>{proposalBanner}<p className="mb-4 text-sm text-muted-foreground">Selected Story beats have been woven through the approved spine.</p><div className="border-t border-border">{draft.arcs.map((section) => <DisclosureRow key={section.id} id={section.id} open={openRows.has(section.id)} onToggle={() => toggle(section.id)} changed={changedIds.has(section.id)} summary={<span className="text-base font-semibold">{section.order}. {section.title}</span>} meta={<>Episodes {section.startEpisode}–{section.endEpisode} · {section.seasonChange} · {section.ideaIds.length} selected beat{section.ideaIds.length === 1 ? "" : "s"}</>}><Detail label="Purpose">{section.phasePurpose}</Detail><Detail label="Central question">{section.dramaticQuestion}</Detail><Detail label="Irreversible turn">{section.irreversibleTurn}</Detail><Detail label="Included Story beats">{section.ideaIds.map((id) => draft.ideas.find((idea) => idea.id === id)?.title ?? id).join(", ") || "No selected beat"}</Detail>{!readOnly ? <button type="button" onClick={() => setEditor({ phase: "enriched_spine", id: section.id, values: { title: section.title, phasePurpose: section.phasePurpose, seasonChange: section.seasonChange, dramaticQuestion: section.dramaticQuestion, irreversibleTurn: section.irreversibleTurn } })} className={`${buttonBase} mt-3 gap-2 px-0 text-indigo-700 dark:text-indigo-300`}><Pencil className="h-4 w-4" aria-hidden="true" />Edit spine section</button> : null}{editor?.phase === "enriched_spine" && editor.id === section.id ? <Editor item={editor} busy={mutating} onChange={setEditor} onCancel={() => setEditor(null)} onSave={() => void saveEditor()} /> : null}</DisclosureRow>)}</div></div>;
-
-  const renderEpisodes = () => <div>{proposalBanner}<div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><p className="text-sm font-semibold text-indigo-700 dark:text-indigo-300">Series promise</p><p className="mt-1 max-w-[75ch] text-base leading-7">{draft.seasonPromise}</p></div><button type="button" onClick={() => void copyEpisodes()} className={`${buttonBase} gap-2 border border-border bg-background`}><ClipboardCopy className="h-4 w-4" aria-hidden="true" />{copied ? "Copied" : "Copy full episode plan"}</button></div><div className="mb-3 flex justify-end gap-2"><button type="button" onClick={() => setOpenRows(new Set(episodeGroups.map(({ section }) => `section-${section.id}`)))} className="min-h-11 px-2 text-sm font-medium text-muted-foreground hover:text-foreground">Expand all</button><button type="button" onClick={() => setOpenRows(new Set())} className="min-h-11 px-2 text-sm font-medium text-muted-foreground hover:text-foreground">Collapse all</button></div>
-    <div className="border-t border-border">{episodeGroups.map(({ section, episodes }) => <DisclosureRow key={section.id} id={`section-${section.id}`} open={openRows.has(`section-${section.id}`)} onToggle={() => toggle(`section-${section.id}`)} summary={<span className="text-base font-semibold">{section.title}</span>} meta={<>Episodes {section.startEpisode}–{section.endEpisode} · {episodes.length} episodes</>}><div className="border-t border-border">{episodes.map((episode) => <DisclosureRow key={episode.number} id={`episode-${episode.number}`} open={openRows.has(`episode-${episode.number}`)} onToggle={() => toggle(`episode-${episode.number}`)} summary={<span className="text-base font-semibold">Episode {episode.number}{episode.title ? ` · ${episode.title}` : ""}</span>} meta={<>{episode.changedState || episode.plot.slice(0, 160)} · Beat: {episode.ideaIds.map((id) => draft.ideas.find((idea) => idea.id === id)?.title ?? id).join(", ") || "No selected beat"}</>}><Detail label="Episode summary">{episode.plot}</Detail><Detail label="Purpose">{episode.changedState || episode.characterChoice}</Detail>{!readOnly ? <button type="button" onClick={() => setEditor({ phase: "episode_plan", id: String(episode.number), values: { title: episode.title ?? "", plot: episode.plot } })} className={`${buttonBase} mt-3 gap-2 px-0 text-indigo-700 dark:text-indigo-300`}><Pencil className="h-4 w-4" aria-hidden="true" />Edit episode</button> : null}{editor?.phase === "episode_plan" && editor.id === String(episode.number) ? <Editor item={editor} busy={mutating} onChange={setEditor} onCancel={() => setEditor(null)} onSave={() => void saveEditor()} /> : null}</DisclosureRow>)}{draft.episodeGenerationIssues.filter((issue) => issue.arcId === section.id).map((issue) => <div key={issue.episodeNumber} className="border-b border-border py-4"><p className="font-semibold">Episode {issue.episodeNumber} · Missing</p><p className="mt-1 text-sm text-muted-foreground">{issue.message}</p><button type="button" disabled={mutating || readOnly} onClick={() => void sendAction({ kind: "retry_missing_episodes" })} className={`${buttonBase} mt-2 border border-border bg-background`}>Retry missing episode</button></div>)}</div></DisclosureRow>)}</div>
-    {!readOnly ? <div className="mt-6 grid gap-3"><button type="button" disabled={mutating || draft.episodeGenerationIssues.length > 0} onClick={() => void sendAction({ kind: "save_candidate_route" })} className={`${buttonBase} border border-border bg-background`}>Save as candidate route</button><button type="button" disabled={mutating || draft.episodeGenerationIssues.length > 0} onClick={() => { if (window.confirm("Make this the one master route and replace the current Levi-managed episode plan? Previous routes remain recoverable.")) void sendAction({ kind: "promote_route_to_master", confirmReplaceEditedMaster: true }); }} className={`${buttonBase} bg-indigo-600 text-white`}>Make master & promote to Microdrama Plots</button></div> : null}</div>;
-
-  return <section className="flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Full story planner"><header className="flex min-h-16 items-center justify-between gap-3 border-b border-border px-4"><div className="min-w-0"><p className="truncate text-sm font-semibold">Step {phaseIndex + 1} of 4 · {phaseContract.label}</p><p className="truncate text-xs text-muted-foreground">{phaseContract.decision}</p></div><div className="flex items-center gap-2"><span className="hidden text-xs font-medium capitalize text-muted-foreground sm:inline">{session.seasonRoute?.disposition ?? "draft"}</span><button type="button" onClick={() => void exportSession()} disabled={exporting} className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Download test session"><Download className={`h-4 w-4 ${exporting ? "animate-pulse" : ""}`} aria-hidden="true" /></button></div></header>
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 [scroll-padding-bottom:12rem] sm:px-6"><div className="mx-auto max-w-4xl">{readOnly ? <p className="mb-4 rounded-lg border border-border bg-muted/40 p-3 text-sm font-medium">This saved route is read-only.</p> : null}{isBusy ? <div className="mb-5 flex items-center gap-3 border-y border-indigo-200 bg-indigo-50/70 py-3 text-sm dark:border-indigo-900 dark:bg-indigo-950/20" role="status" aria-atomic="true"><Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /><span>Levi is working on the {phaseContract.label.toLowerCase()}. Approved work remains safe.</span></div> : null}{draft.status === "recoverable_error" ? <div className="mb-5 border-y border-red-200 bg-red-50/70 py-3 text-sm dark:border-red-900 dark:bg-red-950/20"><p className="font-semibold">This phase needs attention</p><p className="mt-1 text-muted-foreground">{draft.failure?.message}</p><button type="button" disabled={mutating || readOnly} onClick={() => void sendAction({ kind: "retry_season_stage" })} className={`${buttonBase} mt-2 border border-border bg-background`}>Retry this phase</button></div> : null}<ol className="mb-6 grid grid-cols-4 gap-1" aria-label="Story planning progress">{PHASES.map((item, index) => <li key={item.id} className={`border-t-2 pt-2 text-xs font-medium ${index <= phaseIndex ? "border-indigo-500 text-foreground" : "border-border text-muted-foreground"}`} aria-current={item.id === phase ? "step" : undefined}><span className="hidden sm:inline">{item.label}</span><span className="sm:hidden">{index + 1}</span></li>)}</ol><h3 className="text-xl font-semibold">{phaseContract.label}</h3><p className="mt-1 text-base leading-7 text-muted-foreground">{phaseContract.decision}</p><div className="mt-6">{phase === "story_spine" ? renderSpine() : phase === "story_beats" ? renderBeats() : phase === "enriched_spine" ? renderEnriched() : renderEpisodes()}</div>{error ? <p role="alert" className="mt-5 text-sm text-red-600 dark:text-red-300">{error}</p> : null}{messages.length ? <details className="mt-6 border-t border-border py-4"><summary className="min-h-11 cursor-pointer py-2 text-sm font-medium text-muted-foreground">View Levi history ({messages.length})</summary><div className="mt-3 space-y-3">{messages.slice(-10).map((message) => <div key={message.id} className="text-sm leading-6"><span className="font-semibold">{message.role === "levi" ? "Levi" : "You"}:</span> <span className="text-muted-foreground">{message.content}</span></div>)}</div></details> : null}</div></div>
-    {!readOnly ? <footer className="border-t border-border bg-background p-3"><div className="mx-auto grid max-w-4xl grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_auto_auto]"><label htmlFor="season-phase-feedback" className="col-span-full text-sm font-semibold">Feedback on this {phaseContract.label.toLowerCase()}</label><textarea ref={composerRef} id="season-phase-feedback" value={composer} onChange={(event) => setComposer(event.target.value)} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); void sendFeedback(); } }} rows={2} placeholder={`Tell Levi what should change in this ${phaseContract.label.toLowerCase()}…`} className="col-span-2 min-h-12 resize-none rounded-lg border border-border bg-background px-3 py-2 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500 sm:col-span-1" /><InlineVoiceRecorder documentId={documentId} disabled={mutating || isBusy} onTranscript={(text) => addTranscript(text, "composer")} onTakeId={setVoiceTakeId} /><button type="button" disabled={!composer.trim() || mutating || isBusy} onClick={() => void sendFeedback()} className={`${buttonBase} min-w-20 bg-indigo-600 text-white`}>Send</button></div></footer> : null}</section>;
+  return (
+    <section
+      className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${isBusy ? "bg-indigo-50/20 dark:bg-indigo-950/10" : ""}`}
+      aria-label="Full story planner"
+    >
+      <header className="flex min-h-16 items-center justify-between gap-3 border-b border-border px-4">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold">
+            Step {phaseIndex + 1} of {PHASES.length} · {phaseContract.label}
+          </p>
+          <p className="truncate text-xs text-muted-foreground">
+            {phaseContract.decision}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="hidden text-xs font-medium capitalize text-muted-foreground sm:inline">
+            {session.seasonRoute?.disposition ?? "draft"}
+          </span>
+          <button
+            type="button"
+            onClick={() => void exportSession()}
+            disabled={exporting}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            aria-label="Download test session"
+          >
+            <Download
+              className={`h-4 w-4 ${exporting ? "animate-pulse" : ""}`}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+      </header>
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-5 [scroll-padding-bottom:12rem] [scrollbar-gutter:stable] [scrollbar-width:thin] sm:px-6"
+      >
+        <div className="mx-auto max-w-4xl">
+          {readOnly ? (
+            <p className="mb-4 rounded-lg border border-border bg-muted/40 p-3 text-sm font-medium">
+              This saved route is read-only.
+            </p>
+          ) : null}
+          <ol
+            className="mb-6 grid grid-cols-3 gap-1"
+            aria-label="Story planning progress"
+          >
+            {PHASES.map((item, index) => (
+              <li
+                key={item.id}
+                className={`border-t-2 pt-2 text-xs font-medium ${index <= phaseIndex ? "border-indigo-500 text-foreground" : "border-border text-muted-foreground"}`}
+                aria-current={item.id === phase ? "step" : undefined}
+              >
+                <span className="hidden sm:inline">{item.label}</span>
+                <span className="sm:hidden">{index + 1}</span>
+              </li>
+            ))}
+          </ol>
+          <h3 className="text-xl font-semibold">{phaseContract.label}</h3>
+          <p className="mt-1 text-base leading-7 text-muted-foreground">
+            {phaseContract.decision}
+          </p>
+          {draft.warnings.length && !isBusy ? (
+            <details className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/60 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/20">
+              <summary className="cursor-pointer font-semibold text-amber-800 dark:text-amber-200">
+                Draft kept · {draft.warnings.length} review note
+                {draft.warnings.length === 1 ? "" : "s"}
+              </summary>
+              <ul className="mt-2 space-y-1 pl-5 text-muted-foreground">
+                {draft.warnings.map((warning) => (
+                  <li key={warning} className="list-disc">
+                    {warning}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+          {!needsScopeConfirmation ? (
+            <div className="mt-6">
+              <ConversationTimeline messages={messages} />
+            </div>
+          ) : null}
+          <div className="mt-6">
+            {needsScopeConfirmation ? (
+              <div className="mx-auto max-w-2xl border-y border-indigo-400 py-7 text-center">
+                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-indigo-700 dark:text-indigo-300">
+                  Before you review
+                </p>
+                <h4 className="mt-2 text-2xl font-semibold">
+                  Confirm the planning scope
+                </h4>
+                <p className="mx-auto mt-3 max-w-xl text-base leading-7 text-muted-foreground">
+                  {latestLockedEpisode
+                    ? `Episodes 1–${latestLockedEpisode} are already written and will remain locked.`
+                    : "No episodes are locked yet."}{" "}
+                  Levi will plan Episodes {latestLockedEpisode + 1}–
+                  {draft.endingEpisode ??
+                    spine.at(-1)?.approximateEndEpisode ??
+                    "the series end"}
+                  . Episode ranges are indicative and can change later.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScopeConfirmed(true);
+                    try {
+                      sessionStorage.setItem(scopeKey, "confirmed");
+                    } catch {}
+                  }}
+                  className={`${buttonBase} mt-6 w-full max-w-sm bg-indigo-600 text-white`}
+                >
+                  Review the story spine
+                </button>
+              </div>
+            ) : isBusy && phase !== "story_beats" ? (
+              <LoadingPhase label={phaseContract.label} />
+            ) : phase === "story_spine" ? (
+              renderSpine()
+            ) : phase === "story_beats" ? (
+              renderBeats()
+            ) : (
+              renderEpisodes()
+            )}
+          </div>
+        </div>
+      </div>
+      {!readOnly && !needsScopeConfirmation && !isBusy ? (
+        <footer className="border-t border-border bg-background p-3">
+          <div className="mx-auto max-w-4xl">
+            {error ? (
+              <p
+                role="alert"
+                className="mb-2 text-sm font-medium text-red-600 dark:text-red-300"
+              >
+                {error}
+              </p>
+            ) : null}
+            {feedbackOpen ? (
+              <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_auto_auto_auto]">
+                <label
+                  htmlFor="season-phase-feedback"
+                  className="col-span-full text-sm font-semibold"
+                >
+                  Make changes to this {phaseContract.label.toLowerCase()}
+                </label>
+                <textarea
+                  ref={composerRef}
+                  id="season-phase-feedback"
+                  value={composer}
+                  onChange={(event) => setComposer(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (
+                      (event.metaKey || event.ctrlKey) &&
+                      event.key === "Enter"
+                    ) {
+                      event.preventDefault();
+                      void sendFeedback();
+                    }
+                  }}
+                  rows={2}
+                  placeholder={`Tell Levi what should change in this ${phaseContract.label.toLowerCase()}…`}
+                  className="col-span-2 min-h-12 resize-none rounded-lg border border-border bg-background px-3 py-2 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500 sm:col-span-1"
+                  disabled={isBusy}
+                />
+                <InlineVoiceRecorder
+                  documentId={documentId}
+                  disabled={mutating || isBusy}
+                  onTranscript={(text) => addTranscript(text, "composer")}
+                  onTakeId={setVoiceTakeId}
+                />
+                <button
+                  type="button"
+                  onClick={() => setFeedbackOpen(false)}
+                  className={`${buttonBase} text-muted-foreground hover:bg-muted`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!composer.trim() || mutating || isBusy}
+                  onClick={() => void sendFeedback()}
+                  className={`${buttonBase} min-w-20 bg-indigo-600 text-white`}
+                >
+                  Send
+                </button>
+              </div>
+            ) : (
+              decision
+            )}
+          </div>
+        </footer>
+      ) : null}
+      {lockedEdit ? (
+        <div
+          className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="locked-edit-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-border bg-background p-5 shadow-2xl">
+            <h3 id="locked-edit-title" className="text-lg font-semibold">
+              Change locked story material?
+            </h3>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              This section includes episodes that are already written. Editing
+              it can create a mismatch with locked plots.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setLockedEdit(null)}
+                className={`${buttonBase} border border-border bg-background`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  startEditor(lockedEdit.item, lockedEdit.rowId);
+                  setLockedEdit(null);
+                }}
+                className={`${buttonBase} bg-indigo-600 text-white`}
+              >
+                Edit locked section
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {replacementCandidate ? (
+        <div
+          className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="replace-story-beat-title"
+        >
+          <div className="w-full max-w-lg rounded-xl border border-border bg-background p-5 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <h3
+                  id="replace-story-beat-title"
+                  className="text-lg font-semibold"
+                >
+                  Four Story beats are already selected
+                </h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  To select{" "}
+                  <span className="font-medium text-foreground">
+                    {replacementCandidate.title}
+                  </span>
+                  , choose one selected beat to replace.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReplacementCandidate(null)}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                aria-label="Cancel replacement"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="mt-4 space-y-2">
+              {selectedIdeas.map((idea, index) => (
+                <button
+                  ref={index === 0 ? replaceFirstRef : undefined}
+                  key={idea.id}
+                  type="button"
+                  disabled={mutating}
+                  onClick={async () => {
+                    if (
+                      await sendAction({
+                        kind: "replace_story_idea_selection",
+                        addIdeaId: replacementCandidate.id,
+                        removeIdeaId: idea.id,
+                      })
+                    )
+                      setReplacementCandidate(null);
+                  }}
+                  className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                >
+                  <span className="font-medium">{idea.title}</span>
+                  <span className="shrink-0 text-indigo-700 dark:text-indigo-300">
+                    Replace this
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setReplacementCandidate(null)}
+              className={`${buttonBase} mt-4 w-full border border-border bg-background`}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
 }
