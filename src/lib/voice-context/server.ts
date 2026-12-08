@@ -14,8 +14,7 @@ export const LOCAL_STAGING_RECORDER = "https://stage-plotos-backend.plotpix.ai";
 
 export function recorderBaseUrl() {
   const configured = process.env.WRITER_RECORDER_BASE_URL?.replace(/\/$/, "");
-  if (configured) return configured;
-  return process.env.BYPASS_AUTH === "true" ? LOCAL_STAGING_RECORDER : null;
+  return configured || LOCAL_STAGING_RECORDER;
 }
 
 export function recorderIds(documentId: string, context: WriterVoiceContext = STORY_VOICE_CONTEXT) {
