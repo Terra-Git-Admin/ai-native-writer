@@ -1,4 +1,8 @@
 import type { DocumentOrientation } from "@/lib/document-orientation";
+import type {
+  PlotLabSeasonPlanAction,
+  PlotLabSeasonPlanDraft,
+} from "@/lib/plot-lab-v2/season-plan-contracts";
 
 export type PlotLabSessionStatus = "active" | "archived";
 
@@ -27,7 +31,13 @@ export type PlotLabGenerationStage =
   | "connecting"
   | "creative"
   | "unit_creative"
-  | "continuity";
+  | "continuity"
+  | "season_mapping"
+  | "season_ideation"
+  | "season_arc_planning"
+  | "season_episode_writing"
+  | "season_review"
+  | "season_repair";
 
 export interface PlotLabSourcePacket {
   episode1Plot?: string;
@@ -99,7 +109,32 @@ export interface PlotLabSessionState {
   promptVersions: Record<string, string>;
   modelAssignments: Record<string, PlotLabModelAssignment>;
   trainingPackVersion: string;
+  seasonPlanDraft?: PlotLabSeasonPlanDraft;
+  seasonRoute?: {
+    disposition: "draft" | "candidate" | "master" | "superseded";
+    label: string;
+    parentSessionId?: string;
+    forkPhase?: "story_spine" | "story_beats" | "enriched_spine" | "episode_plan";
+    forkVersionId?: string;
+    masteredAt?: string;
+    masteredBy?: string;
+  };
   archivedAt?: string;
+}
+
+export interface PlotLabSessionHistoryEntry {
+  sessionId: string;
+  seed?: string;
+  status: "archived";
+  phase: PlotLabSessionPhase;
+  archivedAt: string;
+  seasonRoute?: PlotLabSessionState["seasonRoute"];
+}
+
+export function canRestartPlotLabSession(
+  session: PlotLabSessionState | null | undefined
+): boolean {
+  return session?.status === "active";
 }
 
 export type PlotLabAction =
@@ -119,7 +154,8 @@ export type PlotLabAction =
   | { kind: "continue_generation_with_snapshot"; originalActionId: string }
   | { kind: "retry_failed_stage"; jobId: string }
   | { kind: "confirm_retcon"; conflictId: string; confirmed: boolean }
-  | { kind: "restart" };
+  | { kind: "restart" }
+  | PlotLabSeasonPlanAction;
 
 export interface PlotLabActionEnvelope {
   actionId: string;

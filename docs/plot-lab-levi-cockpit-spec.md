@@ -1,15 +1,16 @@
 # Plot Lab Single Source Of Truth
 
 Date: 2026-10-12
-Status: Canonical product, design, prompt, and implementation contract for Plot Lab V1
+Status: Archived Plot Lab V1 contract. Superseded for current work by `docs/plot-lab-levi-v2-current.md`.
 
 Related docs:
 - `docs/plot-lab-docs-index.md` - what to read, what is archived, and why
+- `docs/plot-lab-levi-v2-current.md` - canonical current Levi V2 implementation and test handoff
 - `docs/plot-lab-product-contract.md` - archived product plan
 - `docs/plot-lab-levi-prompt-plan.md` - archived prompt plan
 - `docs/plot-lab-monday-planning.md` - archived scratch planning doc; not a live contract
 
-This file is the source of truth. The older docs are retained as history and must not be used to justify UI or prompt behavior that conflicts with this contract.
+This file records the earlier V1 cockpit architecture. It is retained as history and must not be used to override the current Levi V2 phase, UI, feedback, or testing contract.
 
 ## Current Local Handoff
 

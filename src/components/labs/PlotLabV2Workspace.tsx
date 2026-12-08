@@ -33,7 +33,9 @@ import type {
   PlotLabPurposeMap,
   PlotLabReferenceInput,
   PlotLabSessionState,
+  PlotLabSessionHistoryEntry,
 } from "@/lib/plot-lab-v2/contracts";
+import SeasonPlanWorkspace from "@/components/labs/SeasonPlanWorkspace";
 
 interface PlotLabV2WorkspaceProps {
   documentId: string;
@@ -55,9 +57,7 @@ interface ReferenceDraft {
   error?: string;
 }
 
-interface HistoryEntry extends PlotLabSessionState {
-  archivedAt: string;
-}
+type HistoryEntry = PlotLabSessionHistoryEntry;
 
 interface QuestionFeedback {
   messageId: string;
@@ -66,11 +66,10 @@ interface QuestionFeedback {
   updatedAt: string;
 }
 
-const MIN_WIDTH = 360;
-const MAX_WIDTH = 680;
-const DEFAULT_WIDTH = 440;
-const WIDTH_STEP = 24;
-const NARROW_VIEWPORT = 1024;
+const MIN_WIDTH = 560;
+const MAX_WIDTH = 900;
+const DEFAULT_WIDTH = 760;
+const WIDTH_STEP = 32;
 
 function clampWidth(width: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width));
@@ -197,13 +196,14 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   const [historyLoading, setHistoryLoading] = useState(false);
   const [archivedThread, setArchivedThread] = useState<ThreadResponse | null>(null);
   const [restartOpen, setRestartOpen] = useState(false);
-  const [isNarrow, setIsNarrow] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(1440);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [questionFeedback, setQuestionFeedback] = useState<Record<string, QuestionFeedback>>({});
   const [feedbackDialog, setFeedbackDialog] = useState<{ messageId: string; note: string } | null>(null);
   const [feedbackSavingId, setFeedbackSavingId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
 
   const setPaneWidth = useCallback((next: number) => {
     const clamped = clampWidth(next);
@@ -226,7 +226,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   }, [setPaneWidth]);
 
   useEffect(() => {
-    const update = () => setIsNarrow(window.innerWidth < NARROW_VIEWPORT);
+    const update = () => setViewportWidth(window.innerWidth);
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
@@ -435,6 +435,15 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   }, [documentId]);
 
   const restart = useCallback(async () => {
+    if (!thread.session) {
+      setThread({ session: null, messages: [] });
+      setError(null);
+      setRestartOpen(false);
+      setSeed("");
+      setReferences([]);
+      setComposer("");
+      return;
+    }
     const restarted = await sendAction({ kind: "restart" });
     if (restarted) {
       setRestartOpen(false);
@@ -442,7 +451,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
       setReferences([]);
       setComposer("");
     }
-  }, [sendAction]);
+  }, [sendAction, thread.session]);
 
   const retryFailedGeneration = useCallback(async () => {
     const jobId = thread.session?.activeJobId;
@@ -500,12 +509,40 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   }, [setPaneWidth]);
 
   const visibleThread = archivedThread ?? thread;
-  const canRestart = Boolean(thread.session?.seed);
+  const desktopLayout = viewportWidth >= 1024;
+  const responsiveWidth = desktopLayout
+    ? Math.min(width, Math.max(MIN_WIDTH, viewportWidth - 440))
+    : viewportWidth >= 768
+      ? Math.min(DEFAULT_WIDTH, viewportWidth - 24)
+      : viewportWidth;
+
+  useEffect(() => {
+    if (desktopLayout) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const pane = paneRef.current;
+    const focusable = () => Array.from(pane?.querySelectorAll<HTMLElement>('button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [tabindex="0"]') ?? []);
+    window.requestAnimationFrame(() => focusable()[0]?.focus());
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
+      if (event.key !== "Tab") return;
+      const controls = focusable();
+      if (!controls.length) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => { document.removeEventListener("keydown", handleKeyDown); previousFocus?.focus(); };
+  }, [desktopLayout, onClose]);
 
   return (
     <aside
-      className="relative flex shrink-0 flex-col border-l border-border bg-background"
-      style={{ width }}
+      ref={paneRef}
+      role={desktopLayout ? undefined : "dialog"}
+      aria-modal={desktopLayout ? undefined : true}
+      className="fixed inset-y-0 right-0 z-50 flex shrink-0 flex-col border-l border-border bg-background lg:relative lg:inset-auto lg:z-auto"
+      style={{ width: responsiveWidth, height: desktopLayout ? undefined : "100dvh" }}
       aria-label="Plot Lab"
     >
       <div
@@ -520,7 +557,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
         onKeyDown={resizeWithKeyboard}
         onDoubleClick={() => setPaneWidth(DEFAULT_WIDTH)}
         title="Drag to resize. Use Left and Right arrows, or press Home to reset."
-        className="absolute bottom-0 left-0 top-0 z-20 w-2 -translate-x-1/2 cursor-col-resize focus-visible:bg-indigo-400 focus-visible:outline-none"
+        className="absolute bottom-0 left-0 top-0 z-20 hidden w-2 -translate-x-1/2 cursor-col-resize focus-visible:bg-indigo-400 focus-visible:outline-none lg:block"
       />
 
       <header className="flex min-h-14 items-center justify-between gap-3 border-b border-border px-4">
@@ -576,7 +613,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
               </button>
               <button
                 type="button"
-                disabled={!canRestart}
+                disabled={mutating}
                 onClick={() => {
                   setMenuOpen(false);
                   setRestartOpen(true);
@@ -591,16 +628,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
         </div>
       </header>
 
-      {isNarrow ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center">
-          <div className="max-w-xs rounded-xl border border-border bg-card p-5 shadow-sm">
-            <p className="text-sm font-semibold text-foreground">Plot Lab requires a wider window</p>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Widen the browser to keep the editor and Levi usable side by side.
-            </p>
-          </div>
-        </div>
-      ) : historyOpen ? (
+      {historyOpen ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>
@@ -629,9 +657,9 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
                   onClick={() => void openArchivedSession(entry.sessionId)}
                   className="w-full rounded-lg border border-border bg-card p-3 text-left hover:border-indigo-300 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 >
-                  <span className="block truncate text-sm font-medium text-foreground">{entry.seed || "Untitled session"}</span>
+                  <span className="block truncate text-sm font-medium text-foreground">{entry.seasonRoute?.label || entry.seed || "Untitled session"}</span>
                   <span className="mt-1 block text-xs text-muted-foreground">
-                    Archived {new Date(entry.archivedAt).toLocaleString()}
+                    {entry.seasonRoute?.disposition ? `${entry.seasonRoute.disposition.replace("superseded", "previous master")} · ` : ""}Archived {new Date(entry.archivedAt).toLocaleString()}
                   </span>
                 </button>
               ))}
@@ -646,7 +674,17 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
         <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading Plot Lab…
         </div>
-      ) : !thread.session?.seed ? (
+      ) : visibleThread.session?.seasonPlanDraft || !visibleThread.session?.seed ? (
+        <SeasonPlanWorkspace
+          documentId={documentId}
+          session={visibleThread.session}
+          messages={visibleThread.messages}
+          mutating={mutating}
+          error={error}
+          readOnly={Boolean(archivedThread) || visibleThread.session?.seasonRoute?.disposition === "master"}
+          sendAction={sendAction}
+        />
+      ) : !visibleThread.session?.seed ? (
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
             <div className="mb-4 flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
@@ -753,7 +791,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
               if (purposeMap) {
                 const isCurrent = !archivedThread && thread.session?.phase === "purpose_review" && latestPurposeMessage?.id === message.id;
                 return (
-                  <div key={message.id} className="rounded-xl border border-violet-200 bg-violet-50/30 p-3 shadow-sm dark:border-violet-900/70 dark:bg-violet-950/20">
+                  <div key={message.id} className="border-y border-violet-300 bg-violet-50/20 py-4 dark:border-violet-900/70 dark:bg-violet-950/10">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <p className="text-sm font-semibold text-foreground">{message.content}</p>
@@ -812,7 +850,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
               }
               if (batch) {
                 return (
-                  <div key={message.id} className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-3 shadow-sm dark:border-indigo-900/70 dark:bg-indigo-950/20">
+                  <div key={message.id} className="border-y border-indigo-300 bg-indigo-50/20 py-4 dark:border-indigo-900/70 dark:bg-indigo-950/10">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <p className="text-sm font-semibold text-foreground">{message.content}</p>
@@ -900,7 +938,8 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
                         </div>
                       </div>
                     ) : (
-                      <div className={`group rounded-lg px-3.5 py-3 text-sm leading-6 ${isWriter ? "bg-indigo-600 text-white" : message.kind === "mutation_proposal" ? "border border-violet-300 bg-violet-50 text-violet-950 shadow-sm dark:border-violet-800 dark:bg-violet-950/30 dark:text-violet-100" : message.role === "system" ? "border border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100" : "border border-border bg-card text-foreground shadow-sm"}`}>
+                      <div className={`group px-3.5 py-3 text-sm leading-6 ${isWriter ? "ml-auto max-w-[78%] rounded-xl rounded-br-sm bg-indigo-600 text-white" : message.kind === "mutation_proposal" ? "w-full border-y border-violet-300 bg-violet-50/40 text-violet-950 dark:border-violet-800 dark:bg-violet-950/20 dark:text-violet-100" : message.role === "system" ? "w-full border-y border-border bg-muted/30 text-muted-foreground" : "max-w-[72ch] text-foreground"}`}>
+                        <p className={`mb-1 text-[11px] font-semibold uppercase tracking-wide ${isWriter ? "text-indigo-100" : message.kind === "mutation_proposal" ? "text-violet-700 dark:text-violet-300" : "text-muted-foreground"}`}>{isWriter ? "You" : message.kind === "mutation_proposal" ? "Generated proposal" : message.role === "system" ? "System" : "Levi"}</p>
                         <p className="whitespace-pre-wrap">{message.content}</p>
                         {message.kind === "mutation_proposal" ? (
                           <div className="mt-3 rounded-md border border-violet-300/80 bg-background/70 px-3 py-2 text-xs leading-5 dark:border-violet-800">
@@ -1106,7 +1145,9 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
           <div role="dialog" aria-modal="true" aria-labelledby="plot-lab-restart-title" className="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-xl">
             <h3 id="plot-lab-restart-title" className="text-base font-semibold text-foreground">Restart with Levi?</h3>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              This clears the current seed, references, interview answers, and generated work. The current session stays available as read-only history. Document tabs are not changed.
+              {thread.session
+                ? "This clears the current seed, references, interview answers, and generated work. The current session stays available as read-only history. Document tabs are not changed."
+                : "This clears the current seed, references, and any unsent feedback so you can begin again with a clean Levi workspace."}
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setRestartOpen(false)} disabled={mutating} className="min-h-10 rounded-md px-3 text-sm font-medium hover:bg-muted">Cancel</button>

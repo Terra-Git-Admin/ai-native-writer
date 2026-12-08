@@ -352,8 +352,20 @@ export const plotLabSessions = sqliteTable(
     activeJobId: text("active_job_id"),
     pendingSyncActionId: text("pending_sync_action_id"),
     failedStage: text("failed_stage", {
-      enum: ["purpose_planning", "plot_writing", "source_truth", "endpoint_exploration", "route_exploration", "specialist_planning", "creative_authoring", "holistic_qa", "targeted_repair", "connecting", "creative", "unit_creative", "continuity"],
+      enum: ["purpose_planning", "plot_writing", "source_truth", "endpoint_exploration", "route_exploration", "specialist_planning", "creative_authoring", "holistic_qa", "targeted_repair", "connecting", "creative", "unit_creative", "continuity", "season_mapping", "season_ideation", "season_arc_planning", "season_episode_writing", "season_review", "season_repair"],
     }),
+    seasonPlanDraftJson: text("season_plan_draft_json"),
+    seasonRouteDisposition: text("season_route_disposition", {
+      enum: ["draft", "candidate", "master", "superseded"],
+    }),
+    seasonRouteLabel: text("season_route_label"),
+    seasonRouteParentSessionId: text("season_route_parent_session_id"),
+    seasonRouteForkPhase: text("season_route_fork_phase", {
+      enum: ["story_spine", "story_beats", "enriched_spine", "episode_plan"],
+    }),
+    seasonRouteForkVersionId: text("season_route_fork_version_id"),
+    seasonRouteMasteredAt: integer("season_route_mastered_at", { mode: "timestamp" }),
+    seasonRouteMasteredBy: text("season_route_mastered_by").references(() => users.id),
     promptVersionsJson: text("prompt_versions_json").notNull().default("{}"),
     modelAssignmentsJson: text("model_assignments_json").notNull().default("{}"),
     trainingPackVersion: text("training_pack_version").notNull(),
@@ -370,6 +382,9 @@ export const plotLabSessions = sqliteTable(
     uniqueIndex("idx_plot_lab_sessions_active_document")
       .on(table.documentId)
       .where(sql`${table.status} = 'active'`),
+    uniqueIndex("idx_plot_lab_sessions_master_route_document")
+      .on(table.documentId)
+      .where(sql`${table.seasonRouteDisposition} = 'master'`),
     index("idx_plot_lab_sessions_document_status_updated").on(
       table.documentId,
       table.status,

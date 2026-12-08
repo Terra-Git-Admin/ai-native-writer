@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
+import type { Session } from "next-auth";
 
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -8,18 +9,20 @@ import {
   readRecorderResponse,
   recorderBaseUrl,
   recorderIds,
+  PLOT_LAB_VOICE_CONTEXT,
   STORY_VOICE_CONTEXT,
+  type WriterVoiceContext,
 } from "@/lib/voice-context/server";
+import { authorizePlotLabV2 } from "@/lib/plot-lab-v2/route-support";
 
 export const runtime = "nodejs";
 
-// Smart Mic V1 intentionally supports only the Story Summary context. Keep the
-// context value stable so future contexts can be enabled without moving saved
-// recordings to a different recorder key.
-const VALID_CONTEXTS = new Set([STORY_VOICE_CONTEXT]);
+// Keep contexts stable and separately namespaced so Story Summary and Plot Lab
+// recordings never share recorder history or take identifiers.
+const VALID_CONTEXTS = new Set<WriterVoiceContext>([STORY_VOICE_CONTEXT, PLOT_LAB_VOICE_CONTEXT]);
 
-function isValidContext(context: string): context is typeof STORY_VOICE_CONTEXT {
-  return VALID_CONTEXTS.has(context as typeof STORY_VOICE_CONTEXT);
+function isValidContext(context: string): context is WriterVoiceContext {
+  return VALID_CONTEXTS.has(context as WriterVoiceContext);
 }
 
 async function ownedDocument(id: string, userId: string) {
@@ -28,6 +31,21 @@ async function ownedDocument(id: string, userId: string) {
     columns: { id: true, title: true, ownerId: true },
   });
   return doc?.ownerId === userId ? doc : null;
+}
+
+async function authorizedDocument(
+  id: string,
+  context: WriterVoiceContext,
+  session: Session | null
+) {
+  if (!session?.user?.id) return null;
+  if (context === STORY_VOICE_CONTEXT) return ownedDocument(id, session.user.id);
+  const authorization = await authorizePlotLabV2(session, id);
+  if (!authorization.ok) return null;
+  return db.query.documents.findFirst({
+    where: eq(documents.id, id),
+    columns: { id: true, title: true, ownerId: true },
+  });
 }
 
 export async function POST(
@@ -40,8 +58,6 @@ export async function POST(
   }
 
   const { id } = await params;
-  const doc = await ownedDocument(id, session.user.id);
-  if (!doc) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const baseUrl = recorderBaseUrl();
   if (!baseUrl) {
@@ -59,7 +75,8 @@ export async function POST(
     if (body.action !== "retry_transcription" || !isValidContext(context) || !/^[A-Za-z0-9_-]{1,200}$/.test(takeId)) {
       return NextResponse.json({ error: "Invalid transcription retry." }, { status: 400 });
     }
-    const { scriptId, episodeId } = recorderIds(id);
+    if (!(await authorizedDocument(id, context, session))) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const { scriptId, episodeId } = recorderIds(id, context);
     const response = await fetch(
       `${baseUrl}/meeting-records/take/${encodeURIComponent(scriptId)}/${encodeURIComponent(episodeId)}/${encodeURIComponent(takeId)}/retry`,
       { method: "POST", headers: { email: session.user.email }, cache: "no-store" }
@@ -83,8 +100,10 @@ export async function POST(
   if (!isValidContext(context)) {
     return NextResponse.json({ error: "Invalid voice-note context." }, { status: 400 });
   }
+  const doc = await authorizedDocument(id, context, session);
+  if (!doc) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-  const { scriptId, episodeId } = recorderIds(id);
+  const { scriptId, episodeId } = recorderIds(id, context);
   const outgoing = new FormData();
   outgoing.set("audio", audio, audio.name || "writer-note.webm");
   outgoing.set("seriesTitle", doc.title || "Writer voice notes");
@@ -123,9 +142,6 @@ export async function GET(
   }
 
   const { id } = await params;
-  if (!(await ownedDocument(id, session.user.id))) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
 
   const url = new URL(request.url);
   const context = url.searchParams.get("context") ?? "";
@@ -136,6 +152,7 @@ export async function GET(
   if (!isValidContext(context) || (takeId && !/^[A-Za-z0-9_-]{1,200}$/.test(takeId))) {
     return NextResponse.json({ error: "Invalid transcription lookup." }, { status: 400 });
   }
+  if (!(await authorizedDocument(id, context, session))) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const baseUrl = recorderBaseUrl();
   if (!baseUrl) {
@@ -145,7 +162,7 @@ export async function GET(
     );
   }
 
-  const { scriptId, episodeId } = recorderIds(id);
+  const { scriptId, episodeId } = recorderIds(id, context);
   if (list === "1") {
     const response = await fetch(
       `${baseUrl}/meeting-records/takes/${encodeURIComponent(scriptId)}/${encodeURIComponent(episodeId)}`,

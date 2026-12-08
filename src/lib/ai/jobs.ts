@@ -26,7 +26,8 @@ import { nanoid } from "nanoid";
 import { streamText } from "ai";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { db, getDb } from "@/lib/db";
-import { aiJobs, predefinedBulkRuns } from "@/lib/db/schema";
+import { aiJobs, plotLabActions, plotLabSessions, predefinedBulkRuns } from "@/lib/db/schema";
+import { hydrateSeasonPlanDraft } from "@/lib/plot-lab-v2/season-plan-contracts";
 import { getAIModel } from "@/lib/ai/providers";
 import { getAction, resolveSystemPrompt } from "@/lib/ai/actions";
 import { CONTENT_PROFILE_CONTRACT_VERSION } from "@/lib/ai/content-profile";
@@ -546,7 +547,27 @@ export async function recoverOrphanJobs(): Promise<number> {
     .where(
       or(eq(aiJobs.status, "pending"), eq(aiJobs.status, "running"))
     )
-    .returning({ id: aiJobs.id });
+    .returning({ id: aiJobs.id, plotLabSessionId: aiJobs.plotLabSessionId });
+
+  for (const orphan of orphans) {
+    if (!orphan.plotLabSessionId) continue;
+    const session = await db.query.plotLabSessions.findFirst({ where: eq(plotLabSessions.id, orphan.plotLabSessionId) });
+    if (!session || session.activeJobId !== orphan.id) continue;
+    let seasonPlanDraftJson = session.seasonPlanDraftJson;
+    if (seasonPlanDraftJson) {
+      const draft = hydrateSeasonPlanDraft(JSON.parse(seasonPlanDraftJson), now.toISOString());
+      seasonPlanDraftJson = JSON.stringify({
+        ...draft,
+        status: "recoverable_error",
+        activeJobId: undefined,
+        failedStage: draft.failedStage ?? session.failedStage ?? "season_mapping",
+        failure: { stage: draft.failedStage ?? session.failedStage ?? "season_mapping", code: "INSTANCE_RESTART", message: "Levi was interrupted by an app restart. Retry this phase to continue from the approved work.", retryable: true, repairAttempted: false },
+        updatedAt: now.toISOString(),
+      });
+    }
+    await db.update(plotLabSessions).set({ activeJobId: null, phase: "recoverable_error", failedStage: session.failedStage ?? "season_mapping", seasonPlanDraftJson, revision: session.revision + 1, updatedAt: now }).where(and(eq(plotLabSessions.id, session.id), eq(plotLabSessions.activeJobId, orphan.id)));
+    await db.update(plotLabActions).set({ status: "failed", responseJson: JSON.stringify({ code: "INSTANCE_RESTART", retryable: true }), completedAt: now }).where(eq(plotLabActions.jobId, orphan.id));
+  }
 
   if (orphans.length > 0) {
     logEvent("ai_job.boot.recovered_orphans", {

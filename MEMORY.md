@@ -4,6 +4,21 @@ Decision log and session summaries. Read at every session start.
 
 ---
 
+## Session - 2026-12-08 (Levi V2 phase UX and end-to-end test handoff)
+
+- Project/worktree: `D:/codex-global/anw-plot-lab-levi-v2-execution`; branch `feat/plot-lab-levi-v2-execution`; localhost `http://localhost:3012/doc/z5d_mcSWWCok`.
+- Implemented the writer-reviewed four-phase flow: scope confirmation, compact Story spine, controlled Story Beat selection, compact Enriched spine, and inline collapsible Episode plan.
+- The pane is wider and uses a consistent message taxonomy for writer, Levi, system/status, generated proposals, and approved artifacts.
+- Spine cards now use title, summary, and three prioritized progression bullets; expand and edit share the same compact surface.
+- Approval and feedback are mutually exclusive. `Suggest changes` opens typed/voice feedback; revisions require explicit approval and preserve the approved version.
+- Story Beat selection is explicit and limited to 3-4, with replacement at capacity, progressive `View more`, prompt-first `More Story beats`, and `Add my own`.
+- Loading now replaces the entire active phase; usable drafts survive quality warnings; targeted missing-episode recovery preserves valid episodes.
+- Verification passed: focused ESLint, season-plan regression, Plot Lab V2 regression, real-AI contract regression, production build, diff check, and localhost HTTP 200.
+- Visual browser automation was unavailable. No fresh paid AI generation, commit, push, PR, merge, migration, shared write, deployment, cloud mutation, or external send occurred.
+- Canonical current handoff: `docs/plot-lab-levi-v2-current.md`; older V1 cockpit/product docs are historical.
+- Next 2026-12-08: run the full writer flow end to end on localhost, including restart, scope, all approvals/feedback, voice, beat limits, episode recovery, history, and test-session export.
+- Fresh real-AI generation remains explicitly approval-gated.
+
 ## Session — 2026-07-20 (Multi-Step Episode Pipeline — LOCAL TESTING COMPLETE, ready for staging)
 
 - **Status:** All 8 build-steps coded + local testing done end-to-end. Branch `feat/multi-step-episode-pipeline`. NOT pushed to staging yet.
@@ -632,3 +647,31 @@ Decision log and session summaries. Read at every session start.
 - Known correction: an earlier v1.1 application placed priest/extras/parents and character blocking in Locations. Prompt v1.2 prevents that routing for future analyses, but the already-applied document text was intentionally not rewritten without approval.
 - Status: LOCAL FRONTEND CHECKPOINT / BACKEND STAGING LIVE / NOT RELEASED. No frontend commit, push, PR, merge, production deploy, production database write, or migration occurred. Two disposable staging smoke records remain.
 - Next session: correct the already-applied misrouted lines with Vikas's approval; record or resume a take and verify v1.2 categorization; verify per-card approval plus latest-content append in the UI; then design durable proposal history, precise correction targeting, and stronger apply idempotency before release readiness.
+## Session - 2026-11-30 (Plot Lab spine-first planner, feedback UX, and recoverable generation)
+
+- Project/worktree: `D:/codex-global/anw-plot-lab-arc-planner`; branch `feat/plot-lab-arc-planner`; local URL `http://localhost:3011/doc/z5d_mcSWWCok`. Work remains uncommitted, unpushed, undeployed, and unapplied to any shared database.
+- Built the spine-first full-story flow: writer guidance -> provisional story spine -> Story beats -> interim Story Beat Map -> enriched story spine -> episode plots. Writer-facing “ingredients” were renamed Story beats, and every beat carries a multi-movement introduction/development/turn/payoff journey.
+- Feedback UX now keeps the target explicit. Thumb-down feedback names the exact item in the composer; targeted generation shows local busy copy; regenerated Story beats require `Use this take`, `Keep original`, or `Refine again`; accepted/rejected variants are recorded in durable feedback events. “From your story” movements are protected from AI regeneration while their summaries remain directly editable.
+- Enriched arc cards expose which selected Story beats they carry, and the Story Beat Map gives the writer an interim review before arc generation. Start guidance is required for both direct and guided modes.
+- RCA from test-session export `39f97655-7c20-4f30-984a-9b36c2ef16f1`: seven selected beats were present in the generated arc/thread data but invisible in the UI; a repair call changed writer-approved beat IDs; one incomplete episode response caused an all-or-nothing arc failure; valid episodes were checkpointed but raw invalid output was discarded too early.
+- Reliability decision: 32-35 episodes is a creative target, not a hard limit. Arc lengths may be unequal and the season may go above or below the target when justified. The application owns approved IDs, numbering, checkpointing, and recovery; Levi owns creative content.
+- Episode generation now saves valid episodes independently, continues other arcs, automatically retries only missing episode slots once, and exposes any remaining missing episode numbers without turning the whole workflow into a hard failure. Writers can retry only missing episodes; completed episodes remain safe; saving is blocked until gaps are resolved.
+- Prompt suite advanced to v3.1 with the dated changelog and flexible-count/targeted-repair contract. Selected Story beat IDs are restored from server-owned state instead of trusting repair output.
+- Test-session client events now persist through page refreshes in session storage, improving exported debugging evidence.
+- Verification passed: focused Plot Lab season-plan regression, Plot Lab V2 state-machine regression, TypeScript, focused ESLint, production build, `git diff --check` except the existing journal CRLF notice, and localhost HTTP 200. Chrome visual automation could not run because browser control was unavailable/not approved.
+- Not tested: no fresh paid Gemini generation was initiated, so real-AI quality, partial-response salvage, targeted missing-episode repair, and the complete writer click-through remain unverified.
+- Tomorrow: start from the Prince document on localhost; restart a clean Plot Lab session; test required guidance, protected story-grounded spine edit, Beat Map, variant accept/keep/refine, visible beat integration in enriched arcs, flexible season length, and episode-level recovery. Export the full test-session JSON. After successful dogfood, audit the diff and prepare release readiness; commit, push, PR, migration, and deployment require separate current-message approval.
+
+## Session - 2026-12-01 (Plot Lab dogfood feedback and full-season planner fixes)
+
+- Project/worktree: `D:/codex-global/anw-plot-lab-arc-planner`; branch `feat/plot-lab-arc-planner`; local URL `http://localhost:3011/doc/z5d_mcSWWCok`. Work remains local, uncommitted, unpushed, undeployed, and unapplied to any shared database.
+- Reviewed the Prince full-season dogfood and exported session `C:/Users/vikas/Downloads/plot-lab-test-session-7490dbd5-2026-12-01T13-41-23-491Z.json`. The export showed 19 rating clicks but only 15 persisted ratings: four extra thumbs-up attempts were rejected after the seven-beat ceiling, seven thumbs-down actions only prefilled the distant composer, and no targeted follow-up job was created.
+- Fixed story-grounded movements so the writer can directly edit title, dramatic purpose, change, central question, and irreversible turn while the existing episode range remains protected.
+- Replaced the detached thumbs-down flow with an inline editor inside the affected spine, beat, arc, or episode card. Submitted feedback is stored against the exact artifact and creates the appropriate variant or revision preview; the whole-story composer remains available for broader discussion.
+- Made the seven-beat limit explicit: further thumbs-up controls are disabled when the shortlist is full, and the UI warns when a core lens has no selected beat. This prevents silent click loss but does not retroactively restore the four rejected selections from the old session.
+- Added `Copy all episodes`, clarified that approving arcs also generates episode plots, and made revision previews explicit that nothing changes until the writer approves the rewrite.
+- Closed the lineage gap: exports now include generated input/output artifact references; selected Story beats must map to their introduced/developed/payoff arcs; episode beat IDs are restricted to the assigned arc; and lineage/mapping critic findings trigger deterministic repair instead of remaining advisory.
+- Confirmed motif overuse in the dogfood: blacksmith/forge/anvil/steel imagery appeared across all four lenses and nine of 26 episodes. Prompt suite advanced to v3.2 with cross-lens motif-family auditing, correct beat-lineage requirements, and episode-level variation in setting, social situation, pressure tactic, and competence use.
+- Verification passed: TypeScript, focused ESLint, season-plan regression, Plot Lab V2 state-machine regression, production build, `git diff --check` except the existing journal CRLF notice, and localhost HTTP 200. Browser automation was unavailable, so the final visual click-through was not completed.
+- Not tested: no new paid AI generation, fresh Prince end-to-end run, partial-response recovery, migration, shared database write, commit, push, PR, merge, or deployment occurred.
+- Next: visually dogfood the repaired flow on localhost without generating first; then, with explicit approval, run a clean Prince generation through and beyond monetization, verify inline feedback, shortlist balancing, arc-to-episode lineage, Copy All, motif diversity, and export data. After that, prepare release readiness; all release and paid-AI actions remain separately confirmation-gated.

@@ -4,6 +4,20 @@ Failed approaches and what worked instead. Check before trying similar approache
 
 ---
 
+## 2026-12-08 - Unbounded Story Beat selection made a later phase look like a generation failure
+
+- **What failed:** The writer could shortlist more beats than the enriched-spine contract could reliably absorb. Continuing then failed repeatedly with an incomplete major-arc map, leaving the writer stuck even though the selected beats and prior spine were valid.
+- **Root cause:** The UI presented shortlisting as open-ended while the generation contract implicitly expected a smaller set. Validation treated an incomplete creative mapping as a phase-level hard failure instead of preserving a usable draft with review notes.
+- **What worked:** Make the selection contract explicit and enforce it before generation: choose 3-4, recommend 3, replace an existing selection at capacity, and keep the continue action disabled with an explanatory count below the minimum. Preserve structurally usable generation with warnings and retain valid partial episode output for targeted recovery.
+- **Note for next time:** Every generative phase must expose the input cardinality it can safely consume. Validate that boundary in both UI and service code, and never let an avoidable selection state become an expensive downstream failure.
+
+## 2026-12-01 - Full-season feedback, selection, and lineage looked interactive but lost intent
+
+- **What failed:** In the Prince dogfood, thumbs-down opened a distant global composer without durably attaching the explanation to the episode; four thumbs-up clicks were rejected after the seven-beat ceiling without a clear guard; generated episodes looked disconnected from approved arcs because exported output artifact references were empty; and forge/blacksmith imagery repeated across every lens and nine of 26 episodes.
+- **Root cause:** Rating, explanation, and revision were separate UI events instead of one targeted feedback contract. The client allowed an invalid eighth selection and relied on a later server rejection. Generation lineage was stored in content fields but not exported or enforced at the arc/episode boundary. Motif diversity lived only as general prompt guidance, so repeated profession/prop imagery passed curation and review.
+- **What worked:** Put negative feedback inside the affected card and persist it only with its explicit target; disable invalid selections before the click and explain the lens imbalance; derive export lineage from jobs and final artifacts; validate selected-beat journeys against arc IDs; escalate mapping findings to repair-required; and audit motif families across lenses plus episode staging in prompt v3.2.
+- **Note for next time:** Interaction affordances must match the state-machine contract. If an action cannot succeed, disable it with a reason. Treat artifact lineage and cross-card diversity as validated product data, not merely prose-quality suggestions.
+
 ## 2026-09-25 - Pitch Lab page wrapper cleanup gotcha
 
 - **What failed:** `apply_patch` failed twice when trying to delete `src/app/pitch-lab/page.tsx` outright during the AI Studio migration.
@@ -60,4 +74,10 @@ Failed approaches and what worked instead. Check before trying similar approache
 - **Root cause:** The v1.1 prompt over-weighted the surrounding place description instead of identifying each clause's semantic subject.
 - **What worked:** Prompt v1.2 requires clause splitting and a subject audit: physical places/properties route to Locations; human entities, casting, occupancy, blocking, and actions route to Characters even when mentioned inside a location description.
 - **Note for next time:** Test mixed-entity utterances, not only single-topic fixtures. Classification should answer what the subject is before deciding which tab receives it.
+## 2026-11-30 - Full-season generation rejected usable partial work
+
+- **What failed:** A guided Prince run generated the spine, selected Story beats, enriched arcs, and 20 episode plots, but the UI paused twice. Arc repair failed after Gemini changed writer-approved beat IDs. Episode generation failed when one arc response omitted at least one episode, even though three other arcs completed successfully.
+- **Root cause:** Writer-approved selections were treated as model-authored fields that had to be reproduced exactly, and episode validation was all-or-nothing at the arc level. Invalid output was rejected before its usable episodes and exact missing slots could be retained for targeted repair. The UI also hid arc `ideaIds` and thread plans, making successful beat integration look absent.
+- **What worked:** Keep approved IDs in server-owned state; validate and checkpoint episodes independently; continue parallel arc work; retry only missing episode numbers; show unresolved gaps without a workflow-level hard failure; expose Beat-to-spine and Beat-to-arc integration in the UI.
+- **Note for next time:** Model output should provide creative content, not authoritative workflow identity or completeness bookkeeping. Preserve partial structured output and distinguish “usable with gaps” from “unusable.”
 
