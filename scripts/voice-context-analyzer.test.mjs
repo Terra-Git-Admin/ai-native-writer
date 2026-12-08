@@ -82,6 +82,7 @@ const smartMicSource = readFileSync(new URL("../src/components/voice/SmartMicNot
 const intakeRouteSource = readFileSync(new URL("../src/app/api/documents/[id]/voice-intakes/route.ts", import.meta.url), "utf8");
 const analyzeRouteSource = readFileSync(new URL("../src/app/api/documents/[id]/voice-intakes/analyze/route.ts", import.meta.url), "utf8");
 const applyRouteSource = readFileSync(new URL("../src/app/api/documents/[id]/voice-intakes/apply/route.ts", import.meta.url), "utf8");
+const voiceServerSource = readFileSync(new URL("../src/lib/voice-context/server.ts", import.meta.url), "utf8");
 assert.match(smartMicSource, /label: "Story Summary"/);
 assert.doesNotMatch(smartMicSource, /label: "Plots"/);
 assert.doesNotMatch(smartMicSource, /label: "Predefined"/);
@@ -105,6 +106,11 @@ assert.match(intakeRouteSource, /authorizePlotLabV2/);
 assert.match(intakeRouteSource, /recorderIds\(id, context\)/);
 assert.match(intakeRouteSource, /download === "audio"/);
 assert.match(intakeRouteSource, /audio === "1"/);
+assert.match(
+  voiceServerSource,
+  /return configured \|\| LOCAL_STAGING_RECORDER/,
+  "Smart Mic must retain its known recorder fallback when runtime env loading drifts",
+);
 assert.match(analyzeRouteSource, /Smart Mic V1 requires a saved Story Summary recording/);
 assert.match(applyRouteSource, /getDb\(\)\.transaction/);
 assert.match(applyRouteSource, /voiceIntakeApplyReceipts/);
