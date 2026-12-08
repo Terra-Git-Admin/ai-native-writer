@@ -5,12 +5,23 @@ Status: Canonical local implementation contract; implemented and automated-check
 
 ## Current Local Handoff
 
-- Worktree: `D:/codex-global/anw-plot-lab-levi-v2-execution`
-- Branch: `feat/plot-lab-levi-v2-execution`
+- Worktree: `D:/codex-global/anw-plot-lab-prompt-quality`
+- Branch: `feat/plot-lab-character-driven-episodes`
 - Local URL: `http://localhost:3012`
 - Test document: `http://localhost:3012/doc/z5d_mcSWWCok`
-- Release state: local only; uncommitted, unpushed, undeployed, and unapplied to any shared database
+- Release path: feature branch to PR to `main`; merge triggers the production VM webhook for `writer.plotpix.ai`
 - AI test state: no fresh paid generation was run during this pass
+
+## Episode Quality Generation Contract (Prompt Suite v4.0)
+
+- Quality is created in the mapper, Story-beat, arc-planning, and episode-writing prompts. Review is advisory: it may add warnings, but it does not discard usable output or trigger an automatic creative rewrite.
+- The mapper preserves an existing, story-usable personal anchor for each key character. It must not invent a replacement when the source already provides one. When no usable anchor exists, it may create one cautious, grounded anchor.
+- Story beats use an approved character anchor only when it changes the story by pulling characters closer, pushing them apart, or advancing the plot. Anchors are not standalone hobby or personality beats.
+- A new named story-bearing character must originate in a selected Story beat, enter with an immediate effect, recur, and receive a payoff or exit. Incidental utility roles remain unnamed.
+- Each episode plot targets roughly 120-200 words and 2-4 playable scene movements. It shows locations, entrances, actions, obstacles, reactions, and concrete interaction instead of summarizing development abstractly.
+- Each episode carries one dominant purpose and at most one supporting development so the episode is neither empty nor overloaded.
+- Every non-finale episode ends on a concrete event already in motion; the next episode resolves that exact event. The finale closes the season instead of manufacturing another cliffhanger.
+- Saved schema-v3 sessions and their stored Story-beat phase versions hydrate into schema v4 without losing approved work, selections, or history.
 
 ## Product Outcome
 

@@ -3,6 +3,7 @@ import { generateText, jsonSchema, Output, type LanguageModel } from "ai";
 import { getProviderApiKey } from "@/lib/ai/providers";
 import type {
   SeasonArc,
+  SeasonCharacterThread,
   SeasonEpisodePlot,
   SeasonIdeaLens,
   SeasonIdeaPage,
@@ -42,6 +43,7 @@ export interface SeasonArcPlanResult {
   selectedIdeaIds: string[];
   arcs: SeasonArc[];
   threadPlan: SeasonThreadPlan[];
+  characterThreads: SeasonCharacterThread[];
 }
 
 export interface SeasonArcCritique { valid: boolean; findings: string[] }
@@ -60,10 +62,37 @@ export interface SeasonReviewResult {
 
 const stringArray = { type: "array" as const, items: { type: "string" as const } };
 
+const characterAnchorSchema = {
+  type: "object" as const,
+  additionalProperties: false,
+  required: ["character", "role", "anchor", "dramaticMeaning", "sourceEvidence", "origin"],
+  properties: {
+    character: { type: "string" as const },
+    role: { type: "string" as const, enum: ["protagonist", "primary_counterpart", "key_supporting"] },
+    anchor: { type: "string" as const },
+    dramaticMeaning: { type: "string" as const },
+    sourceEvidence: { type: "string" as const },
+    origin: { type: "string" as const, enum: ["source", "invented"] },
+  },
+};
+
+const characterAnchorUseSchema = {
+  type: "object" as const,
+  additionalProperties: false,
+  required: ["character", "anchor", "function", "movementIds", "effect"],
+  properties: {
+    character: { type: "string" as const },
+    anchor: { type: "string" as const },
+    function: { type: "string" as const, enum: ["pull_closer", "push_apart", "advance_plot"] },
+    movementIds: stringArray,
+    effect: { type: "string" as const },
+  },
+};
+
 const storyStateSchema = {
     type: "object" as const,
     additionalProperties: false,
-    required: ["audiencePromise", "protagonistPursuit", "relationshipState", "oppositionState", "openPromises", "roleCapabilities", "recentPressurePatterns", "canonFacts", "groundedInferences"],
+    required: ["audiencePromise", "protagonistPursuit", "relationshipState", "oppositionState", "openPromises", "roleCapabilities", "recentPressurePatterns", "canonFacts", "groundedInferences", "characterAnchors"],
     properties: {
       audiencePromise: { type: "string" as const },
       protagonistPursuit: { type: "string" as const },
@@ -74,6 +103,7 @@ const storyStateSchema = {
       recentPressurePatterns: stringArray,
       canonFacts: stringArray,
       groundedInferences: stringArray,
+      characterAnchors: { type: "array" as const, minItems: 2, maxItems: 3, items: characterAnchorSchema },
     },
 };
 
@@ -117,7 +147,7 @@ const spineJourneySchema = {
 const ideaSchema = {
   type: "object" as const,
   additionalProperties: false,
-  required: ["id", "title", "promise", "characters", "canonBridge", "exampleEscalation", "possiblePayoff", "episodeReach", "origin", "boldness", "spineJourney", "whyItWorks", "watchout"],
+  required: ["id", "title", "promise", "characters", "canonBridge", "exampleEscalation", "possiblePayoff", "episodeReach", "origin", "boldness", "spineJourney", "characterAnchorUses", "whyItWorks", "watchout"],
   properties: {
     id: { type: "string" as const },
     title: { type: "string" as const },
@@ -130,6 +160,7 @@ const ideaSchema = {
     origin: { type: "string" as const, enum: ["story", "role", "world", "film_mechanic"] },
     boldness: { type: "string" as const, enum: ["grounded", "expanded", "bold"] },
     spineJourney: spineJourneySchema,
+    characterAnchorUses: { type: "array" as const, maxItems: 3, items: characterAnchorUseSchema },
     whyItWorks: { type: "string" as const },
     watchout: { type: "string" as const },
   },
@@ -166,10 +197,11 @@ const arcPlanOutput = Output.object({
     selectedIdeaIds: string[];
     arcs: Array<Omit<SeasonArc, "writerGuidance">>;
     threadPlan: SeasonThreadPlan[];
+    characterThreads: SeasonCharacterThread[];
   }>({
     type: "object",
     additionalProperties: false,
-    required: ["seasonPromise", "endingEpisode", "selectedIdeaIds", "arcs", "threadPlan"],
+    required: ["seasonPromise", "endingEpisode", "selectedIdeaIds", "arcs", "threadPlan", "characterThreads"],
     properties: {
       seasonPromise: { type: "string" },
       endingEpisode: { type: "integer", minimum: 20, maximum: 60 },
@@ -189,6 +221,17 @@ const arcPlanOutput = Output.object({
         },
       },
       threadPlan: { type: "array", maxItems: MAX_SELECTED_STORY_BEATS, items: { type: "object", additionalProperties: false, required: ["ideaId", "introducedArcId", "developedArcIds", "payoffArcId", "resolution"], properties: { ideaId: { type: "string" }, introducedArcId: { type: "string" }, developedArcIds: stringArray, payoffArcId: { type: "string" }, resolution: { type: "string" } } } },
+      characterThreads: {
+        type: "array",
+        items: {
+          type: "object", additionalProperties: false,
+          required: ["character", "linkedIdeaId", "introductionEpisode", "immediateEffect", "returnEpisodes", "payoffOrExit"],
+          properties: {
+            character: { type: "string" }, linkedIdeaId: { type: "string" }, introductionEpisode: { type: "integer" },
+            immediateEffect: { type: "string" }, returnEpisodes: { type: "array", minItems: 1, items: { type: "integer" } }, payoffOrExit: { type: "string" },
+          },
+        },
+      },
     },
   }),
 });
@@ -283,6 +326,7 @@ export async function previewSpineRevision(input: { source: SeasonPlanSourcePack
 function withValidSpineJourney(idea: SeasonStoryIdea, spine: SeasonSpineMovement[]): SeasonStoryIdea {
   const valid = new Set(spine.map((movement) => movement.id));
   const filter = (ids: string[] | undefined) => [...new Set((ids ?? []).filter((id) => valid.has(id)))];
+  const characterAnchorUses = (idea.characterAnchorUses ?? []).map((use) => ({ ...use, movementIds: filter(use.movementIds) }));
   const spineJourney = {
     introducedMovementIds: filter(idea.spineJourney?.introducedMovementIds),
     developedMovementIds: filter(idea.spineJourney?.developedMovementIds),
@@ -291,10 +335,11 @@ function withValidSpineJourney(idea: SeasonStoryIdea, spine: SeasonSpineMovement
     aftermathMovementIds: filter(idea.spineJourney?.aftermathMovementIds),
   };
   const touched = new Set(Object.values(spineJourney).flat());
-  if (spineJourney.introducedMovementIds.length && spineJourney.payoffMovementIds.length && touched.size >= Math.min(2, spine.length)) return { ...idea, spineJourney };
+  if (spineJourney.introducedMovementIds.length && spineJourney.payoffMovementIds.length && touched.size >= Math.min(2, spine.length)) return { ...idea, spineJourney, characterAnchorUses };
   const ids = spine.map((movement) => movement.id);
   return {
     ...idea,
+    characterAnchorUses,
     spineJourney: {
       introducedMovementIds: ids[0] ? [ids[0]] : [],
       developedMovementIds: ids.slice(1, -1),
@@ -435,7 +480,8 @@ export function validateArcPlan(input: { result: SeasonArcPlanResult; nextEpisod
       else if (!arc.ideaIds.includes(ideaId)) warnings.push(`Selected Story beat ${ideaId} is not visibly carried by arc ${arcId}.`);
     }
   }
-  return { result: { ...result, endingEpisode: normalizedEnding, selectedIdeaIds, arcs, threadPlan }, warnings: [...new Set(warnings)], blockingFindings: [...new Set(blockingFindings)] };
+  const characterThreads = (result.characterThreads ?? []).filter((thread) => selectedIdeaIds.includes(thread.linkedIdeaId));
+  return { result: { ...result, endingEpisode: normalizedEnding, selectedIdeaIds, arcs, threadPlan, characterThreads }, warnings: [...new Set(warnings)], blockingFindings: [...new Set(blockingFindings)] };
 }
 
 export async function planSeasonArcs(input: {
@@ -481,6 +527,7 @@ export async function writeSeasonArcEpisodes(input: {
   guidance: string;
   model: SeasonPlanGemini;
   existingEpisodes?: SeasonEpisodePlot[];
+  characterThreads?: SeasonCharacterThread[];
   revisionInstruction?: string;
   requestedEpisodeNumbers?: number[];
 }): Promise<{ episodes: SeasonEpisodePlot[]; missingEpisodeNumbers: number[] }> {
@@ -492,6 +539,7 @@ export async function writeSeasonArcEpisodes(input: {
     bindingWriterGuidance: input.guidance,
     immutableHistoryEnding: input.source.latestPlottedEpisode ?? 1,
     existingEpisodePlan: input.existingEpisodes ?? [],
+    characterThreads: input.characterThreads ?? [],
     revisionInstruction: input.revisionInstruction ?? "",
     requestedEpisodeNumbers: input.requestedEpisodeNumbers ?? [],
   }, episodesOutput);
@@ -518,6 +566,7 @@ export async function reviewSeasonPlan(input: {
   storyState: SeasonStoryState;
   ideas: SeasonStoryIdea[];
   arcs: SeasonArc[];
+  characterThreads?: SeasonCharacterThread[];
   episodes: SeasonEpisodePlot[];
   model: SeasonPlanGemini;
   kind: "continuity" | "creative";
@@ -525,7 +574,7 @@ export async function reviewSeasonPlan(input: {
   return call(
     input.model.model,
     input.kind === "continuity" ? SEASON_CONTINUITY_REVIEW_PROMPT : SEASON_CREATIVE_REVIEW_PROMPT,
-    { storyState: input.storyState, ideas: input.ideas.filter((idea) => idea.preference === "up"), arcs: input.arcs, episodes: input.episodes },
+    { storyState: input.storyState, ideas: input.ideas.filter((idea) => idea.preference === "up"), arcs: input.arcs, characterThreads: input.characterThreads ?? [], episodes: input.episodes },
     reviewOutput
   );
 }

@@ -14,7 +14,31 @@ export type SeasonPlanStatus = "idle" | "generating_spine" | "spine_ready" | "ge
 
 export interface SeasonPlanSourceSection { key: string; label: string; hash: string; characters: number }
 export interface SeasonPlanSourceReceipt { capturedAt: string; sourceHash: string; latestPlottedEpisode?: number; latestScriptedEpisode?: number; sections: SeasonPlanSourceSection[] }
-export interface SeasonStoryState { audiencePromise: string; protagonistPursuit: string; relationshipState: string; oppositionState: string; openPromises: string[]; roleCapabilities: string[]; recentPressurePatterns: string[]; canonFacts: string[]; groundedInferences: string[] }
+export type SeasonCharacterAnchorOrigin = "source" | "invented";
+export type SeasonCharacterAnchorFunction = "pull_closer" | "push_apart" | "advance_plot";
+
+export interface SeasonCharacterAnchor {
+  character: string;
+  role: "protagonist" | "primary_counterpart" | "key_supporting";
+  anchor: string;
+  dramaticMeaning: string;
+  sourceEvidence: string;
+  origin: SeasonCharacterAnchorOrigin;
+}
+
+export interface SeasonCharacterAnchorUse {
+  character: string;
+  anchor: string;
+  function: SeasonCharacterAnchorFunction;
+  movementIds: string[];
+  effect: string;
+}
+
+export interface SeasonStoryState {
+  audiencePromise: string; protagonistPursuit: string; relationshipState: string; oppositionState: string;
+  openPromises: string[]; roleCapabilities: string[]; recentPressurePatterns: string[]; canonFacts: string[]; groundedInferences: string[];
+  characterAnchors: SeasonCharacterAnchor[];
+}
 
 export interface SeasonSpineMovement {
   id: string; order: number; title: string; dramaticPurpose: string; whatChanges: string; dramaticQuestion: string; irreversibleTurn: string;
@@ -30,6 +54,7 @@ export interface SeasonStoryIdea {
   id: string; title: string; promise: string; characters: string[]; canonBridge: string; exampleEscalation: string; possiblePayoff: string; episodeReach: string;
   origin: SeasonStoryIdeaOrigin; boldness: "grounded" | "expanded" | "bold";
   spineJourney?: SeasonBeatJourney;
+  characterAnchorUses: SeasonCharacterAnchorUse[];
   /** Legacy v1 compatibility. v2 derives this from preference === "up". */
   selected?: boolean;
   preference: SeasonPlanRating; feedback?: string; whyItWorks: string; watchout: string;
@@ -38,6 +63,14 @@ export interface SeasonStoryIdea {
 
 export interface SeasonIdeaPage { id: string; title: string; lens: SeasonIdeaLens; instruction?: string; ideas: SeasonStoryIdea[]; generatedAt: string }
 export interface SeasonThreadPlan { ideaId: string; introducedArcId: string; developedArcIds: string[]; payoffArcId: string; resolution: string }
+export interface SeasonCharacterThread {
+  character: string;
+  linkedIdeaId: string;
+  introductionEpisode: number;
+  immediateEffect: string;
+  returnEpisodes: number[];
+  payoffOrExit: string;
+}
 
 export interface SeasonArc {
   id: string; order: number; title: string; startEpisode: number; endEpisode: number; status?: "completed" | "current" | "planned";
@@ -87,8 +120,8 @@ export interface SeasonRouteProjection {
 }
 
 export interface PlotLabSeasonPlanDraft {
-  schemaVersion: 3; mode: SeasonPlanMode; status: SeasonPlanStatus; guidance: string; storyState?: SeasonStoryState;
-  spine: SeasonSpineMovement[]; ideaPages: SeasonIdeaPage[]; ideas: SeasonStoryIdea[]; arcs: SeasonArc[]; threadPlan: SeasonThreadPlan[]; episodes: SeasonEpisodePlot[]; episodeGenerationIssues: SeasonEpisodeGenerationIssue[]; feedbackEvents: SeasonPlanFeedbackEvent[];
+  schemaVersion: 4; mode: SeasonPlanMode; status: SeasonPlanStatus; guidance: string; storyState?: SeasonStoryState;
+  spine: SeasonSpineMovement[]; ideaPages: SeasonIdeaPage[]; ideas: SeasonStoryIdea[]; arcs: SeasonArc[]; threadPlan: SeasonThreadPlan[]; characterThreads: SeasonCharacterThread[]; episodes: SeasonEpisodePlot[]; episodeGenerationIssues: SeasonEpisodeGenerationIssue[]; feedbackEvents: SeasonPlanFeedbackEvent[];
   sessionRating?: SeasonPlanRating; sessionFeedback?: string; startEpisode?: number; endingEpisode?: number; recommendedEndingEpisode?: number; seasonPromise?: string;
   sourceReceipt?: SeasonPlanSourceReceipt; conflicts: SeasonPlanConflict[]; spineRevisionPreview?: SeasonSpineRevisionPreview; revisionPreview?: SeasonPlanRevisionPreview; warnings: string[]; failure?: SeasonPlanFailure;
   activePhase: SeasonPlanPhase; phaseVersions: SeasonPhaseVersion[]; routeProjection: SeasonRouteProjection;
@@ -108,21 +141,33 @@ export function storyBeatSelectionMessage(count: number): string {
 }
 
 export function createEmptySeasonPlanDraft(mode: SeasonPlanMode = "guided", now = new Date().toISOString()): PlotLabSeasonPlanDraft {
-  return { schemaVersion: 3, mode, status: "idle", guidance: "", spine: [], ideaPages: [], ideas: [], arcs: [], threadPlan: [], episodes: [], episodeGenerationIssues: [], feedbackEvents: [], conflicts: [], warnings: [], activePhase: "story_spine", phaseVersions: [], routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} }, version: 0, updatedAt: now };
+  return { schemaVersion: 4, mode, status: "idle", guidance: "", spine: [], ideaPages: [], ideas: [], arcs: [], threadPlan: [], characterThreads: [], episodes: [], episodeGenerationIssues: [], feedbackEvents: [], conflicts: [], warnings: [], activePhase: "story_spine", phaseVersions: [], routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} }, version: 0, updatedAt: now };
 }
 
 /** Hydrates local v1 sessions without making the writer restart or lose selections. */
 export function hydrateSeasonPlanDraft(value: unknown, now = new Date().toISOString()): PlotLabSeasonPlanDraft {
   const raw = value && typeof value === "object" ? value as Record<string, unknown> : {};
-  if (raw.schemaVersion === 3) {
+  if (raw.schemaVersion === 3 || raw.schemaVersion === 4) {
     const draft = raw as unknown as PlotLabSeasonPlanDraft;
-    return { ...draft, warnings: [...new Set(draft.warnings ?? [])], spine: draft.spine ?? [], ideaPages: draft.ideaPages ?? [], ideas: draft.ideas ?? [], threadPlan: draft.threadPlan ?? [], episodeGenerationIssues: draft.episodeGenerationIssues ?? [], feedbackEvents: draft.feedbackEvents ?? [], phaseVersions: draft.phaseVersions ?? [], routeProjection: draft.routeProjection ?? { managedPlotSectionUids: [], managedPlotSectionHashes: {} } };
+    const characterAnchors = draft.storyState?.characterAnchors ?? [];
+    const ideas = (draft.ideas ?? []).map((idea) => ({ ...idea, characterAnchorUses: idea.characterAnchorUses ?? [] }));
+    const ideaById = new Map(ideas.map((idea) => [idea.id, idea]));
+    const ideaPages = (draft.ideaPages ?? []).map((page) => ({ ...page, ideas: page.ideas.map((idea) => ideaById.get(idea.id) ?? { ...idea, characterAnchorUses: idea.characterAnchorUses ?? [] }) }));
+    return {
+      ...draft,
+      schemaVersion: 4,
+      migratedFromSchemaVersion: raw.schemaVersion === 3 ? 3 : draft.migratedFromSchemaVersion,
+      storyState: draft.storyState ? { ...draft.storyState, characterAnchors } : undefined,
+      warnings: [...new Set(draft.warnings ?? [])], spine: draft.spine ?? [], ideaPages, ideas,
+      threadPlan: draft.threadPlan ?? [], characterThreads: draft.characterThreads ?? [], episodeGenerationIssues: draft.episodeGenerationIssues ?? [],
+      feedbackEvents: draft.feedbackEvents ?? [], phaseVersions: draft.phaseVersions ?? [], routeProjection: draft.routeProjection ?? { managedPlotSectionUids: [], managedPlotSectionHashes: {} },
+    };
   }
   const legacyIdeas = Array.isArray(raw.ideas) ? raw.ideas as Array<Record<string, unknown>> : [];
   const ideas: SeasonStoryIdea[] = legacyIdeas.map((idea, index) => ({
     ...(idea as unknown as Omit<SeasonStoryIdea, "preference" | "whyItWorks" | "watchout" | "artifactVersion">),
     id: String(idea.id ?? `legacy-${index + 1}`), preference: idea.selected === true ? "up" : "neutral", selected: idea.selected === true,
-    whyItWorks: String(idea.canonBridge ?? idea.promise ?? "Grounded in the existing story."), watchout: "Check that this develops across several episodes instead of repeating.", artifactVersion: 1,
+    characterAnchorUses: [], whyItWorks: String(idea.canonBridge ?? idea.promise ?? "Grounded in the existing story."), watchout: "Check that this develops across several episodes instead of repeating.", artifactVersion: 1,
   }));
   const legacyArcs = Array.isArray(raw.arcs) ? raw.arcs as Array<Record<string, unknown>> : [];
   const arcs: SeasonArc[] = legacyArcs.map((arc, index) => ({
@@ -135,9 +180,9 @@ export function hydrateSeasonPlanDraft(value: unknown, now = new Date().toISOStr
   }));
   const episodes = (Array.isArray(raw.episodes) ? raw.episodes as SeasonEpisodePlot[] : []).map((episode) => ({ ...episode, artifactVersion: episode.artifactVersion ?? 1 }));
   const mode: SeasonPlanMode = raw.mode === "direct" ? "direct" : "guided";
-  return { ...createEmptySeasonPlanDraft(mode, now), ...(raw as Partial<PlotLabSeasonPlanDraft>), schemaVersion: 3, migratedFromSchemaVersion: Number(raw.schemaVersion ?? 1), mode,
+  return { ...createEmptySeasonPlanDraft(mode, now), ...(raw as Partial<PlotLabSeasonPlanDraft>), schemaVersion: 4, migratedFromSchemaVersion: Number(raw.schemaVersion ?? 1), mode,
     ideaPages: ideas.length ? [{ id: "legacy-ideas", title: "Earlier ideas", lens: "legacy", ideas, generatedAt: String(raw.updatedAt ?? now) }] : [],
-    ideas, arcs, episodes, threadPlan: [], feedbackEvents: [], phaseVersions: [], routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} }, warnings: [...new Set(Array.isArray(raw.warnings) ? raw.warnings.map(String) : [])], updatedAt: String(raw.updatedAt ?? now) };
+    ideas, arcs, episodes, threadPlan: [], characterThreads: [], feedbackEvents: [], phaseVersions: [], routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} }, warnings: [...new Set(Array.isArray(raw.warnings) ? raw.warnings.map(String) : [])], updatedAt: String(raw.updatedAt ?? now) };
 }
 
 export type PlotLabSeasonPlanAction =

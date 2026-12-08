@@ -5,6 +5,7 @@ import {
   MIN_SELECTED_STORY_BEATS,
   TARGET_SELECTED_STORY_BEATS,
   createEmptySeasonPlanDraft,
+  hydrateSeasonPlanDraft,
   isSeasonPlanAction,
   storyBeatSelectionMessage,
 } from "../src/lib/plot-lab-v2/season-plan-contracts.ts";
@@ -44,7 +45,7 @@ const [
 const draft = createEmptySeasonPlanDraft("guided", "2026-11-30T00:00:00.000Z");
 assert.equal(draft.mode, "guided");
 assert.equal(draft.status, "idle");
-assert.equal(draft.schemaVersion, 3);
+assert.equal(draft.schemaVersion, 4);
 assert.equal(draft.activePhase, "story_spine");
 assert.deepEqual(draft.phaseVersions, []);
 assert.deepEqual(draft.routeProjection, {
@@ -53,8 +54,22 @@ assert.deepEqual(draft.routeProjection, {
 });
 assert.deepEqual(draft.ideaPages, []);
 assert.deepEqual(draft.spine, []);
+assert.deepEqual(draft.characterThreads, []);
 assert.deepEqual(draft.episodeGenerationIssues, []);
 assert.deepEqual(draft.feedbackEvents, []);
+const v3Idea = { id: "v3-idea", title: "Saved beat" };
+const hydratedV3 = hydrateSeasonPlanDraft({
+  ...draft,
+  schemaVersion: 3,
+  characterThreads: undefined,
+  ideas: [v3Idea],
+  ideaPages: [{ id: "v3-page", title: "Saved beats", lens: "roles", ideas: [v3Idea], generatedAt: draft.updatedAt }],
+});
+assert.equal(hydratedV3.schemaVersion, 4);
+assert.equal(hydratedV3.migratedFromSchemaVersion, 3);
+assert.deepEqual(hydratedV3.characterThreads, []);
+assert.deepEqual(hydratedV3.ideas[0].characterAnchorUses, []);
+assert.deepEqual(hydratedV3.ideaPages[0].ideas[0].characterAnchorUses, []);
 assert.equal(isSeasonPlanAction({ kind: "approve_story_arcs" }), true);
 assert.equal(isSeasonPlanAction({ kind: "approve_story_spine" }), true);
 assert.equal(
@@ -107,6 +122,9 @@ assert.match(
   ai,
   /threadPlan:\s*\{ type: "array", maxItems:\s*MAX_SELECTED_STORY_BEATS/,
 );
+assert.match(ai, /characterAnchors/);
+assert.match(ai, /characterAnchorUses/);
+assert.match(ai, /characterThreads/);
 assert.match(ai, /"completed" \| "current" \| "planned"/);
 assert.doesNotMatch(ai, /crosses the immutable Episode/);
 assert.match(ai, /assignedArcIdeaIds/);
@@ -121,11 +139,14 @@ assert.match(
   runner,
   /reviewSeasonPlan[\s\S]*kind:\s*"continuity"[\s\S]*reviewSeasonPlan[\s\S]*kind:\s*"creative"/,
 );
-assert.match(runner, /season_repair/);
+assert.doesNotMatch(runner, /setStage\(jobId, stage, "generating_episodes"\); const repairInstruction/);
 assert.match(runner, /stageAttemptsJson/);
 assert.match(runner, /season_episode_repair_/);
 assert.match(runner, /episodeGenerationIssues/);
-assert.match(runner, /isLineageFinding/);
+assert.doesNotMatch(runner, /isLineageFinding/);
+assert.doesNotMatch(runner, /repairFindings/);
+assert.match(runner, /reviewNotes/);
+assert.match(runner, /characterThreads: input\.draft\.characterThreads/);
 assert.match(runner, /phaseVersions/);
 assert.match(runner, /voiceTakeId/);
 assert.match(
@@ -247,7 +268,7 @@ assert.match(
   prompts,
   /must fully close the romance, main plot, and every selected story thread/i,
 );
-assert.match(prompts, /v3\.3/);
+assert.match(prompts, /v4\.0/);
 assert.match(prompts, /exactly eight distinct Story beats/i);
 assert.match(
   prompts,
@@ -256,7 +277,15 @@ assert.match(
 assert.match(prompts, /five high-level movements/i);
 assert.match(prompts, /map every beat across all movements it touches/i);
 assert.match(prompts, /Audit motif families/i);
-assert.match(prompts, /wrong or missing lineage is blocking/i);
+assert.match(prompts, /pulls? (?:the )?characters closer|pull_closer/i);
+assert.match(prompts, /push(?:es)? them apart|push_apart/i);
+assert.match(prompts, /advances? the plot|advance_plot/i);
+assert.match(prompts, /Never invent a replacement or a second unrelated anchor/i);
+assert.match(prompts, /roughly 120-200 words/i);
+assert.match(prompts, /two to four playable scene movements/i);
+assert.match(prompts, /Every non-finale episode ends on a concrete/i);
+assert.match(prompts, /All findings are advisory review notes/i);
+assert.match(prompts, /new named story-bearing character/i);
 assert.match(prompts, /role/i);
 assert.match(prompts, /film/i);
 assert.match(migration, /season_plan_draft_json/);
