@@ -15,7 +15,7 @@ import type {
   SeasonThreadPlan,
   SeasonWriterDirective,
 } from "@/lib/plot-lab-v2/season-plan-contracts";
-import { MAX_SELECTED_STORY_BEATS, MIN_SELECTED_STORY_BEATS } from "@/lib/plot-lab-v2/season-plan-contracts";
+import { MAX_SELECTED_STORY_BEATS, MIN_SELECTED_STORY_BEATS, SEASON_BEAT_TYPES } from "@/lib/plot-lab-v2/season-plan-contracts";
 import type { SeasonPlanSourcePacket } from "@/lib/plot-lab-v2/season-plan-source";
 import { formatSeasonPlanSource } from "@/lib/plot-lab-v2/season-plan-source";
 import {
@@ -79,12 +79,14 @@ const characterAnchorUseSchema = {
 const storyStateSchema = {
     type: "object" as const,
     additionalProperties: false,
-    required: ["audiencePromise", "protagonistPursuit", "relationshipState", "oppositionState", "openPromises", "roleCapabilities", "recentPressurePatterns", "canonFacts", "groundedInferences", "characterAnchors"],
+    required: ["audiencePromise", "protagonistPursuit", "relationshipState", "oppositionState", "romanceLed", "primaryRomanceCharacters", "openPromises", "roleCapabilities", "recentPressurePatterns", "canonFacts", "groundedInferences", "characterAnchors"],
     properties: {
       audiencePromise: { type: "string" as const },
       protagonistPursuit: { type: "string" as const },
       relationshipState: { type: "string" as const },
       oppositionState: { type: "string" as const },
+      romanceLed: { type: "boolean" as const },
+      primaryRomanceCharacters: { type: "array" as const, maxItems: 2, items: { type: "string" as const } },
       openPromises: stringArray,
       roleCapabilities: stringArray,
       recentPressurePatterns: stringArray,
@@ -117,9 +119,9 @@ const spineRevisionOutput = Output.object({
   name: "plot_lab_story_spine_revision_preview",
   schema: jsonSchema<SeasonSpineRevisionPreview>({
     type: "object", additionalProperties: false,
-    required: ["instruction", "proposedSpine", "directlyChangedMovementIds", "downstreamMovementIds", "preservedMovementIds", "explanation"],
+    required: ["instruction", "proposedStoryState", "proposedSpine", "directlyChangedMovementIds", "downstreamMovementIds", "preservedMovementIds", "explanation"],
     properties: {
-      instruction: { type: "string" }, targetMovementId: { type: "string" }, proposedSpine: { type: "array", minItems: 1, items: spineMovementSchema },
+      instruction: { type: "string" }, targetMovementId: { type: "string" }, proposedStoryState: storyStateSchema, proposedSpine: { type: "array", minItems: 1, items: spineMovementSchema },
       directlyChangedMovementIds: stringArray, downstreamMovementIds: stringArray, preservedMovementIds: stringArray, explanation: { type: "string" },
     },
   }),
@@ -134,7 +136,7 @@ const spineJourneySchema = {
 const ideaSchema = {
   type: "object" as const,
   additionalProperties: false,
-  required: ["id", "title", "promise", "characters", "canonBridge", "exampleEscalation", "possiblePayoff", "episodeReach", "origin", "boldness", "spineJourney", "characterAnchorUses", "whyItWorks", "watchout"],
+  required: ["id", "title", "promise", "characters", "canonBridge", "exampleEscalation", "possiblePayoff", "episodeReach", "origin", "boldness", "beatType", "recommendedActivationWindow", "spineJourney", "characterAnchorUses", "whyItWorks", "watchout"],
   properties: {
     id: { type: "string" as const },
     title: { type: "string" as const },
@@ -146,6 +148,8 @@ const ideaSchema = {
     episodeReach: { type: "string" as const },
     origin: { type: "string" as const, enum: ["story", "role", "world", "film_mechanic"] },
     boldness: { type: "string" as const, enum: ["grounded", "expanded", "bold"] },
+    beatType: { type: "string" as const, enum: [...SEASON_BEAT_TYPES] },
+    recommendedActivationWindow: { type: "string" as const, enum: ["pre_monetization", "post_monetization"] },
     spineJourney: spineJourneySchema,
     characterAnchorUses: { type: "array" as const, maxItems: 3, items: characterAnchorUseSchema },
     whyItWorks: { type: "string" as const },
@@ -252,10 +256,12 @@ const episodesOutput = Output.object({
         type: "array",
         items: {
           type: "object", additionalProperties: false,
-          required: ["number", "arcId", "title", "plot", "ideaIds", "incomingCause", "openingResponse", "continuityMode", "characterChoice", "changedState", "outgoingHandoffType", "outgoingPressure", "artifactVersion"],
+          required: ["number", "arcId", "title", "plot", "ideaIds", "incomingCause", "episodeFunction", "primarySituation", "dramaticMovements", "openingResponse", "continuityMode", "characterChoice", "changedState", "outgoingHandoffType", "outgoingPressure", "artifactVersion"],
           properties: {
             number: { type: "integer" }, arcId: { type: "string" }, title: { type: "string" }, plot: { type: "string" },
             ideaIds: stringArray, incomingCause: { type: "string" }, openingResponse: { type: "string" },
+            episodeFunction: { type: "string" }, primarySituation: { type: "string" },
+            dramaticMovements: { type: "array", minItems: 1, maxItems: 2, items: { type: "string" } },
             continuityMode: { type: "string", enum: ["continuous", "response_then_time_jump", "deliberate_deferral", "new_sequence"] },
             characterChoice: { type: "string" }, changedState: { type: "string" },
             outgoingHandoffType: { type: "string", enum: ["revelation", "threat", "demand", "relationship_reversal", "decision", "obstruction", "consequence", "active_action", "imminent_exposure"] },
@@ -302,10 +308,8 @@ export async function mapSeasonStory(input: { source: SeasonPlanSourcePacket; mo
 
 export async function previewSpineRevision(input: { source: SeasonPlanSourcePacket; storyState: SeasonStoryState; spine: SeasonSpineMovement[]; instruction: string; targetMovementId?: string; model: SeasonPlanGemini }): Promise<SeasonSpineRevisionPreview> {
   const preview = await call<SeasonSpineRevisionPreview>(input.model.model, SEASON_SPINE_REVISION_PROMPT, { storyState: input.storyState, currentSpine: input.spine, writerInstruction: input.instruction, targetMovementId: input.targetMovementId, source: formatSeasonPlanSource(input.source) }, spineRevisionOutput);
-  const protectedIds = new Set(input.spine.filter((movement) => movement.establishedByExistingEpisodes).map((movement) => movement.id));
-  const currentById = new Map(input.spine.map((movement) => [movement.id, movement]));
-  const proposedSpine = validatedSpine(preview.proposedSpine, input.spine).map((movement) => protectedIds.has(movement.id) ? currentById.get(movement.id)! : movement);
-  return { ...preview, instruction: input.instruction, targetMovementId: input.targetMovementId, proposedSpine, directlyChangedMovementIds: preview.directlyChangedMovementIds.filter((id) => !protectedIds.has(id)), preservedMovementIds: [...new Set([...preview.preservedMovementIds, ...protectedIds])] };
+  const proposedSpine = validatedSpine(preview.proposedSpine, input.spine);
+  return { ...preview, instruction: input.instruction, targetMovementId: input.targetMovementId, proposedStoryState: preview.proposedStoryState ?? input.storyState, proposedSpine };
 }
 
 function withValidSpineJourney(idea: SeasonStoryIdea, spine: SeasonSpineMovement[]): SeasonStoryIdea {
@@ -335,6 +339,45 @@ function withValidSpineJourney(idea: SeasonStoryIdea, spine: SeasonSpineMovement
   };
 }
 
+function withActivationRecommendation(idea: SeasonStoryIdea): SeasonStoryIdea {
+  return { ...idea, activationWindow: idea.recommendedActivationWindow };
+}
+
+export function validateSeasonIdeaPortfolio(ideas: SeasonStoryIdea[], storyState: SeasonStoryState): void {
+  if (ideas.length !== 8) throw new Error("Levi must return exactly eight Story beats.");
+  const distinctTypes = new Set(ideas.map((idea) => idea.beatType));
+  if (distinctTypes.size < 5) throw new Error("Story beats need at least five distinct dramatic types.");
+  if (!storyState.romanceLed) return;
+  const romanceIdeas = ideas.filter((idea) => idea.beatType === "romance");
+  if (romanceIdeas.length !== 3) throw new Error("A romance-led story needs exactly three distinct Romance beats.");
+  const pair = storyState.primaryRomanceCharacters.map((name) => name.trim().toLocaleLowerCase()).filter(Boolean);
+  if (pair.length !== 2 || romanceIdeas.some((idea) => !pair.every((name) => idea.characters.some((character) => character.trim().toLocaleLowerCase() === name)))) {
+    throw new Error("Every Romance beat must center the canonical primary romance pair.");
+  }
+  if (new Set(ideas.filter((idea) => idea.beatType !== "romance").map((idea) => idea.beatType)).size < 4) {
+    throw new Error("The five non-romance beats must span at least four dramatic types.");
+  }
+}
+
+function recommendedShortlist(ideas: SeasonStoryIdea[], requestedIds: string[], romanceLed: boolean): string[] {
+  const byId = new Map(ideas.map((idea) => [idea.id, idea]));
+  const requested = [...new Set(requestedIds)].map((id) => byId.get(id)).filter((idea): idea is SeasonStoryIdea => Boolean(idea));
+  const ordered = [...requested, ...ideas.filter((idea) => !requested.some((candidate) => candidate.id === idea.id))];
+  const selected: SeasonStoryIdea[] = [];
+  const add = (idea: SeasonStoryIdea | undefined) => { if (idea && !selected.some((candidate) => candidate.id === idea.id) && selected.length < 3) selected.push(idea); };
+  if (romanceLed) {
+    add(ordered.find((idea) => idea.beatType === "romance"));
+    add(ordered.find((idea) => idea.beatType !== "romance"));
+  }
+  for (const idea of ordered) {
+    if (selected.length >= 3) break;
+    const introducesType = !selected.some((candidate) => candidate.beatType === idea.beatType);
+    if (introducesType) add(idea);
+  }
+  for (const idea of ordered) add(idea);
+  return selected.map((idea) => idea.id);
+}
+
 export async function generateSeasonIdeaPortfolio(input: {
   source: SeasonPlanSourcePacket;
   storyState: SeasonStoryState;
@@ -358,7 +401,7 @@ export async function generateSeasonIdeaPortfolio(input: {
       const stableId = `${page.lens}-${idea.id || ideaIndex + 1}`;
       rawToStable.set(idea.id, stableId);
       return {
-        ...withValidSpineJourney(idea, input.spine),
+        ...withActivationRecommendation(withValidSpineJourney(idea, input.spine)),
         id: stableId,
         preference: "neutral" as const,
         selected: false,
@@ -366,13 +409,15 @@ export async function generateSeasonIdeaPortfolio(input: {
       };
     }),
   }));
+  const allIdeas = pages.flatMap((page) => page.ideas);
+  validateSeasonIdeaPortfolio(allIdeas, input.storyState);
   const validIds = new Set(pages.flatMap((page) => page.ideas.map((idea) => idea.id)));
-  const recommendedIdeaIds = [...new Set(result.recommendedIdeaIds.map((id) => rawToStable.get(id) ?? id).filter((id) => validIds.has(id)))].slice(0, 3);
-  const fallback = pages.flatMap((page) => page.ideas).sort((a, b) => {
+  const requestedRecommendedIds = [...new Set(result.recommendedIdeaIds.map((id) => rawToStable.get(id) ?? id).filter((id) => validIds.has(id)))];
+  const fallback = [...allIdeas].sort((a, b) => {
     const reach = (idea: SeasonStoryIdea) => new Set(Object.values(idea.spineJourney ?? {}).flat()).size;
     return reach(b) - reach(a) || b.characterAnchorUses.length - a.characterAnchorUses.length;
   });
-  for (const idea of fallback) if (recommendedIdeaIds.length < 3 && !recommendedIdeaIds.includes(idea.id)) recommendedIdeaIds.push(idea.id);
+  const recommendedIdeaIds = recommendedShortlist(fallback, requestedRecommendedIds, input.storyState.romanceLed);
   return { pages, recommendedIdeaIds };
 }
 
@@ -392,7 +437,7 @@ export async function generateSeasonIdeas(input: {
     ideasOutput
   );
   return result.ideas.map((idea, index) => ({
-    ...withValidSpineJourney(idea, input.spine),
+    ...withActivationRecommendation(withValidSpineJourney(idea, input.spine)),
     id: `${input.lane}-${idea.id || index + 1}`,
     preference: "neutral",
     selected: false,
@@ -402,11 +447,44 @@ export async function generateSeasonIdeas(input: {
 
 export async function generateIdeaVariant(input: { parent: SeasonStoryIdea; instruction: string; storyState: SeasonStoryState; spine: SeasonSpineMovement[]; source: SeasonPlanSourcePacket; model: SeasonPlanGemini }): Promise<SeasonStoryIdea> {
   const result = await call<{ idea: SeasonStoryIdea }>(input.model.model, SEASON_IDEA_VARIANT_PROMPT, { parentStoryBeat: input.parent, writerInstruction: input.instruction, storyState: input.storyState, completeProvisionalSpine: input.spine, source: formatSeasonPlanSource(input.source) }, ideaVariantOutput);
-  return { ...withValidSpineJourney(result.idea, input.spine), id: `variant-${Date.now().toString(36)}`, preference: "neutral", selected: false, parentIdeaId: input.parent.id, variantGroupId: input.parent.variantGroupId ?? input.parent.id, artifactVersion: 1 };
+  return { ...withActivationRecommendation(withValidSpineJourney(result.idea, input.spine)), id: `variant-${Date.now().toString(36)}`, preference: "neutral", selected: false, parentIdeaId: input.parent.id, variantGroupId: input.parent.variantGroupId ?? input.parent.id, artifactVersion: 1 };
 }
 
-export function normalizeArcPlan(input: { result: SeasonArcPlanResult; nextEpisode: number; ideaIds: Set<string>; spine?: SeasonSpineMovement[] }): { result: SeasonArcPlanResult; warnings: string[] } {
-  const { result, nextEpisode, ideaIds, spine } = input;
+export function validateBeatActivationSchedule(input: { ideas: SeasonStoryIdea[]; selectedIdeaIds: string[]; arcs: SeasonArc[]; threadPlan: SeasonThreadPlan[]; characterThreads: SeasonCharacterThread[]; monetizationPlan: SeasonMonetizationPlan }): void {
+  const { ideas, selectedIdeaIds, arcs, threadPlan, characterThreads, monetizationPlan } = input;
+  const ideaById = new Map(ideas.map((idea) => [idea.id, idea]));
+  const threadByIdea = new Map(threadPlan.map((thread) => [thread.ideaId, thread]));
+  const targetEpisode = monetizationPlan.targetEpisode;
+  const postIdeaIds = new Set(selectedIdeaIds.filter((ideaId) => ideaById.get(ideaId)?.activationWindow === "post_monetization"));
+  if (monetizationPlan.convergingIdeaIds.some((ideaId) => postIdeaIds.has(ideaId))) {
+    throw new Error("A post-monetization Story beat cannot converge at the paywall.");
+  }
+  for (const ideaId of selectedIdeaIds) {
+    const idea = ideaById.get(ideaId);
+    const thread = threadByIdea.get(ideaId);
+    if (!idea || !thread?.activationEpisode) throw new Error(`Story beat ${ideaId} needs an activation episode.`);
+    if (idea.activationWindow === "pre_monetization" && thread.activationEpisode > targetEpisode) {
+      throw new Error(`Story beat ${ideaId} must activate on or before the paywall.`);
+    }
+    if (idea.activationWindow !== "post_monetization") continue;
+    const scheduledEpisodes = [...(thread.setupEpisodeNumbers ?? []), thread.activationEpisode, thread.turnEpisode, thread.payoffEpisode].filter((episode): episode is number => Number.isInteger(episode));
+    if (scheduledEpisodes.some((episode) => episode <= targetEpisode)) {
+      throw new Error(`Story beat ${ideaId} must remain completely dormant until after the paywall.`);
+    }
+    if (arcs.some((arc) => arc.ideaIds.includes(ideaId) && arc.startEpisode <= targetEpisode)) {
+      throw new Error(`Story beat ${ideaId} cannot appear in an arc that starts before or at the paywall.`);
+    }
+    for (const characterThread of characterThreads.filter((candidate) => candidate.linkedIdeaId === ideaId)) {
+      if ([characterThread.introductionEpisode, ...characterThread.returnEpisodes].some((episode) => episode <= targetEpisode)) {
+        throw new Error(`A character thread linked to ${ideaId} appears before its post-monetization activation.`);
+      }
+    }
+  }
+}
+
+export function normalizeArcPlan(input: { result: SeasonArcPlanResult; nextEpisode: number; ideas: SeasonStoryIdea[]; spine?: SeasonSpineMovement[] }): { result: SeasonArcPlanResult; warnings: string[] } {
+  const { result, nextEpisode, ideas, spine } = input;
+  const ideaIds = new Set(ideas.map((idea) => idea.id));
   const warnings: string[] = [...(result.warnings ?? [])];
   const selectedIdeaIds = [...new Set(result.selectedIdeaIds.filter((id) => ideaIds.has(id)))];
   if (selectedIdeaIds.length < MIN_SELECTED_STORY_BEATS || selectedIdeaIds.length > MAX_SELECTED_STORY_BEATS) warnings.push(`Levi preserved ${selectedIdeaIds.length} valid selected Story beats; review the beat coverage.`);
@@ -472,6 +550,7 @@ export function normalizeArcPlan(input: { result: SeasonArcPlanResult; nextEpiso
     ...result.monetizationPlan,
     convergingIdeaIds: (result.monetizationPlan?.convergingIdeaIds ?? []).filter((id) => selectedIdeaIds.includes(id)),
   };
+  validateBeatActivationSchedule({ ideas, selectedIdeaIds, arcs, threadPlan, characterThreads, monetizationPlan });
   const uniqueWarnings = [...new Set(warnings)];
   return { result: { ...result, endingEpisode: normalizedEnding, selectedIdeaIds, arcs, threadPlan, characterThreads, monetizationPlan, warnings: uniqueWarnings }, warnings: uniqueWarnings };
 }
@@ -501,7 +580,7 @@ export async function planSeasonArcs(input: {
   }, arcPlanOutput);
   // Writer-approved selections are application state, not model-authored output.
   const result = input.selectedIdeaIds?.length ? { ...generated, selectedIdeaIds: [...new Set(input.selectedIdeaIds)] } : generated;
-  return normalizeArcPlan({ result, nextEpisode: startEpisode, ideaIds: new Set(input.ideas.map((idea) => idea.id)), spine: input.spine.length ? input.spine : undefined });
+  return normalizeArcPlan({ result, nextEpisode: startEpisode, ideas: input.ideas, spine: input.spine.length ? input.spine : undefined });
 }
 
 export async function writeSeasonArcEpisodes(input: {
@@ -520,9 +599,16 @@ export async function writeSeasonArcEpisodes(input: {
   requestedEpisodeNumbers?: number[];
   writerDirectives?: SeasonWriterDirective[];
 }): Promise<{ episodes: SeasonEpisodePlot[]; missingEpisodeNumbers: number[] }> {
+  const expected = input.requestedEpisodeNumbers?.length ? [...new Set(input.requestedEpisodeNumbers)].sort((a, b) => a - b) : input.arcs.flatMap((arc) => Array.from({ length: arc.endEpisode - arc.startEpisode + 1 }, (_, index) => arc.startEpisode + index));
+  const selectedIdeas = input.ideas.filter((idea) => idea.preference === "up");
+  const monetizationEpisode = input.monetizationPlan?.targetEpisode ?? 8;
+  const beatEligibilityByEpisode = expected.map((episodeNumber) => ({
+    episodeNumber,
+    eligibleIdeaIds: selectedIdeas.filter((idea) => idea.activationWindow === "pre_monetization" || episodeNumber > monetizationEpisode).map((idea) => idea.id),
+  }));
   const result = await call<{ episodes: SeasonEpisodePlot[] }>(input.model.model, SEASON_EPISODE_WRITER_PROMPT, {
     compactCanon: input.storyState,
-    selectedIdeas: input.ideas.filter((idea) => idea.preference === "up"),
+    selectedIdeas,
     assignedArcs: input.arcs,
     completeArcMap: input.allArcs,
     bindingWriterGuidance: input.guidance,
@@ -532,10 +618,10 @@ export async function writeSeasonArcEpisodes(input: {
     selectedBeatTrajectories: input.threadPlan ?? [],
     monetizationPlan: input.monetizationPlan,
     characterThreads: input.characterThreads ?? [],
+    beatEligibilityByEpisode,
     revisionInstruction: input.revisionInstruction ?? "",
     requestedEpisodeNumbers: input.requestedEpisodeNumbers ?? [],
   }, episodesOutput);
-  const expected = input.requestedEpisodeNumbers?.length ? [...new Set(input.requestedEpisodeNumbers)].sort((a, b) => a - b) : input.arcs.flatMap((arc) => Array.from({ length: arc.endEpisode - arc.startEpisode + 1 }, (_, index) => arc.startEpisode + index));
   const byNumber = new Map(result.episodes.map((episode) => [episode.number, episode]));
   const arcById = new Map(input.allArcs.map((arc) => [arc.id, arc]));
   const assignedArcByEpisode = new Map(input.arcs.flatMap((arc) => Array.from(
@@ -543,12 +629,17 @@ export async function writeSeasonArcEpisodes(input: {
     (_, index) => [arc.startEpisode + index, arc.id] as const
   )));
   const validIdeaIds = new Set(input.ideas.map((idea) => idea.id));
+  const eligibleIdeaIdsByEpisode = new Map(beatEligibilityByEpisode.map((item) => [item.episodeNumber, new Set(item.eligibleIdeaIds)]));
   const episodes = expected.flatMap((number) => {
     const episode = byNumber.get(number);
     const assignedArcId = assignedArcByEpisode.get(number);
     if (!episode || !assignedArcId || episode.arcId !== assignedArcId) return [];
+    const movements = Array.isArray(episode.dramaticMovements) ? episode.dramaticMovements.map((movement) => movement.trim()).filter(Boolean) : [];
+    if (!episode.episodeFunction?.trim() || !episode.primarySituation?.trim() || movements.length < 1 || movements.length > 2) return [];
+    const eligibleIdeaIds = eligibleIdeaIdsByEpisode.get(number) ?? new Set<string>();
+    if (episode.ideaIds.some((id) => !eligibleIdeaIds.has(id))) return [];
     const assignedArcIdeaIds = new Set(arcById.get(episode.arcId)?.ideaIds ?? []);
-    return [{ ...episode, ideaIds: episode.ideaIds.filter((id) => validIdeaIds.has(id) && assignedArcIdeaIds.has(id)), arcContractVersion: arcById.get(episode.arcId)?.contractVersion ?? 1, artifactVersion: episode.artifactVersion || 1 }];
+    return [{ ...episode, episodeFunction: episode.episodeFunction.trim(), primarySituation: episode.primarySituation.trim(), dramaticMovements: movements, ideaIds: episode.ideaIds.filter((id) => validIdeaIds.has(id) && assignedArcIdeaIds.has(id)), arcContractVersion: arcById.get(episode.arcId)?.contractVersion ?? 1, artifactVersion: episode.artifactVersion || 1 }];
   });
   const completed = new Set(episodes.map((episode) => episode.number));
   return { episodes, missingEpisodeNumbers: expected.filter((number) => !completed.has(number)) };

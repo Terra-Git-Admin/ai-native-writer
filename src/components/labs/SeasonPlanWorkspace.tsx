@@ -23,10 +23,13 @@ import type {
 import {
   MAX_SELECTED_STORY_BEATS,
   MIN_SELECTED_STORY_BEATS,
+  SEASON_BEAT_TYPES,
   TARGET_SELECTED_STORY_BEATS,
   storyBeatSelectionMessage,
   type PlotLabSeasonPlanDraft,
   type SeasonPhaseVersion,
+  type SeasonBeatActivationWindow,
+  type SeasonGeneratedBeatType,
   type SeasonPlanPhase,
   type SeasonSpineMovement,
   type SeasonStoryIdea,
@@ -80,15 +83,55 @@ const busyStatuses = new Set([
 ]);
 const buttonBase =
   "inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50";
-const beatLabels: Record<string, string> = {
-  roles: "Character / Goal",
-  relationships: "Relationship",
-  power: "Opposition / Secret",
-  cinematic: "World / Institution",
-  writer: "Writer idea",
-  additional: "New direction",
-  legacy: "Earlier idea",
+const beatTypeLabels: Record<SeasonGeneratedBeatType | "legacy", string> = {
+  romance: "Romance",
+  betrayal: "Betrayal",
+  secret_reveal: "Secret / Reveal",
+  rivalry_power: "Rivalry / Power",
+  family_loyalty: "Family / Loyalty",
+  revenge: "Revenge",
+  danger: "Danger",
+  ambition_duty: "Ambition / Duty",
+  sacrifice_choice: "Sacrifice / Choice",
+  legacy: "Earlier beat",
 };
+const timingLabels: Record<SeasonBeatActivationWindow, string> = {
+  pre_monetization: "Before / at paywall",
+  post_monetization: "After paywall",
+};
+
+function BeatTimingControl({
+  idea,
+  disabled,
+  onChange,
+}: {
+  idea: SeasonStoryIdea;
+  disabled: boolean;
+  onChange: (activationWindow: SeasonBeatActivationWindow) => void;
+}) {
+  return (
+    <div className="mt-3">
+      <p className="text-xs font-medium text-muted-foreground">Activate this beat</p>
+      <div role="group" className="mt-1.5 grid w-full max-w-sm grid-cols-1 rounded-lg border border-border bg-background p-1 sm:grid-cols-2" aria-label={`Timing for ${idea.title}`}>
+        {(Object.keys(timingLabels) as SeasonBeatActivationWindow[]).map((window) => {
+          const active = idea.activationWindow === window;
+          return (
+            <button
+              key={window}
+              type="button"
+              disabled={disabled}
+              aria-pressed={active}
+              onClick={() => onChange(window)}
+              className={`min-h-11 rounded-md px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 ${active ? "bg-indigo-600 text-white" : "text-muted-foreground hover:bg-muted"}`}
+            >
+              {timingLabels[window]}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 const fieldLabels: Record<string, string> = {
   title: "Title",
   whatChanges: "Summary",
@@ -528,13 +571,14 @@ export default function SeasonPlanWorkspace({
     item: EditableItem;
     rowId: string;
   } | null>(null);
-  const [confirmedLockedItemId, setConfirmedLockedItemId] = useState<string | null>(null);
-  const [lockedFeedback, setLockedFeedback] = useState(false);
+  const [sourceRetconConfirmed, setSourceRetconConfirmed] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [scopeConfirmed, setScopeConfirmed] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [customTitle, setCustomTitle] = useState("");
   const [customPromise, setCustomPromise] = useState("");
+  const [customBeatType, setCustomBeatType] = useState<SeasonGeneratedBeatType | "">("");
+  const [customActivationWindow, setCustomActivationWindow] = useState<SeasonBeatActivationWindow>("pre_monetization");
   const [morePromptOpen, setMorePromptOpen] = useState(false);
   const [moreInstruction, setMoreInstruction] = useState("");
   const [showMoreBeats, setShowMoreBeats] = useState(false);
@@ -555,6 +599,8 @@ export default function SeasonPlanWorkspace({
   const isBusy = Boolean(draft && busyStatuses.has(draft.status));
   const selectedIdeas =
     draft?.ideas.filter((idea) => idea.preference === "up") ?? [];
+  const selectedBeforePaywall = selectedIdeas.filter((idea) => idea.activationWindow === "pre_monetization").length;
+  const selectedAfterPaywall = selectedIdeas.length - selectedBeforePaywall;
   const proposal = draft ? latestVersion(draft, phase, "proposal") : undefined;
   const approved = draft ? latestVersion(draft, phase, "approved") : undefined;
   const changedIds = useMemo(
@@ -574,15 +620,6 @@ export default function SeasonPlanWorkspace({
           ),
         })) ?? [],
     [draft],
-  );
-  const ideaPageById = useMemo(
-    () =>
-      new Map(
-        draft?.ideaPages.flatMap((page) =>
-          page.ideas.map((idea) => [idea.id, page] as const),
-        ) ?? [],
-      ),
-    [draft?.ideaPages],
   );
   const newBeatPages = useMemo(
     () =>
@@ -646,9 +683,8 @@ export default function SeasonPlanWorkspace({
       setOpenRows(new Set([`section-${currentEpisodeGroups[0].section.id}`]));
     else setOpenRows(new Set(changedIdsRef.current));
     setEditor(null);
-    setConfirmedLockedItemId(null);
     setLockedEdit(null);
-    setLockedFeedback(false);
+    setSourceRetconConfirmed(false);
     setFeedbackOpen(false);
     scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
   }, [phase, proposal?.id]);
@@ -713,20 +749,8 @@ export default function SeasonPlanWorkspace({
       window.requestAnimationFrame(() => composerRef.current?.focus());
     }
   };
-  const sendFeedback = async (confirmLockedChange = false) => {
+  const sendFeedback = async () => {
     if (!draft || !composer.trim() || readOnly || voiceBusy) return;
-    const lockedEpisodeMentioned = [...composer.matchAll(/episode\s*(\d+)/gi)]
-      .map((match) => Number(match[1]))
-      .some((episode) => episode <= latestLockedEpisode);
-    const needsLockedConfirmation = Boolean(
-      approved ||
-        (phase === "story_spine" && latestLockedEpisode > 0) ||
-        lockedEpisodeMentioned,
-    );
-    if (needsLockedConfirmation && !confirmLockedChange) {
-      setLockedFeedback(true);
-      return;
-    }
     if (
       await sendAction({
         kind: "submit_phase_feedback",
@@ -734,13 +758,11 @@ export default function SeasonPlanWorkspace({
         instruction: composer.trim(),
         baseVersionId: approved?.id,
         voiceTakeId: voiceTakeId ?? undefined,
-        confirmLockedChange,
       })
     ) {
       setComposer("");
       setVoiceTakeId(null);
       setFeedbackOpen(false);
-      setLockedFeedback(false);
     }
   };
   const saveEditor = async () => {
@@ -756,11 +778,9 @@ export default function SeasonPlanWorkspace({
         phase: editor.phase,
         itemId: editor.id,
         patch,
-        confirmLockedChange: confirmedLockedItemId === editor.id,
       }))
     ) {
       setEditor(null);
-      setConfirmedLockedItemId(null);
     }
   };
   const copyEpisodes = async () => {
@@ -1107,7 +1127,7 @@ export default function SeasonPlanWorkspace({
                     >
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                          {beatLabels[page.lens] ?? "New direction"}
+                          {beatTypeLabels[idea.beatType] ?? "Story beat"}
                         </p>
                         <h4 className="mt-1 text-base font-semibold">
                           {idea.title}
@@ -1115,6 +1135,15 @@ export default function SeasonPlanWorkspace({
                         <p className="mt-1 text-sm leading-6 text-muted-foreground">
                           {idea.promise}
                         </p>
+                        {selected ? (
+                          <BeatTimingControl
+                            idea={idea}
+                            disabled={mutating || isBusy || readOnly}
+                            onChange={(activationWindow) => void sendAction({ kind: "set_story_beat_timing", ideaId: idea.id, activationWindow })}
+                          />
+                        ) : (
+                          <p className="mt-2 text-xs text-muted-foreground">Suggested: {timingLabels[idea.recommendedActivationWindow]}</p>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -1202,6 +1231,33 @@ export default function SeasonPlanWorkspace({
               className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </label>
+          <label className="block text-sm font-medium">
+            Beat type
+            <select
+              value={customBeatType}
+              onChange={(event) => setCustomBeatType(event.target.value as SeasonGeneratedBeatType)}
+              className="mt-1.5 min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="" disabled>Choose a beat type</option>
+              {SEASON_BEAT_TYPES.map((beatType) => <option key={beatType} value={beatType}>{beatTypeLabels[beatType]}</option>)}
+            </select>
+          </label>
+          <div>
+            <p className="text-sm font-medium">Activate this beat</p>
+            <div role="group" className="mt-1.5 grid w-full max-w-sm grid-cols-1 rounded-lg border border-border bg-background p-1 sm:grid-cols-2" aria-label="Timing for the new Story beat">
+              {(Object.keys(timingLabels) as SeasonBeatActivationWindow[]).map((window) => (
+                <button
+                  key={window}
+                  type="button"
+                  aria-pressed={customActivationWindow === window}
+                  onClick={() => setCustomActivationWindow(window)}
+                  className={`min-h-11 rounded-md px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${customActivationWindow === window ? "bg-indigo-600 text-white" : "text-muted-foreground hover:bg-muted"}`}
+                >
+                  {timingLabels[window]}
+                </button>
+              ))}
+            </div>
+          </div>
           {selectedIdeas.length >= MAX_SELECTED_STORY_BEATS ? (
             <p className="text-sm text-amber-700 dark:text-amber-300">
               This will be added as an option. Choose it afterward to replace
@@ -1222,7 +1278,8 @@ export default function SeasonPlanWorkspace({
                 mutating ||
                 isBusy ||
                 !customTitle.trim() ||
-                !customPromise.trim()
+                !customPromise.trim() ||
+                !customBeatType
               }
               onClick={async () => {
                 if (
@@ -1230,11 +1287,15 @@ export default function SeasonPlanWorkspace({
                     kind: "add_story_idea",
                     title: customTitle.trim(),
                     promise: customPromise.trim(),
+                    beatType: customBeatType as SeasonGeneratedBeatType,
+                    activationWindow: customActivationWindow,
                   })
                 ) {
                   setCustomOpen(false);
                   setCustomTitle("");
                   setCustomPromise("");
+                  setCustomBeatType("");
+                  setCustomActivationWindow("pre_monetization");
                 }
               }}
               className={`${buttonBase} bg-indigo-600 text-white`}
@@ -1249,12 +1310,11 @@ export default function SeasonPlanWorkspace({
       <ArtifactHeader
         label="Story beats"
         version={draft.version}
-        meta={`${selectedIdeas.length} selected · Choose ${MIN_SELECTED_STORY_BEATS}–${MAX_SELECTED_STORY_BEATS}`}
+        meta={`${selectedIdeas.length} selected · ${selectedBeforePaywall} before / at paywall · ${selectedAfterPaywall} after paywall`}
       />
       <div className="divide-y divide-border border-b border-border">
         {visibleIdeas.map((idea) => {
           const selected = idea.preference === "up";
-          const page = ideaPageById.get(idea.id);
           return (
             <article
               key={idea.id}
@@ -1274,13 +1334,22 @@ export default function SeasonPlanWorkspace({
                       </span>
                     ) : null}
                     <span className="text-muted-foreground">
-                      {beatLabels[page?.lens ?? ""] ?? "Story beat"}
+                      {beatTypeLabels[idea.beatType] ?? "Story beat"}
                     </span>
                   </div>
                   <h4 className="mt-1 text-base font-semibold">{idea.title}</h4>
                   <p className="mt-1 max-w-[72ch] text-sm leading-6 text-muted-foreground">
                     {idea.promise}
                   </p>
+                  {selected ? (
+                    <BeatTimingControl
+                      idea={idea}
+                      disabled={mutating || isBusy || readOnly}
+                      onChange={(activationWindow) => void sendAction({ kind: "set_story_beat_timing", ideaId: idea.id, activationWindow })}
+                    />
+                  ) : (
+                    <p className="mt-2 text-xs text-muted-foreground">Suggested: {timingLabels[idea.recommendedActivationWindow]}</p>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -1835,7 +1904,6 @@ export default function SeasonPlanWorkspace({
               <button
                 type="button"
                 onClick={() => {
-                  setConfirmedLockedItemId(lockedEdit.item.id);
                   startEditor(lockedEdit.item, lockedEdit.rowId);
                   setLockedEdit(null);
                 }}
@@ -1847,37 +1915,55 @@ export default function SeasonPlanWorkspace({
           </div>
         </div>
       ) : null}
-      {lockedFeedback ? (
+      {draft.pendingDecisionImpact ? (
         <div
           className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="locked-feedback-title"
         >
-          <div className="w-full max-w-md rounded-xl border border-border bg-background p-5 shadow-2xl">
+          <div className="max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl">
             <h3 id="locked-feedback-title" className="text-lg font-semibold">
               Change locked story decisions?
             </h3>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              This feedback may revise written episodes, an approved spine, or
-              another approved decision. Levi will preserve the current version
-              in history, then apply the change only after you confirm.
+              The current route will remain in history. Levi must restart from the {draft.pendingDecisionImpact.earliestAffectedStep.replaceAll("_", " ")} checkpoint and regenerate {draft.pendingDecisionImpact.affectedSteps.map((step) => step.replaceAll("_", " ")).join(", ")}.
             </p>
+            <div className="mt-4 rounded-lg border border-border bg-muted/30 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Requested change</p>
+              <p className="mt-1 text-sm leading-6">{draft.pendingDecisionImpact.instruction}</p>
+            </div>
+            {draft.pendingDecisionImpact.conflictingDecisionIds.length ? (
+              <div className="mt-4">
+                <p className="text-sm font-semibold">Locked decisions that may change</p>
+                <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
+                  {draft.lockedDecisions.filter((item) => draft.pendingDecisionImpact?.conflictingDecisionIds.includes(item.id)).slice(0, 6).map((item) => <li key={item.id} className="rounded-md border border-border px-3 py-2">{item.statement}</li>)}
+                </ul>
+              </div>
+            ) : null}
+            {draft.pendingDecisionImpact.requiresSourceRetcon ? (
+              <label className="mt-4 flex min-h-11 items-start gap-3 rounded-lg border border-amber-400/60 bg-amber-50 p-3 text-sm dark:bg-amber-950/20">
+                <input type="checkbox" checked={sourceRetconConfirmed} onChange={(event) => setSourceRetconConfirmed(event.target.checked)} className="mt-1 h-4 w-4" />
+                <span><span className="font-semibold">I understand this changes already accepted story facts.</span><span className="mt-1 block text-muted-foreground">{draft.pendingDecisionImpact.lockedEpisodeNumbers.length ? `The facts were established in accepted Episode ${draft.pendingDecisionImpact.lockedEpisodeNumbers.join(", ")}.` : "The facts were established in accepted episode or script material."}</span></span>
+              </label>
+            ) : null}
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setLockedFeedback(false)}
+                autoFocus
+                onClick={() => void sendAction({ kind: "cancel_locked_decision_change", impactId: draft.pendingDecisionImpact!.id })}
+                disabled={mutating}
                 className={`${buttonBase} text-muted-foreground hover:bg-muted`}
               >
                 Keep locked
               </button>
               <button
                 type="button"
-                disabled={mutating}
-                onClick={() => void sendFeedback(true)}
+                disabled={mutating || (draft.pendingDecisionImpact.requiresSourceRetcon && !sourceRetconConfirmed)}
+                onClick={() => void sendAction({ kind: "confirm_locked_decision_change", impactId: draft.pendingDecisionImpact!.id, confirmSourceRetcon: sourceRetconConfirmed || undefined })}
                 className={`${buttonBase} bg-indigo-600 text-white`}
               >
-                Confirm &amp; apply feedback
+                Archive &amp; regenerate
               </button>
             </div>
           </div>

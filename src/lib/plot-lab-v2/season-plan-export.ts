@@ -87,7 +87,7 @@ export function buildPlotLabSessionExport(input: { database: Database; documentI
     timeline,
     aiCalls,
     jobs: jobs.map((job) => ({ id: job.id, status: job.status, modelId: job.modelId, promptKind: job.promptKind, currentStage: job.currentStage, input: parse(job.inputSnapshotJson), checkpoint: parse(job.stageCheckpointJson), result: parse(job.resultJson), failureReason: job.failureReason, createdAt: job.createdAt.toISOString(), startedAt: iso(job.startedAt), completedAt: iso(job.completedAt) })),
-    artifacts: { ideaPages: draft.ideaPages, ideas: draft.ideas, arcMaps: [{ version: draft.version, arcs: draft.arcs, threadPlan: draft.threadPlan, characterThreads: draft.characterThreads, seasonPromise: draft.seasonPromise }], episodes: draft.episodes },
+    artifacts: { checkpoints: draft.checkpoints, lockedDecisions: draft.lockedDecisions, ideaPages: draft.ideaPages, ideas: draft.ideas, arcMaps: [{ version: draft.version, arcs: draft.arcs, threadPlan: draft.threadPlan, characterThreads: draft.characterThreads, seasonPromise: draft.seasonPromise }], episodes: draft.episodes },
     messages: messages.map((message) => ({ id: message.id, sequence: message.sequence, role: message.role, kind: message.kind, content: message.content, payload: parse(message.payloadJson), actionId: message.actionId, parentMessageId: message.parentMessageId, supersededAt: iso(message.supersededAt), createdAt: message.createdAt.toISOString() })),
     feedbackEvents: draft.feedbackEvents,
     feedbackOutcomes,

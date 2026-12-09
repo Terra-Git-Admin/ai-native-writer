@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { aiJobs, contentLineages, contentTextSnapshots, plotLabActions, plotLabMessages, plotLabSessions } from "@/lib/db/schema";
 import { captureTextSnapshot } from "@/lib/lineage/content-lineage";
 import type { PlotLabGenerationStage } from "@/lib/plot-lab-v2/contracts";
-import { formatWriterDirectives, hydrateSeasonPlanDraft, type PlotLabSeasonPlanDraft, type SeasonArc, type SeasonEpisodeGenerationIssue, type SeasonEpisodePlot, type SeasonPhaseVersion, type SeasonPlanPhase } from "@/lib/plot-lab-v2/season-plan-contracts";
+import { assertNoSupersededEntityLeak, formatWriterDirectives, hydrateSeasonPlanDraft, lockSeasonPhaseDecisions, upsertSeasonCheckpoint, type PlotLabSeasonPlanDraft, type SeasonArc, type SeasonEpisodeGenerationIssue, type SeasonEpisodePlot, type SeasonPhaseVersion, type SeasonPlanPhase, type SeasonPlanStep } from "@/lib/plot-lab-v2/season-plan-contracts";
 import {
   generateIdeaVariant, generateSeasonIdeaPortfolio, generateSeasonIdeas, mapSeasonStory, planSeasonArcs, previewSpineRevision,
   resolveSeasonPlanGemini, writeSeasonArcEpisodes,
@@ -13,7 +13,7 @@ import { SEASON_PLAN_PROMPT_VERSION } from "@/lib/plot-lab-v2/season-plan-prompt
 import type { SeasonPlanSourcePacket } from "@/lib/plot-lab-v2/season-plan-source";
 
 type JobMode = "spine" | "spine_revision" | "ideas" | "arcs" | "episodes" | "full" | "revision" | "additional_page" | "variant";
-interface JobInput { mode: JobMode; source: SeasonPlanSourcePacket; draft: PlotLabSeasonPlanDraft; actionId: string; instruction?: string; voiceTakeId?: string; targetIdeaId?: string; target?: { artifactType: string; artifactId: string; artifactVersion: number } }
+interface JobInput { mode: JobMode; startAt?: SeasonPlanStep; source: SeasonPlanSourcePacket; draft: PlotLabSeasonPlanDraft; actionId: string; instruction?: string; voiceTakeId?: string; targetIdeaId?: string; target?: { artifactType: string; artifactId: string; artifactVersion: number } }
 interface TraceAttempt { stage: string; attempt: number; status: "completed" | "failed"; startedAt: string; completedAt: string; durationMs: number; modelId: string; promptVersion: string; input: unknown; output?: unknown; error?: { code: string; message: string } }
 
 const running = new Set<string>();
@@ -176,7 +176,7 @@ function checkpoint(jobId: string, draft: PlotLabSeasonPlanDraft): void {
 }
 
 function phaseContent(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, mode: JobMode): unknown {
-  if (phase === "story_spine") return mode === "spine_revision" && draft.spineRevisionPreview ? draft.spineRevisionPreview.proposedSpine : draft.spine;
+  if (phase === "story_spine") return { storyState: mode === "spine_revision" && draft.spineRevisionPreview?.proposedStoryState ? draft.spineRevisionPreview.proposedStoryState : draft.storyState, spine: mode === "spine_revision" && draft.spineRevisionPreview ? draft.spineRevisionPreview.proposedSpine : draft.spine };
   if (phase === "story_beats") return { ideaPages: draft.ideaPages, ideas: draft.ideas };
   if (phase === "enriched_spine") return { arcs: draft.arcs, threadPlan: draft.threadPlan, characterThreads: draft.characterThreads, seasonPromise: draft.seasonPromise };
   return { episodes: draft.episodes, episodeGenerationIssues: draft.episodeGenerationIssues };
@@ -239,8 +239,10 @@ function addCompletionVersions(draft: PlotLabSeasonPlanDraft, input: JobInput, j
     };
   };
   if (input.mode === "full") {
-    let next = add(draft, "story_spine", "approved", "spine");
-    next = add(next, "story_beats", "approved", "ideas");
+    const startAt = input.startAt ?? "story_spine";
+    let next = draft;
+    if (startAt === "story_spine") next = add(next, "story_spine", "approved", "spine");
+    if (startAt !== "episode_plan") next = add(next, "story_beats", "approved", "ideas");
     next = add(next, "enriched_spine", "approved", "arcs");
     return add(next, "episode_plan", "proposal", "episodes");
   }
@@ -253,14 +255,34 @@ function addCompletionVersions(draft: PlotLabSeasonPlanDraft, input: JobInput, j
   return add(draft, "episode_plan", "proposal");
 }
 
+function refreshCheckpointLineage(draft: PlotLabSeasonPlanDraft): PlotLabSeasonPlanDraft {
+  const steps: SeasonPlanStep[] = ["story_spine", "story_beats", "episode_plan"];
+  const phaseStep = (phase: SeasonPlanPhase): SeasonPlanStep => phase === "story_spine" ? "story_spine" : phase === "story_beats" ? "story_beats" : "episode_plan";
+  return {
+    ...draft,
+    checkpoints: draft.checkpoints.map((checkpoint) => {
+      const checkpointIndex = steps.indexOf(checkpoint.step);
+      return {
+        ...checkpoint,
+        snapshot: {
+          ...checkpoint.snapshot,
+          phaseVersions: draft.phaseVersions.filter((version) => steps.indexOf(phaseStep(version.phase)) < checkpointIndex),
+          lockedDecisions: draft.lockedDecisions.filter((decision) => steps.indexOf(phaseStep(decision.sourcePhase)) < checkpointIndex),
+        },
+      };
+    }),
+  };
+}
+
 function complete(jobId: string, input: JobInput, draft: PlotLabSeasonPlanDraft): void {
+  assertNoSupersededEntityLeak(draft);
   const now = new Date();
   db.transaction((tx) => {
     const job = tx.select().from(aiJobs).where(eq(aiJobs.id, jobId)).get();
     if (!job?.plotLabSessionId) throw new Error("Season planning job is missing its session.");
     const row = tx.select().from(plotLabSessions).where(and(eq(plotLabSessions.id, job.plotLabSessionId), eq(plotLabSessions.activeJobId, jobId))).get();
     if (!row) throw new Error("Season planning session changed.");
-    const versionedDraft = addCompletionVersions(draft, input, jobId, now);
+    const versionedDraft = refreshCheckpointLineage(addCompletionVersions(draft, input, jobId, now));
     const finalDraft = { ...versionedDraft, activeJobId: undefined, failedStage: undefined, failure: undefined, version: draft.version + 1, updatedAt: now.toISOString() };
     const latest = tx.select({ sequence: plotLabMessages.sequence }).from(plotLabMessages).where(eq(plotLabMessages.sessionId, row.id)).orderBy(desc(plotLabMessages.sequence)).limit(1).get();
     const applied = input.instruction?.trim() ? ` I applied your instruction from the ${finalDraft.activePhase.replaceAll("_", " ")} and carried its causal effects downstream.` : "";
@@ -291,11 +313,19 @@ async function run(jobId: string): Promise<void> {
     const job = db.select().from(aiJobs).where(eq(aiJobs.id, jobId)).get(); if (!job?.inputSnapshotJson || job.status !== "pending") return;
     const input = JSON.parse(job.inputSnapshotJson) as JobInput; let draft = hydrateSeasonPlanDraft(input.draft); const model = await resolveSeasonPlanGemini();
     const writerGuidance = formatWriterDirectives(draft.writerDirectives, draft.guidance);
+    const startAt = input.startAt ?? "story_spine";
+    const fullRunsSpine = input.mode === "full" && startAt === "story_spine";
+    const fullRunsIdeas = input.mode === "full" && startAt !== "episode_plan";
 
-    if (input.mode === "spine" || input.mode === "full") {
+    if (input.mode === "spine" || fullRunsSpine) {
       stage = "season_mapping"; setStage(jobId, stage, "generating_spine");
       const mapped = await traced(jobId, stage, model.modelId, { source: input.source, guidance: writerGuidance }, () => mapSeasonStory({ source: input.source, model, guidance: writerGuidance }));
-      draft = { ...draft, storyState: mapped.storyState, spine: mapped.spine, sourceReceipt: input.source.receipt, status: input.mode === "spine" ? "spine_ready" : "generating_ideas" }; checkpoint(jobId, draft);
+      draft = { ...draft, storyState: mapped.storyState, spine: mapped.spine, sourceReceipt: input.source.receipt, status: input.mode === "spine" ? "spine_ready" : "generating_ideas" };
+      if (input.mode === "full") {
+        draft = lockSeasonPhaseDecisions(draft, "story_spine");
+        draft = upsertSeasonCheckpoint(draft, "story_beats");
+      }
+      checkpoint(jobId, draft);
       if (input.mode === "spine") return complete(jobId, input, draft);
     }
 
@@ -306,7 +336,7 @@ async function run(jobId: string): Promise<void> {
       return complete(jobId, input, draft);
     }
 
-    if (input.mode === "ideas" || input.mode === "full") {
+    if (input.mode === "ideas" || fullRunsIdeas) {
       stage = "season_ideation"; setStage(jobId, stage, "generating_ideas");
       const storyState = draft.storyState!;
       const portfolio = await traced(jobId, "season_idea_portfolio", model.modelId, { storyState, spine: draft.spine, guidance: writerGuidance }, () => generateSeasonIdeaPortfolio({ source: input.source, storyState, spine: draft.spine, guidance: writerGuidance, model }));
@@ -317,7 +347,12 @@ async function run(jobId: string): Promise<void> {
         ideas = ideas.map((idea) => ({ ...idea, preference: chosen.has(idea.id) ? "up" : "neutral", selected: chosen.has(idea.id) }));
         for (const page of ideaPages) page.ideas = page.ideas.map((idea) => ideas.find((item) => item.id === idea.id)!);
       }
-      draft = { ...draft, ideaPages, ideas, status: input.mode === "ideas" ? "ideas_ready" : "generating_arcs" }; checkpoint(jobId, draft);
+      draft = { ...draft, ideaPages, ideas, status: input.mode === "ideas" ? "ideas_ready" : "generating_arcs" };
+      if (input.mode === "full") {
+        draft = lockSeasonPhaseDecisions(draft, "story_beats");
+        draft = upsertSeasonCheckpoint(draft, "episode_plan");
+      }
+      checkpoint(jobId, draft);
       if (input.mode === "ideas") return complete(jobId, input, draft);
     }
 
@@ -345,7 +380,9 @@ async function run(jobId: string): Promise<void> {
       const planned = await traced(jobId, stage, model.modelId, { selectedIdeaIds, spine: draft.spine, guidance: writerGuidance, directiveIds: draft.writerDirectives.map((directive) => directive.id), target: input.target }, () => planSeasonArcs({ source: input.source, storyState: draft.storyState!, spine: draft.spine, ideas: draft.ideas, selectedIdeaIds, guidance: writerGuidance, writerDirectives: draft.writerDirectives, model }));
       const result = planned.result; const firstPlanned = result.arcs.find((arc) => arc.status !== "completed");
       const firstEpisodeToWrite = firstPlanned?.status === "current" ? (input.source.latestPlottedEpisode ?? 1) + 1 : firstPlanned?.startEpisode;
-      draft = { ...draft, arcs: result.arcs, threadPlan: result.threadPlan, characterThreads: result.characterThreads, monetizationPlan: result.monetizationPlan, seasonPromise: result.seasonPromise, startEpisode: firstEpisodeToWrite, endingEpisode: result.endingEpisode, recommendedEndingEpisode: result.endingEpisode, endingExtensionRationale: result.endingExtensionRationale || undefined, warnings: [...new Set([...draft.warnings, ...planned.warnings])], status: "generating_episodes" }; checkpoint(jobId, draft);
+      draft = { ...draft, arcs: result.arcs, threadPlan: result.threadPlan, characterThreads: result.characterThreads, monetizationPlan: result.monetizationPlan, seasonPromise: result.seasonPromise, startEpisode: firstEpisodeToWrite, endingEpisode: result.endingEpisode, recommendedEndingEpisode: result.endingEpisode, endingExtensionRationale: result.endingExtensionRationale || undefined, warnings: [...new Set([...draft.warnings, ...planned.warnings])], status: "generating_episodes" };
+      draft = lockSeasonPhaseDecisions(draft, "enriched_spine");
+      checkpoint(jobId, draft);
     }
 
     if (input.mode === "arcs" || input.mode === "episodes" || input.mode === "full") {
