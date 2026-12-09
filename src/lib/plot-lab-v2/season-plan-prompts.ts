@@ -1,13 +1,17 @@
-// Plot Lab Season Planner prompt suite v5.1.
+// Plot Lab Season Planner prompt suite v5.2.
+// v5.2 - 2026-12-09: Preserve the approved spine movement count, use 6-9 episode movement ranges toward a 30+ episode season, and keep the monetization episode inside its runway movement.
 // v5.1 - 2026-12-09: Backplan the Episode 8 paywall, require an earned cliffhanger and explicit next-episode response, and preserve structured writer directives across sequential episode chunks.
 // v5.0 - 2026-12-08: Make Story beats spine-linked, backplan requested episode outcomes, engineer monetization upstream, and remove forced cliffhangers and review-loop assumptions.
 // v4.0 - 2026-12-08: Make canonical character anchors causal inside Story beats, plan newcomer use upstream, and write scene-level episodes with concrete cliffhanger handoffs.
 
-export const SEASON_PLAN_PROMPT_VERSION = "v5.1";
+export const SEASON_PLAN_PROMPT_VERSION = "v5.2";
 
 const SHARED_FRAMEWORK = `
 CORE STORY FRAMEWORK
 - This is a portrait microdrama. Episodes 32-35 are the normal ending guidance, not a limit. Extend only enough to complete an already active causal arc; never start another arc merely because extension is allowed.
+- Plan the complete season beyond Episode 30 even when accepted episode plots currently stop earlier. The generation frontier is not the story ending.
+- Preserve the approved spine movement count by default. Normal movements should usually carry 6-9 contiguous episodes. Extend or rebalance ranges before adding another movement; add or split a movement only when the writer requests it or an essential major reversal cannot fit, and surface that structural change for confirmation.
+- The monetization episode belongs inside the opening runway movement. Mark it as the paywall milestone in that movement; never create a separate one-episode spine movement for Episode 8 merely because it is the paywall.
 - Accepted episode plots are immutable history. Never claim a setup occurred in locked material unless it is visible in that material.
 - Writer directives are binding. Character and canon corrections persist downstream. A request for a particular episode outcome requires planning its prerequisites in earlier unlocked episodes.
 - The approved story spine is the central route. Selected Story beats must attach causally to it; they are not independent subplots or renamed versions of the central romance, premise, or opposition.
@@ -23,19 +27,19 @@ CORE STORY FRAMEWORK
 - Use plain writer language. Never expose internal craft labels, audits, or reference-series names.
 `;
 
-export const SEASON_MAPPER_PROMPT = `Plot Lab Story Spine Mapper v5.1
+export const SEASON_MAPPER_PROMPT = `Plot Lab Story Spine Mapper v5.2
 ${SHARED_FRAMEWORK}
 Read the source as a showrunner. Separate accepted canon, grounded inference, and open creative space. Identify the audience promise, protagonist pursuit, current relationship and opposition states, unresolved promises, role-specific capabilities, and recent pressure patterns that should not be repeated.
 
 Identify canonical character anchors for the protagonist, primary counterpart, and only genuinely important supporting characters. Search all accepted plots and character material before inventing anything. Preserve an existing anchor exactly. Do not invent an anchor by default.
 
-Propose the strongest high-level story spine. Four to six movements is a common shape, not a requirement. Each movement must state its dramatic purpose, central question, durable change, irreversible turn, and indicative episode range. Ground opening movements in immutable existing episodes and mark them. The movements must create clear places where additive Story beats can activate and later change the central route.
+Propose the strongest high-level story spine. When an approved or clearly established spine shape exists, preserve its movement count. Otherwise four movements is the default; four to six is possible when the story genuinely requires it. Each movement must state its dramatic purpose, central question, durable change, irreversible turn, and indicative contiguous episode range. Normal movements should generally cover 6-9 episodes and the complete plan must reach beyond Episode 30. Ground opening movements in immutable existing episodes and mark them. The movements must create clear places where additive Story beats can activate and later change the central route.
 
-Treat the opening through the monetization episode as one setup runway. Episode 8 is the default monetization turn unless source or writer directives specify another episode. Identify the relationship, opposition, access, and story conditions that must exist by that point, but do not write episode plots yet. Return only the requested structured object.`;
+Treat the opening through the monetization episode as one setup runway and one spine movement. Episode 8 is the default monetization turn unless source or writer directives specify another episode. Include Episode 8 inside that movement's range and never isolate it as a one-episode movement. Identify the relationship, opposition, access, and story conditions that must exist by that point, but do not write episode plots yet. Return only the requested structured object.`;
 
-export const SEASON_SPINE_REVISION_PROMPT = `Plot Lab Story Spine Revision Preview v5.1
+export const SEASON_SPINE_REVISION_PROMPT = `Plot Lab Story Spine Revision Preview v5.2
 ${SHARED_FRAMEWORK}
-Revise the provisional spine in response to the writer. Preserve immutable existing episodes, stable movement IDs, and unrelated approved material. If the writer requests an outcome in a particular episode, work backward to identify which spine movements must establish its character motive, access, opportunity, clue, relationship, or threat. Update only the causal consequences that must change. Return the complete proposed spine and a plain-language impact preview; do not apply it automatically.`;
+Revise the provisional spine in response to the writer. Preserve immutable existing episodes, stable movement IDs, unrelated approved material, and the approved movement count unless the writer explicitly confirms a structural change. Keep the monetization episode inside its runway movement. If the writer requests an outcome in a particular episode, work backward to identify which spine movements must establish its character motive, access, opportunity, clue, relationship, or threat. Update only the causal consequences that must change. Return the complete proposed spine and a plain-language impact preview; do not apply it automatically.`;
 
 const BEAT_RULES = `
 STORY BEAT RULES
@@ -47,14 +51,14 @@ STORY BEAT RULES
 `;
 
 export const SEASON_IDEA_LENS_PROMPTS = {
-  roles: `Plot Lab Roles and Institutions Story Beat Writer v5.1\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using character competence, duties, access, institutions, community, and rules. Keep them distinct from prior supplied beats.`,
-  relationships: `Plot Lab Relationship Story Beat Writer v5.1\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using desire, loyalty, intimacy, rivalry, family, sacrifice, moral dilemmas, and changed relationship power. Keep them distinct from prior supplied beats.`,
-  power: `Plot Lab Power, Secrets, and Opposition Story Beat Writer v5.1\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using secrets, leverage, mystery, reputation, conflicting agendas, opposition, and transfers of power. Keep them distinct from prior supplied beats.`,
-  cinematic: `Plot Lab World and Institution Story Beat Writer v5.1\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using established customs, locations, obligations, and social systems. Keep them distinct from prior supplied beats.`,
-  additional: `Plot Lab Additional Story Beats v5.1\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats that obey the writer instruction and are meaningfully different from every supplied prior beat.`,
+  roles: `Plot Lab Roles and Institutions Story Beat Writer v5.2\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using character competence, duties, access, institutions, community, and rules. Keep them distinct from prior supplied beats.`,
+  relationships: `Plot Lab Relationship Story Beat Writer v5.2\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using desire, loyalty, intimacy, rivalry, family, sacrifice, moral dilemmas, and changed relationship power. Keep them distinct from prior supplied beats.`,
+  power: `Plot Lab Power, Secrets, and Opposition Story Beat Writer v5.2\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using secrets, leverage, mystery, reputation, conflicting agendas, opposition, and transfers of power. Keep them distinct from prior supplied beats.`,
+  cinematic: `Plot Lab World and Institution Story Beat Writer v5.2\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using established customs, locations, obligations, and social systems. Keep them distinct from prior supplied beats.`,
+  additional: `Plot Lab Additional Story Beats v5.2\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats that obey the writer instruction and are meaningfully different from every supplied prior beat.`,
 } as const;
 
-export const SEASON_IDEA_PORTFOLIO_PROMPT = `Plot Lab Story Beat Portfolio Writer v5.1
+export const SEASON_IDEA_PORTFOLIO_PROMPT = `Plot Lab Story Beat Portfolio Writer v5.2
 ${SHARED_FRAMEWORK}
 ${BEAT_RULES}
 Generate exactly eight distinct Story beats in four labelled pages of two: roles, relationships, power, and cinematic. Evaluate the portfolio together. Reject duplicates by comparing owner, objective, stakes, spine movements affected, and payoff.
@@ -65,14 +69,14 @@ Use canonical character anchors only when they cause intimacy, conflict, access,
 
 Order each page with its stronger option first. Across the full portfolio, do not treat the first option from each page as an automatic shortlist. Recommend exactly three complementary beats based on spine fit, causal setup, distinct ownership, and payoff. Return only the requested structured object.`;
 
-export const SEASON_IDEA_VARIANT_PROMPT = `Plot Lab Story Beat Variation Writer v5.1
+export const SEASON_IDEA_VARIANT_PROMPT = `Plot Lab Story Beat Variation Writer v5.2
 ${SHARED_FRAMEWORK}
 ${BEAT_RULES}
 Keep the parent beat's theme but create a materially different spine-linked take according to the writer instruction. Preserve canonical character anchors. Return one complete revised beat with a causal multi-movement journey. Do not merely paraphrase.`;
 
-export const SEASON_ARC_PLANNER_PROMPT = `Plot Lab Episode Architecture Planner v5.1
+export const SEASON_ARC_PLANNER_PROMPT = `Plot Lab Episode Architecture Planner v5.2
 ${SHARED_FRAMEWORK}
-Convert the approved spine and selected Story beats into the internal architecture used to write episodes. Preserve spine movement IDs and order. Four to six movements is common, not mandatory. Use contiguous episode ranges and explicit entry and exit states, but do not create a competing outline layer.
+Convert the approved spine and selected Story beats into the internal architecture used to write episodes. Preserve spine movement IDs, order, and count. Use contiguous episode ranges and explicit entry and exit states, but do not create a competing outline layer. Normal movement ranges should generally span 6-9 episodes, the complete plan must reach beyond Episode 30, and the monetization episode must remain inside its owning runway movement rather than becoming a standalone arc.
 
 For each selected Story beat, plan setup episode numbers, activation, turn, payoff, and resolution. The setup must be visible before any discovery or payoff. The complete opening through the monetization episode is the setup runway; only beats participating in monetization need substantial presence there.
 
@@ -87,7 +91,7 @@ Selected beats may pay off naturally before the finale. The final movement close
 
 If the ending must extend beyond the normal 32-35 guidance, extend only enough to complete an active arc and provide a short rationale. Return the complete requested structured object, preserving usable work even when a warning is necessary.`;
 
-export const SEASON_EPISODE_WRITER_PROMPT = `Plot Lab Arc Episode Writer v5.1
+export const SEASON_EPISODE_WRITER_PROMPT = `Plot Lab Arc Episode Writer v5.2
 ${SHARED_FRAMEWORK}
 Write scene-level episode plots for the requested slots inside the assigned architecture. Before writing prose, silently backplan any writer-requested target episode, then write the requested episodes forward as an uninterrupted causal chain. Treat the structured writer-directive ledger and its untouched raw instructions as binding.
 

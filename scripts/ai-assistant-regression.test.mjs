@@ -14,6 +14,8 @@ const [
   promptsRoute,
   seedPrompts,
   prompts,
+  workbookPlotRevisions,
+  contentRoute,
 ] = await Promise.all([
   read("src/components/ai/AIChatSidebar.tsx"),
   read("src/app/doc/[id]/page.tsx"),
@@ -23,6 +25,8 @@ const [
   read("src/app/api/prompts/route.ts"),
   read("src/lib/ai/seed-prompts.ts"),
   read("src/lib/ai/prompts.ts"),
+  read("src/lib/ai/workbook-plot-revisions.ts"),
+  read("src/app/api/documents/[id]/tabs/[tabId]/content/route.ts"),
 ]);
 const chatPrompt = prompts.slice(
   prompts.indexOf("export const CHAT_SYSTEM_PROMPT"),
@@ -32,6 +36,12 @@ const chatPrompt = prompts.slice(
 includes(sidebar, 'tabType === "microdrama_plots"', "Plots should have contextual Assistant guidance.");
 includes(sidebar, 'tabType === "predefined_episodes"', "Predefined Episodes should have contextual Assistant guidance.");
 includes(sidebar, 'tabType === "characters"', "Characters should have contextual Assistant guidance.");
+includes(sidebar, 'tabType === "workbook"', "Workbook should have a dedicated story-room empty state.");
+includes(sidebar, "View threads", "Workbook should surface the thread map action.");
+includes(sidebar, "Explore directions", "Workbook should surface alternative-chain brainstorming.");
+includes(sidebar, "Compress / extend", "Workbook should surface season restructuring.");
+includes(sidebar, "Review & apply to Microdrama Plots", "Workbook proposals should require explicit apply.");
+includes(sidebar, 'entry.type === "message" && entry.mode === "chat"', "Workbook chat branches should be restored into model conversation state.");
 includes(sidebar, "Open Predefined Lab", "Predefined Episodes should link to Predefined Lab.");
 includes(sidebar, "Add Character", "Characters should retain the Add Character action.");
 includes(sidebar, 'placeholder={plotLabActive ? "Chat with Levi..." : "What would you like to do?"}', "Chat composer should remain available.");
@@ -41,6 +51,8 @@ excludes(sidebar, 'handleStartJob("next_reference_episode")', "Assistant should 
 
 includes(documentPage, "onOpenPredefinedLab={handleOpenPredefinedLab}", "Assistant should use the page-level Predefined Lab handoff.");
 includes(documentPage, "setAiSidebarOpen(false)", "Successful Predefined Lab handoff should close the Assistant.");
+includes(documentPage, "const AI_SIDEBAR_DEFAULT = 560", "Workbook story-room chat should open at a readable width.");
+includes(documentPage, 'activeTab?.type === "workbook" && aiSidebarWidth < 560', "Saved narrow sidebars should widen for Workbook review.");
 
 excludes(editRoute, "getCharacterQuestionnaireStatus", "Chat/edit modes should not query questionnaire status.");
 excludes(editRoute, "CHARACTER_QUESTIONNAIRE_INCOMPLETE", "Chat/edit modes should not be questionnaire-gated.");
@@ -56,17 +68,25 @@ includes(promptsRoute, 'new Set(["prepare_character_questionnaire"])', "Retired 
 includes(promptsRoute, "!RETIRED_PROMPT_IDS.has(row.id)", "Retired prompts should be hidden from all prompt lists.");
 includes(promptsRoute, "status: 410", "Retired prompts should not be updateable.");
 excludes(seedPrompts, 'id: "prepare_character_questionnaire"', "Retired questionnaire prompt should not be seeded.");
-includes(seedPrompts, 'label: "Chat Mode v1.1"', "The revised chat prompt should carry a new version label.");
+includes(seedPrompts, 'label: "Workbook Chat Mode v1.2"', "The revised Workbook chat prompt should carry a new version label.");
 includes(seedPrompts, 'label: "Predefined Lab: Write Episode Draft v1.5"', "The predefined draft prompt should carry the current version.");
 includes(seedPrompts, 'label: "Predefined Lab: Iterate Draft v1.4"', "The predefined revision prompt should carry the current version.");
 includes(prompts, "Whenever the episode changes to a different location", "Predefined drafts should establish every actual location change visually.");
 includes(prompts, "If a location change lacks one, add it before action or dialogue", "Predefined revisions should restore missing location-establishing visuals.");
 
-includes(prompts, "Chat Mode prompt v1.1", "Chat prompt should document its version.");
+includes(prompts, "Chat Mode prompt v1.2", "Chat prompt should document its version.");
+includes(prompts, "2026-12-09", "Workbook thread prompt should include the dated changelog entry.");
 includes(prompts, "2026-11-11", "Chat prompt should include the dated changelog entry.");
 includes(chatPrompt, "The Characters tab is authoritative for any completed character profiles.", "Completed Character profiles should remain authoritative.");
 includes(chatPrompt, "Microdrama Plots, Predefined Episodes, and Original Research", "Incomplete Characters should fall back to established story context.");
 includes(chatPrompt, "clearly label them as proposals", "New fictional details should be identified as proposals.");
 excludes(chatPrompt, "use only the names from the Characters tab. Never use the name of any real person", "Chat should no longer require names to originate in Characters.");
+includes(chatPrompt, "WORKBOOK PLOT ROOM", "Workbook chat should carry the thread-aware plot-room contract.");
+includes(chatPrompt, "[PLOT_REVISION_START]", "Workbook chat should emit apply-ready plot boundaries.");
+includes(chatPrompt, "Extend or compress the season", "Workbook chat should support user-directed season length changes.");
+includes(workbookPlotRevisions, "mergeWorkbookPlotRevision", "Workbook revisions should merge exact episode sections.");
+includes(workbookPlotRevisions, "new Set(episodeNumbers)", "Workbook revision parsing should reject duplicate episode numbers.");
+includes(contentRoute, 'versionReason === "workbook_levi_plot_revision"', "Workbook plot saves should attach bounded lineage metadata.");
+includes(contentRoute, "affectedEpisodeNumbers", "Workbook plot lineage should retain affected episode scope.");
 
 console.log("AI Assistant regression checks passed.");

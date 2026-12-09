@@ -9,6 +9,11 @@ import type { useJob, JobKind } from "@/lib/ai/useJob";
 import { handleTextareaLineMoveKeyDown } from "@/lib/editing/line-move";
 import { taggedTextToTiptapDoc } from "@/lib/editor/tagged-parser";
 import { inferPlotLabDecisionSection } from "@/lib/plot-lab/workflow";
+import {
+  mergeWorkbookPlotRevision,
+  parseWorkbookPlotRevision,
+  stripWorkbookPlotRevisionMarkers,
+} from "@/lib/ai/workbook-plot-revisions";
 
 type AIJobController = ReturnType<typeof useJob>;
 
@@ -64,7 +69,7 @@ export function stripTagsForDisplay(text: string): string {
       .filter((s) => s.length > 0)
       .join("\n\n");
   }
-  return working
+  return stripWorkbookPlotRevisionMarkers(working)
     .replace(/\[\/(?:H\d|OL|UL|P|HR)\]/g, "")
     .split("\n")
     .map((l) => l.replace(/^\[(?:H\d|OL|UL|P|HR)\]\s*/, ""))
@@ -84,6 +89,9 @@ function assistantEmptyState(tabType: string, plotLabActive: boolean): string {
   }
   if (tabType === "characters") {
     return "Ask for character help, or add a character heading above.";
+  }
+  if (tabType === "workbook") {
+    return "Use Levi as a story room: understand active threads, explore alternative chains, revise selected plots, or extend and compress the season. Nothing changes until you apply a proposal.";
   }
   return "Ask the Assistant for help with this document.";
 }
@@ -417,6 +425,8 @@ export default function AIChatSidebar({
   const [plotLabSaveKind, setPlotLabSaveKind] = useState<PlotLabSaveKind>("episode_sketch_lock");
   const [plotLabEpisodeNumber, setPlotLabEpisodeNumber] = useState("");
   const [isPlotLabSaving, setIsPlotLabSaving] = useState(false);
+  const [applyingWorkbookProposal, setApplyingWorkbookProposal] = useState<string | null>(null);
+  const [appliedWorkbookProposals, setAppliedWorkbookProposals] = useState<Set<string>>(() => new Set());
   const [sendOnEnter, setSendOnEnter] = useState(() => {
     try { return localStorage.getItem("ai-send-on-enter") === "true"; } catch { return false; }
   });
@@ -634,6 +644,13 @@ export default function AIChatSidebar({
             : { type: "message" as const, id: e.id, role: e.role as "user" | "assistant", content: e.content || "", mode: e.mode as Mode }
         );
         setHistory(loaded);
+        setMessages(
+          loaded
+            .filter((entry): entry is Extract<HistoryEntry, { type: "message" }> =>
+              entry.type === "message" && entry.mode === "chat"
+            )
+            .map((entry) => ({ role: entry.role, content: entry.content })),
+        );
         setHistoryLoaded(true);
       })
       .catch(() => setHistoryLoaded(true));
@@ -764,6 +781,59 @@ export default function AIChatSidebar({
       originTabId,
     });
   }, [input, isStreaming, messages, sendMessages, mode, activeTab, persistEntry, buildUserMessage]);
+
+  const primeWorkbookPrompt = useCallback((prompt: string) => {
+    setInput(prompt);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, []);
+
+  const applyWorkbookPlotProposal = useCallback(async (content: string, proposalKey: string) => {
+    const proposal = parseWorkbookPlotRevision(content);
+    if (!proposal || applyingWorkbookProposal) return;
+    const target = tabs.find((tab) => tab.type === "microdrama_plots");
+    if (!target) {
+      setError("Could not find the Microdrama Plots tab.");
+      return;
+    }
+    const episodeLabel = proposal.episodeNumbers.join(", ");
+    if (!window.confirm(`Apply the proposed replacement for Episode${proposal.episodeNumbers.length === 1 ? "" : "s"} ${episodeLabel} to Microdrama Plots? A version checkpoint will be created.`)) return;
+
+    const latestWriterInstruction = [...history]
+      .reverse()
+      .find((entry): entry is Extract<HistoryEntry, { type: "message" }> => entry.type === "message" && entry.role === "user")
+      ?.content ?? "";
+    setApplyingWorkbookProposal(proposalKey);
+    setError(null);
+    try {
+      await onFlushPendingSave();
+      const currentTagged = tiptapJsonToTagged(target.content);
+      const mergedTagged = mergeWorkbookPlotRevision(currentTagged, proposal.taggedContent);
+      const res = await fetch(`/api/documents/${documentId}/tabs/${target.id}/content`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: JSON.stringify(taggedTextToTiptapDoc(mergedTagged)),
+          forceVersion: true,
+          versionReason: "workbook_levi_plot_revision",
+          lineageMetadata: {
+            source: "workbook_levi_chat",
+            writerInstruction: latestWriterInstruction,
+            affectedEpisodeNumbers: proposal.episodeNumbers,
+            assistantProposal: stripTagsForDisplay(content),
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(data.error || "Could not apply the plot revision.");
+      await onAIJobApplied(target.id);
+      setAppliedWorkbookProposals((current) => new Set(current).add(proposalKey));
+      setNotice(`Applied Episode${proposal.episodeNumbers.length === 1 ? "" : "s"} ${episodeLabel} to Microdrama Plots.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not apply the plot revision.");
+    } finally {
+      setApplyingWorkbookProposal(null);
+    }
+  }, [applyingWorkbookProposal, documentId, history, onAIJobApplied, onFlushPendingSave, tabs]);
 
   const handlePlotLabDecision = useCallback((decisionText: string, sourceAssistantText?: string) => {
     if (!plotLabActive || !decisionText.trim() || isStreaming) return;
@@ -1014,7 +1084,7 @@ export default function AIChatSidebar({
       </div>
 
       {/* ─── Contextual actions ─── */}
-      {!plotLabActive && ["microdrama_plots", "predefined_episodes", "characters"].includes(activeTab.type) && (
+      {!plotLabActive && ["workbook", "microdrama_plots", "predefined_episodes", "characters"].includes(activeTab.type) && (
         <div className="flex-shrink-0 border-b border-border px-3 py-2">
           <div className="mb-1.5 flex items-center justify-between">
             <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Actions</span>
@@ -1069,6 +1139,45 @@ export default function AIChatSidebar({
             </div>
           )}
 
+          {activeTab.type === "workbook" && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-foreground">Story threads</div>
+                  <div className="text-[10px] leading-4 text-muted-foreground">
+                    Understand the current story, explore branches, then apply only what you approve.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => primeWorkbookPrompt("Summarize the active, waiting, converging, and resolved story threads in the current Microdrama Plots. For each thread, show its participants, current state, last meaningful movement, and the strongest next possibilities. Do not revise any plots yet.")}
+                  disabled={isStreaming || isAIBusy}
+                  className="min-h-11 shrink-0 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+                >
+                  View threads
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {[
+                  ["Explore directions", "Propose three materially different future plot chains from the current approved plots. Compare what each chain does to the active story threads. Start with compact alternatives; do not write full episode plots yet."],
+                  ["Revise plots", "Revise these plots: [episodes or range]. Preserve these threads: [threads]. Change: [what the writer wants]. Show the affected threads and causal ripple before the apply-ready episode plots."],
+                  ["Compress / extend", "I want to [compress or extend] the plot from [current range] to [target range]. Preserve: [threads]. First propose the thread strategy and new episode-block shape; do not generate the full chain until I confirm."],
+                  ["Cliffhangers", "Give me micro and macro cliffhanger possibilities for Episode [number]. Retain these threads: [threads]. For each option show required setup, the final visible event, and the next-episode consequence."],
+                ].map(([label, prompt]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => primeWorkbookPrompt(prompt)}
+                    disabled={isStreaming || isAIBusy}
+                    className="min-h-11 rounded-md border border-border bg-card px-2.5 py-2 text-left text-[11px] font-medium text-foreground hover:border-indigo-400 hover:bg-indigo-50 disabled:opacity-50 dark:hover:bg-indigo-950/30"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {activeTab.type === "predefined_episodes" && (
             <button
               type="button"
@@ -1116,6 +1225,10 @@ export default function AIChatSidebar({
               </div>
             );
           }
+          const workbookProposal = activeTab.type === "workbook" && entry.role === "assistant"
+            ? parseWorkbookPlotRevision(entry.content)
+            : null;
+          const proposalKey = entry.id ?? `history-${i}`;
           return (
             <div
               key={`h-${i}`}
@@ -1137,6 +1250,25 @@ export default function AIChatSidebar({
                       actionsEnabled={i === latestActionableHistoryIndex}
                       onPlotLabDecision={entry.mode === "plot_lab_chat" ? handlePlotLabDecision : undefined}
                     />
+                    {workbookProposal && (
+                      <div className="rounded-md border border-indigo-200 bg-indigo-50/70 p-2 dark:border-indigo-800 dark:bg-indigo-950/30">
+                        <div className="mb-2 text-[11px] text-indigo-700 dark:text-indigo-300">
+                          Apply-ready plot proposal · Episode{workbookProposal.episodeNumbers.length === 1 ? "" : "s"} {workbookProposal.episodeNumbers.join(", ")}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void applyWorkbookPlotProposal(entry.content, proposalKey)}
+                          disabled={applyingWorkbookProposal === proposalKey || appliedWorkbookProposals.has(proposalKey)}
+                          className="min-h-11 w-full rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {appliedWorkbookProposals.has(proposalKey)
+                            ? "Applied to Microdrama Plots"
+                            : applyingWorkbookProposal === proposalKey
+                              ? "Applying..."
+                              : "Review & apply to Microdrama Plots"}
+                        </button>
+                      </div>
+                    )}
                     {entry.mode === "plot_lab_save_preview" && i === latestActionableHistoryIndex && (
                       <button
                         type="button"
