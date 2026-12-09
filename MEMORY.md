@@ -4,6 +4,29 @@ Decision log and session summaries. Read at every session start.
 
 ---
 
+## Session - 2026-12-08 (Levi V2 causal planning v5 implemented locally)
+
+- Worktree: `D:/codex-global/anw-plot-lab-prompt-quality`; branch `feat/plot-lab-character-driven-episodes`. Prompt suite v5.1 is implemented locally and is not pushed, merged, deployed, or live.
+- Canonical scope now strips all Levi-managed plot sections before computing accepted plots, latest locked episode, and the source receipt. Old generated routes can no longer become false immutable canon.
+- The prompts now make the approved spine the central route, treat selected Story beats as season-level causal threads, backplan target-episode requests, plan the monetization turn upstream, require motive/intention/access/opportunity for character actions and discoveries, reuse established character traits, and use earned outgoing turns instead of forced cliffhangers.
+- Episodes 32-35 are guidance rather than a hard cap. Levi may extend minimally to complete an active arc and records the rationale. Advisory content findings no longer fail generation: the creative critic, repair, continuity-review, and creative-review calls were removed; missing-episode technical retry remains.
+- Writer text/voice guidance is stored as structured directives and carried to the relevant downstream prompts. Autobuild uses three complementary model-recommended Story beats rather than the first beat on the first three pages.
+- The start flow now compiles and displays locked scope before resolving the AI provider or starting paid generation. Feedback or edits that may alter a written episode, approved spine, or approved phase decision require an explicit user confirmation in the UI and at the service boundary; prior versions remain in history.
+- The visible flow remains Story spine -> Story beats -> Episode plan. Monetization and ending-extension context appear as compact episode-plan details; enriched-spine architecture remains internal for compatibility.
+- Automated verification passed after the locked-change addition: TypeScript, focused ESLint, season-plan tests, Plot Lab V2 state-machine and mocked API suites, production build, and diff checks. Earlier in the same worktree, the real-AI contract/static, migration, and corrective suites also passed.
+- No paid real-AI generation, authenticated browser dogfood, push, PR, merge, or deploy was performed for v5.1.
+
+## Session - 2026-12-08 (Levi V2 character-driven episode quality live)
+
+- Released the prompt-first Levi episode-quality upgrade through PR #179. It merged to `main` as `61d42c9685f8b4878f0c347bdd9aa1cf656d3b88` and deployed successfully to the active production VM-2 service.
+- Prompt suite v4.0 preserves existing character anchors, uses those anchors causally in selected Story beats, requires new named story-bearing characters to originate in beats and recur to payoff/exit, targets 2-4 playable scene movements per episode, balances episode density, and requires concrete in-motion non-finale cliffhangers.
+- Creative and continuity review are advisory only: findings become warnings and usable generation is retained. Automatic creative/continuity rewrites were removed; technical missing-episode retry remains.
+- Backward compatibility: season drafts hydrate to schema v4 and stored v3 Story beats normalize missing `characterAnchorUses` safely.
+- Verification passed: season-plan, Plot Lab V2, real-AI contract/static, migration, corrective, focused ESLint, production build, and diff checks. No paid real-AI generation was run.
+- Production verification passed on VM-2: checkout matched the merge commit, PM2 was online on port 3004, and public login plus auth-session endpoints returned HTTP 200.
+- Deployment routing lesson: VM-1 contains `RETIRED_PROD_ON_VM2.txt`; production is VM-2 at `plotpix-2@192.168.0.170`, reachable through VM-1's private network route. Do not verify production against the retired VM-1 checkout.
+- Still open: authenticated production creation and end-to-end Plot Lab smoke, plus an explicitly approved paid real-AI run to evaluate the new content contract with writer feedback.
+
 ## Session - 2026-12-08 (Levi V2 phase UX and end-to-end test handoff)
 
 - Project/worktree: `D:/codex-global/anw-plot-lab-levi-v2-execution`; branch `feat/plot-lab-levi-v2-execution`; localhost `http://localhost:3012/doc/z5d_mcSWWCok`.

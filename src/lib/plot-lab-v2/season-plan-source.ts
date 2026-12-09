@@ -73,19 +73,18 @@ export async function compileSeasonPlanSource(
   const canonicalContentFor = (type: string): string | null => stripAllManagedSections(contentFor(type));
   const render = (type: string, max: number): string => trimContext(tiptapJsonToTagged(contentFor(type)), max);
 
-  const plots = episodeContext(contentFor("microdrama_plots"), 35);
   const canonicalPlots = episodeContext(canonicalContentFor("microdrama_plots"), 35);
   const scripts = episodeContext(contentFor("predefined_episodes"), 3);
   const packet = {
     orientation: document.orientation,
-    acceptedPlots: trimContext(plots.text, 70_000),
+    acceptedPlots: trimContext(canonicalPlots.text, 70_000),
     predefinedEvidence: trimContext(scripts.text, 35_000),
     decisions: trimContext(tiptapJsonToTagged(canonicalContentFor("plot_lab_decisions")), 25_000),
     characters: render("characters", 25_000),
     writerSketch: render("episode_sketches", 25_000),
     worldState: render("world_state", 20_000),
     seriesOverview: render("series_overview", 20_000),
-    latestPlottedEpisode: plots.latest,
+    latestPlottedEpisode: canonicalPlots.latest,
     latestScriptedEpisode: scripts.latest,
   };
   const sectionInputs: Array<[string, string, string]> = [
@@ -107,7 +106,7 @@ export async function compileSeasonPlanSource(
     receipt: {
       capturedAt: now.toISOString(),
       sourceHash,
-      latestPlottedEpisode: plots.latest,
+      latestPlottedEpisode: canonicalPlots.latest,
       latestScriptedEpisode: scripts.latest,
       sections,
     },

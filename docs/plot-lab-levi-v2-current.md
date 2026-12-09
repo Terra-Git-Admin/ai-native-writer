@@ -1,7 +1,16 @@
 # Plot Lab Levi V2 - Current Product and Test Handoff
 
-Date: 2026-12-08
-Status: Canonical local implementation contract; implemented and automated-check verified, awaiting writer end-to-end dogfood
+Date: 2026-12-09
+Status: Prompt suite v4.0 is live via PR #179. Prompt suite v5.1 and the flow changes below are implemented locally but are not released.
+
+## Release State
+
+- PR: `https://github.com/Terra-Git-Admin/ai-native-writer/pull/179`
+- Production merge commit: `61d42c9685f8b4878f0c347bdd9aa1cf656d3b88`
+- Production host: VM-2 (`plotpix-2@192.168.0.170`), reached through the VM-1 private route; the checkout on VM-1 is retired and is not the production source of truth.
+- Verified after deployment: production checkout matched the merge commit, the `ai-native-writer` PM2 process was online on port `3004`, and the public login and auth-session endpoints returned HTTP 200.
+- Not yet verified: authenticated browser flow, new-document creation, full live Plot Lab flow, or paid real-AI generation against prompt suite v4.0.
+- Not yet released: the local v5.1 causal-planning, Episode 8 paywall backplanning, feedback-routing, lineage, scope-preflight, and non-blocking generation changes documented below.
 
 ## Current Local Handoff
 
@@ -9,19 +18,33 @@ Status: Canonical local implementation contract; implemented and automated-check
 - Branch: `feat/plot-lab-character-driven-episodes`
 - Local URL: `http://localhost:3012`
 - Test document: `http://localhost:3012/doc/z5d_mcSWWCok`
-- Release path: feature branch to PR to `main`; merge triggers the production VM webhook for `writer.plotpix.ai`
-- AI test state: no fresh paid generation was run during this pass
+- Next release path: feature branch -> review -> PR -> `main` -> production VM webhook for `writer.plotpix.ai`; no push, PR, merge, or deploy has been performed for v5.1.
+- AI test state: no fresh paid generation was run for v5.1.
 
-## Episode Quality Generation Contract (Prompt Suite v4.0)
+## Local Generation Contract (Prompt Suite v5.1)
 
-- Quality is created in the mapper, Story-beat, arc-planning, and episode-writing prompts. Review is advisory: it may add warnings, but it does not discard usable output or trigger an automatic creative rewrite.
-- The mapper preserves an existing, story-usable personal anchor for each key character. It must not invent a replacement when the source already provides one. When no usable anchor exists, it may create one cautious, grounded anchor.
-- Story beats use an approved character anchor only when it changes the story by pulling characters closer, pushing them apart, or advancing the plot. Anchors are not standalone hobby or personality beats.
-- A new named story-bearing character must originate in a selected Story beat, enter with an immediate effect, recur, and receive a payoff or exit. Incidental utility roles remain unnamed.
-- Each episode plot targets roughly 120-200 words and 2-4 playable scene movements. It shows locations, entrances, actions, obstacles, reactions, and concrete interaction instead of summarizing development abstractly.
-- Each episode carries one dominant purpose and at most one supporting development so the episode is neither empty nor overloaded.
-- Every non-finale episode ends on a concrete event already in motion; the next episode resolves that exact event. The finale closes the season instead of manufacturing another cliffhanger.
-- Saved schema-v3 sessions and their stored Story-beat phase versions hydrate into schema v4 without losing approved work, selections, or history.
+- Quality is generated in the mapper, Story-beat, episode-architecture, and episode-writing prompts. There is no creative critic, repair, or post-generation review call. Structurally usable output is retained with warnings rather than rejected for advisory content findings.
+- Episodes 32-35 are normal ending guidance, not a hard cap. Levi may extend only enough to complete an already active arc and records the reason.
+- The approved spine is the central route. The three recommended Story beats (or three to four writer-selected beats) are season-level threads that are caused by one spine movement and materially alter a later movement. Episode incidents and discoveries do not inflate this count.
+- The opening through the monetization episode is one setup runway. Episode 8 is the default monetization turn unless the source or writer specifies another episode. Levi first defines the paywall image, viewer investment, paid-story promise, responsible character motive/access/opportunity, Episode 7 trigger, and Episode 9 response, then assigns visible setup steps backward through earlier unlocked episodes.
+- A target-episode instruction is backplanned through motive, intention, capability, access, opportunity, trigger, and earlier setup, then written forward as a Because/Then chain. Locked episodes are never retrofitted.
+- Every episode carries one dominant purpose and normally two to four playable scene movements. It shows locations, entrances, physical business, obstacles, reactions, and interaction rather than merely naming a development.
+- Discoveries require an active objective, directing clue, credible access, opportunity, and consequence. Named characters require motive, intention, relevant knowledge, capability or authority, access, opportunity, expected outcome, and actual consequence.
+- Existing character traits, responsibilities, hobbies, props, and rituals are preserved and used only when they cause closeness, separation, leverage, access, error, or plot movement. Levi does not invent a replacement trait when the source already supplies one.
+- Every episode ends on an earned cliffhanger, with varied type and scale. The following episode's first playable movement answers, evades, reacts to, continues, or deliberately defers it before any unrelated time/location jump. Levi must not invent a random attack, authority, contract, gala, or emergency merely to create an ending.
+- Episode writing runs sequentially in chunks of at most five. Each chunk receives the exact previous two episodes, applicable raw writer directives, active state, and unresolved handoff; first-pass arc batches are not parallelized.
+- New named story-bearing characters originate in the spine or a selected beat, have a continuing causal function, recur, and receive a payoff or exit. Incidental utility roles remain unnamed.
+- Writer guidance is stored as structured directives with all target episodes/transitions, directive kind, source phase, target artifact, scope, voice-take reference, and downstream persistence. The untouched raw instruction remains binding; character/canon corrections persist through later phases.
+
+## Training Lineage Contract
+
+- Plot Lab captures the earliest generated plot as `first_generation` and AI or writer revisions as parent-linked `interim_generation` snapshots using the existing content-lineage tables.
+- Snapshot metadata records the Plot Lab session, job, action, writer message, directive, voice take, source hash, prompt/model version, selected beats, arc, artifact version, and author.
+- Copying an episode to the Microdrama Plots workbook creates a durable `final_saved` plot checkpoint bound to its stable story-spine and exact spine-revision IDs. This records what was moved into the workbook, but it is not final training acceptance.
+- Predefined generation preserves the exact spine revision it consumed. Each later Writer export creates a separate `final_export` plot snapshot for that same revision and export ID, alongside the exported Predefined snapshot and content-export event.
+- Episode-number-only or similarity-only matches are not training-ready. The first-pass lineage report exposes a training-ready Plot Lab chain only when the first plot, `final_saved` workbook checkpoint, exact used spine revision, Predefined generation run, and export-specific `final_export` snapshot are linked with high-confidence identifiers.
+- Canonical scope ignores prior Levi-managed plot sections and decisions, so previously generated routes cannot masquerade as writer-locked source material.
+- Autobuild receives an explicit three-beat recommendation based on spine reach, causal setup, distinct ownership, and payoff rather than selecting the first beat on the first three pages.
 
 ## Product Outcome
 
@@ -32,9 +55,11 @@ The three visible phases are Story spine, Story beats, and Episode plan. Each ph
 ## Scope and Locking Contract
 
 - Before the first spine review, show a central planning-scope confirmation.
+- Scope confirmation happens before provider resolution or any paid generation call.
 - State which existing episodes are locked and which episode range Levi will plan.
 - Episode ranges are indicative and may change later.
 - Existing written episodes remain locked; planned episodes are editable.
+- If feedback or an edit may change a written episode, approved spine, or other approved phase decision, show a blocking confirmation message. The server rejects the mutation unless `confirmLockedChange` is explicitly supplied; confirmation preserves the prior version in history before continuing.
 - Older approved versions remain recoverable through durable lineage when feedback produces a revision.
 
 ## Phase Contracts
@@ -95,22 +120,22 @@ Generated artifacts and ordinary conversation must be visually distinguishable w
 
 - Story Beat selection is constrained client- and server-side to 3-4.
 - Invalid or overlarge selection returns actionable guidance before generation.
-- Creative generation preserves usable output with review warnings where possible; prose-quality variance must not discard an otherwise structurally usable spine.
+- Creative generation preserves usable output with generation warnings where possible; prose-quality variance must not discard an otherwise structurally usable plan.
 - Full-phase loading replaces stale interactive content while transitioning to another phase. Additional Story beat generation is the exception: it keeps the existing beat list visible and adds one compact inline progress notice.
 - Provider/setup failures surface useful local errors rather than only a generic failure.
 - Restart is available when a session exists and clears the current active route while keeping recoverable history.
 
 ## Verification Completed
 
-- Focused ESLint passed.
+- Focused ESLint passed for the v5.1 prompt, runner, service, lineage, report, replay, and regression-test files.
 - `npm run test:plot-lab-season-plan` passed.
 - `npm run test:plot-lab-v2` passed.
-- `npm run test:plot-lab-v2:real-ai` contract tests passed without fresh paid generation.
+- `npm run test:plot-lab-v2:api` passed.
+- `npm run test:first-pass` passed.
 - `npm run build` passed.
-- `git diff --check` passed apart from existing line-ending warnings.
-- Local document route returned HTTP 200.
+- `git diff --check` passed apart from the existing prompt-file line-ending warning.
 
-Visual browser automation was unavailable, so final interaction behavior has not been signed off by writer dogfood.
+Fresh paid v5.1 generation and authenticated browser dogfood were not run, so creative-output behavior and the full live lineage chain are not yet signed off.
 
 ## Next Test - 2026-12-08
 

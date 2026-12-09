@@ -5,7 +5,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { auth } from "@/lib/auth";
 import { getProviderApiKey } from "@/lib/ai/providers";
 import { db } from "@/lib/db";
-import { contentExportEvents, contentTextSnapshots, documents } from "@/lib/db/schema";
+import { contentExportEvents, contentLineages, contentTextSnapshots, documents, storySpineRevisions } from "@/lib/db/schema";
 import { CATEGORIES, evaluatePair, RUBRIC_VERSION } from "../../../../../../scripts/first-pass-eval-lib.cjs";
 
 const MAX_CALLS = 24;
@@ -147,6 +147,41 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         }
       }
       const result = evaluatePair(pair, labels);
+      const plotLineage = event.spineId ? await db.query.contentLineages.findFirst({
+        where: and(eq(contentLineages.documentId, id), eq(contentLineages.artifactType, "plot_lab_plot"), eq(contentLineages.spineId, event.spineId)),
+      }) : null;
+      const plotSnapshots = plotLineage ? await db.query.contentTextSnapshots.findMany({
+        where: eq(contentTextSnapshots.lineageId, plotLineage.id),
+        orderBy: [asc(contentTextSnapshots.createdAt), asc(contentTextSnapshots.id)],
+      }) : [];
+      const firstPlot = plotSnapshots.find((snapshot) => snapshot.snapshotKind === "first_generation") ?? null;
+      const savedPlot = event.spineRevisionId
+        ? plotSnapshots.findLast((snapshot) => snapshot.spineRevisionId === event.spineRevisionId && snapshot.snapshotKind === "final_saved") ?? null
+        : null;
+      const exportedPlot = event.spineRevisionId
+        ? plotSnapshots.findLast((snapshot) => snapshot.spineRevisionId === event.spineRevisionId && snapshot.snapshotKind === "final_export" && snapshot.sourceId === exportId) ?? null
+        : null;
+      const plotRevision = event.spineRevisionId ? await db.query.storySpineRevisions.findFirst({
+        where: and(eq(storySpineRevisions.documentId, id), eq(storySpineRevisions.id, event.spineRevisionId)),
+      }) : null;
+      const feedbackMessageIds = [...new Set(plotSnapshots.flatMap((snapshot) => {
+        try {
+          const snapshotMetadata = JSON.parse(snapshot.metadataJson || "{}") as { messageIds?: unknown };
+          return Array.isArray(snapshotMetadata.messageIds) ? snapshotMetadata.messageIds.filter((value): value is string => typeof value === "string") : [];
+        } catch {
+          return [];
+        }
+      }))];
+      const writerInputs = [...new Map(plotSnapshots.flatMap((snapshot) => {
+        try {
+          const snapshotMetadata = JSON.parse(snapshot.metadataJson || "{}") as { writerDirectives?: unknown };
+          return Array.isArray(snapshotMetadata.writerDirectives)
+            ? snapshotMetadata.writerDirectives.filter((value): value is { id: string; instruction: string } => Boolean(value && typeof value === "object" && typeof (value as { id?: unknown }).id === "string" && typeof (value as { instruction?: unknown }).instruction === "string"))
+            : [];
+        } catch {
+          return [];
+        }
+      }).map((directive) => [directive.id, directive])).values()];
       episodes.push({
         episode: result.episode,
         firstSnapshotId: result.firstId,
@@ -159,6 +194,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         firstWords: result.firstWords,
         finalWords: result.finalWords,
         categoryPointsLost: result.deductionsPct,
+        plotLineage: {
+          trainingReady: Boolean(firstPlot && savedPlot && exportedPlot && plotRevision && event.generationRunId),
+          spineId: event.spineId,
+          spineRevisionId: event.spineRevisionId,
+          firstPlotSnapshotId: firstPlot?.id ?? null,
+          savedPlotSnapshotId: savedPlot?.id ?? null,
+          exportedPlotSnapshotId: exportedPlot?.id ?? null,
+          plotRevisionId: plotRevision?.id ?? null,
+          feedbackMessageIds,
+          writerInputs,
+          revisionSnapshotIds: plotSnapshots.filter((snapshot) => snapshot.snapshotKind === "interim_generation").map((snapshot) => snapshot.id),
+        },
       });
     }
     return NextResponse.json({ rubricVersion: RUBRIC_VERSION, exportId, matched: episodes.length, excluded, judgingErrors, aiModel: MODEL_ID, aiCalls: calls, episodes });

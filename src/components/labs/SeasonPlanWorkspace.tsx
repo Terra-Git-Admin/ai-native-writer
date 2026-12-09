@@ -528,6 +528,8 @@ export default function SeasonPlanWorkspace({
     item: EditableItem;
     rowId: string;
   } | null>(null);
+  const [confirmedLockedItemId, setConfirmedLockedItemId] = useState<string | null>(null);
+  const [lockedFeedback, setLockedFeedback] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [scopeConfirmed, setScopeConfirmed] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
@@ -632,7 +634,7 @@ export default function SeasonPlanWorkspace({
     ? `plot-lab-season-scope:${session.sessionId}:${draft?.sourceReceipt?.sourceHash ?? "draft"}`
     : "";
   const needsScopeConfirmation =
-    phase === "story_spine" && Boolean(proposal) && !scopeConfirmed && !isBusy;
+    phase === "story_spine" && Boolean(draft?.sourceReceipt) && !draft?.spine.length && !scopeConfirmed && !isBusy;
   const episodeGroupsRef = useRef(episodeGroups);
   const changedIdsRef = useRef(changedIds);
   episodeGroupsRef.current = episodeGroups;
@@ -644,6 +646,9 @@ export default function SeasonPlanWorkspace({
       setOpenRows(new Set([`section-${currentEpisodeGroups[0].section.id}`]));
     else setOpenRows(new Set(changedIdsRef.current));
     setEditor(null);
+    setConfirmedLockedItemId(null);
+    setLockedEdit(null);
+    setLockedFeedback(false);
     setFeedbackOpen(false);
     scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
   }, [phase, proposal?.id]);
@@ -708,8 +713,20 @@ export default function SeasonPlanWorkspace({
       window.requestAnimationFrame(() => composerRef.current?.focus());
     }
   };
-  const sendFeedback = async () => {
+  const sendFeedback = async (confirmLockedChange = false) => {
     if (!draft || !composer.trim() || readOnly || voiceBusy) return;
+    const lockedEpisodeMentioned = [...composer.matchAll(/episode\s*(\d+)/gi)]
+      .map((match) => Number(match[1]))
+      .some((episode) => episode <= latestLockedEpisode);
+    const needsLockedConfirmation = Boolean(
+      approved ||
+        (phase === "story_spine" && latestLockedEpisode > 0) ||
+        lockedEpisodeMentioned,
+    );
+    if (needsLockedConfirmation && !confirmLockedChange) {
+      setLockedFeedback(true);
+      return;
+    }
     if (
       await sendAction({
         kind: "submit_phase_feedback",
@@ -717,11 +734,13 @@ export default function SeasonPlanWorkspace({
         instruction: composer.trim(),
         baseVersionId: approved?.id,
         voiceTakeId: voiceTakeId ?? undefined,
+        confirmLockedChange,
       })
     ) {
       setComposer("");
       setVoiceTakeId(null);
       setFeedbackOpen(false);
+      setLockedFeedback(false);
     }
   };
   const saveEditor = async () => {
@@ -737,9 +756,12 @@ export default function SeasonPlanWorkspace({
         phase: editor.phase,
         itemId: editor.id,
         patch,
+        confirmLockedChange: confirmedLockedItemId === editor.id,
       }))
-    )
+    ) {
       setEditor(null);
+      setConfirmedLockedItemId(null);
+    }
   };
   const copyEpisodes = async () => {
     if (!draft?.episodes.length) return;
@@ -838,7 +860,7 @@ export default function SeasonPlanWorkspace({
             disabled={mutating || !guidance.trim()}
             onClick={() =>
               void sendAction({
-                kind: "begin_season_plan",
+                kind: "prepare_season_plan",
                 mode: "direct",
                 guidance: guidance.trim(),
               })
@@ -860,7 +882,7 @@ export default function SeasonPlanWorkspace({
             disabled={mutating || !guidance.trim()}
             onClick={() =>
               void sendAction({
-                kind: "begin_season_plan",
+                kind: "prepare_season_plan",
                 mode: "guided",
                 guidance: guidance.trim(),
               })
@@ -925,7 +947,7 @@ export default function SeasonPlanWorkspace({
               onEdit={
                 readOnly
                   ? undefined
-                  : () => openEditor(editItem, movement.id, locked)
+                  : () => openEditor(editItem, movement.id, locked || Boolean(approved))
               }
               title={
                 <span className="text-base font-semibold">
@@ -1293,6 +1315,24 @@ export default function SeasonPlanWorkspace({
           {copied ? "Copied" : "Copy plan"}
         </button>
       </div>
+      {draft.monetizationPlan ? (
+        <details className="mb-5 border-y border-border py-3">
+          <summary className="cursor-pointer text-sm font-semibold">
+            Monetization turn · Episode {draft.monetizationPlan.targetEpisode}
+          </summary>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">
+            {draft.monetizationPlan.desiredTurn}
+          </p>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">
+            Next: {draft.monetizationPlan.nextEpisodeConsequence}
+          </p>
+        </details>
+      ) : null}
+      {draft.endingExtensionRationale ? (
+        <p className="mb-5 text-sm text-muted-foreground">
+          {draft.endingExtensionRationale}
+        </p>
+      ) : null}
       <div className="mb-3 flex justify-end gap-2">
         <button
           type="button"
@@ -1348,7 +1388,11 @@ export default function SeasonPlanWorkspace({
                       readOnly
                         ? undefined
                         : () =>
-                            openEditor(editItem, `episode-${episode.number}`)
+                            openEditor(
+                              editItem,
+                              `episode-${episode.number}`,
+                              Boolean(approved) || episode.number <= latestLockedEpisode,
+                            )
                     }
                     title={
                       <span className="text-base font-semibold">
@@ -1650,15 +1694,19 @@ export default function SeasonPlanWorkspace({
                   {latestLockedEpisode
                     ? `Episodes 1–${latestLockedEpisode} are already written and will remain locked.`
                     : "No episodes are locked yet."}{" "}
-                  Levi will plan Episodes {latestLockedEpisode + 1}–
-                  {draft.endingEpisode ??
-                    spine.at(-1)?.approximateEndEpisode ??
-                    "the series end"}
-                  . Episode ranges are indicative and can change later.
+                  Levi will plan from Episode {latestLockedEpisode + 1} toward
+                  the normal Episodes 32–35 ending range. The ending can extend
+                  only when the active arc needs room to finish.
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
+                  disabled={mutating}
+                  onClick={async () => {
+                    if (!(await sendAction({
+                      kind: "begin_season_plan",
+                      mode: draft.mode,
+                      guidance: draft.guidance,
+                    }))) return;
                     setScopeConfirmed(true);
                     try {
                       sessionStorage.setItem(scopeKey, "confirmed");
@@ -1666,7 +1714,7 @@ export default function SeasonPlanWorkspace({
                   }}
                   className={`${buttonBase} mt-6 w-full max-w-sm bg-indigo-600 text-white`}
                 >
-                  Review the story spine
+                  Confirm scope &amp; build
                 </button>
               </div>
             ) : isBusy && phase !== "story_beats" ? (
@@ -1759,8 +1807,9 @@ export default function SeasonPlanWorkspace({
               Change locked story material?
             </h3>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              This section includes episodes that are already written. Editing
-              it can create a mismatch with locked plots.
+              This section includes written episodes or an approved story
+              decision. Editing it can change canon that Levi was told to
+              preserve.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -1773,12 +1822,49 @@ export default function SeasonPlanWorkspace({
               <button
                 type="button"
                 onClick={() => {
+                  setConfirmedLockedItemId(lockedEdit.item.id);
                   startEditor(lockedEdit.item, lockedEdit.rowId);
                   setLockedEdit(null);
                 }}
                 className={`${buttonBase} bg-indigo-600 text-white`}
               >
                 Edit locked section
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {lockedFeedback ? (
+        <div
+          className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="locked-feedback-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-border bg-background p-5 shadow-2xl">
+            <h3 id="locked-feedback-title" className="text-lg font-semibold">
+              Change locked story decisions?
+            </h3>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              This feedback may revise written episodes, an approved spine, or
+              another approved decision. Levi will preserve the current version
+              in history, then apply the change only after you confirm.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setLockedFeedback(false)}
+                className={`${buttonBase} text-muted-foreground hover:bg-muted`}
+              >
+                Keep locked
+              </button>
+              <button
+                type="button"
+                disabled={mutating}
+                onClick={() => void sendFeedback(true)}
+                className={`${buttonBase} bg-indigo-600 text-white`}
+              >
+                Confirm &amp; apply feedback
               </button>
             </div>
           </div>

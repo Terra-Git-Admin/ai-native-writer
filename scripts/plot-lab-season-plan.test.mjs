@@ -5,6 +5,7 @@ import {
   MIN_SELECTED_STORY_BEATS,
   TARGET_SELECTED_STORY_BEATS,
   createEmptySeasonPlanDraft,
+  formatWriterDirectives,
   hydrateSeasonPlanDraft,
   isSeasonPlanAction,
   storyBeatSelectionMessage,
@@ -26,6 +27,9 @@ const [
   managedContent,
   voiceRecorder,
   jobs,
+  firstPassReport,
+  contentLineage,
+  writerExport,
 ] = await Promise.all([
   read("../src/lib/plot-lab-v2/season-plan-ai.ts"),
   read("../src/lib/plot-lab-v2/season-plan-runner.ts"),
@@ -40,12 +44,15 @@ const [
   read("../src/lib/plot-lab-v2/season-plan-managed-content.ts"),
   read("../src/components/voice/InlineVoiceRecorder.tsx"),
   read("../src/lib/ai/jobs.ts"),
+  read("../src/app/api/documents/[id]/first-pass-report/route.ts"),
+  read("../src/lib/lineage/content-lineage.ts"),
+  read("../src/lib/export/writer-export.ts"),
 ]);
 
 const draft = createEmptySeasonPlanDraft("guided", "2026-11-30T00:00:00.000Z");
 assert.equal(draft.mode, "guided");
 assert.equal(draft.status, "idle");
-assert.equal(draft.schemaVersion, 4);
+assert.equal(draft.schemaVersion, 5);
 assert.equal(draft.activePhase, "story_spine");
 assert.deepEqual(draft.phaseVersions, []);
 assert.deepEqual(draft.routeProjection, {
@@ -57,6 +64,7 @@ assert.deepEqual(draft.spine, []);
 assert.deepEqual(draft.characterThreads, []);
 assert.deepEqual(draft.episodeGenerationIssues, []);
 assert.deepEqual(draft.feedbackEvents, []);
+assert.deepEqual(draft.writerDirectives, []);
 const v3Idea = { id: "v3-idea", title: "Saved beat" };
 const hydratedV3 = hydrateSeasonPlanDraft({
   ...draft,
@@ -65,12 +73,14 @@ const hydratedV3 = hydrateSeasonPlanDraft({
   ideas: [v3Idea],
   ideaPages: [{ id: "v3-page", title: "Saved beats", lens: "roles", ideas: [v3Idea], generatedAt: draft.updatedAt }],
 });
-assert.equal(hydratedV3.schemaVersion, 4);
+assert.equal(hydratedV3.schemaVersion, 5);
 assert.equal(hydratedV3.migratedFromSchemaVersion, 3);
 assert.deepEqual(hydratedV3.characterThreads, []);
+assert.deepEqual(hydratedV3.writerDirectives, []);
 assert.deepEqual(hydratedV3.ideas[0].characterAnchorUses, []);
 assert.deepEqual(hydratedV3.ideaPages[0].ideas[0].characterAnchorUses, []);
 assert.equal(isSeasonPlanAction({ kind: "approve_story_arcs" }), true);
+assert.equal(isSeasonPlanAction({ kind: "prepare_season_plan" }), true);
 assert.equal(isSeasonPlanAction({ kind: "approve_story_spine" }), true);
 assert.equal(
   isSeasonPlanAction({ kind: "replace_story_idea_selection" }),
@@ -98,6 +108,12 @@ assert.equal(MAX_SELECTED_STORY_BEATS, 4);
 assert.match(storyBeatSelectionMessage(2), /Select 1 more/);
 assert.match(storyBeatSelectionMessage(3), /Recommended/);
 assert.match(storyBeatSelectionMessage(4), /Maximum/);
+assert.match(formatWriterDirectives([{ id: "one", instruction: "Make Episode 8 expose the betrayal.", sourcePhase: "story_beats", targetEpisode: 8, scope: "target", persistsDownstream: true, createdAt: draft.updatedAt }]), /story_beats -> Episode 8, carry downstream/);
+assert.match(formatWriterDirectives([{ id: "many", instruction: "Change Episodes 4 and 5.", sourcePhase: "episode_plan", targetEpisodes: [4, 5], targetTransitions: [{ fromEpisode: 4, toEpisode: 5 }], directiveKind: "transition", scope: "target", persistsDownstream: false, createdAt: draft.updatedAt }]), /Episodes 4, 5; transitions 4->5; transition/);
+const hydratedV4 = hydrateSeasonPlanDraft({ ...draft, schemaVersion: 4, episodes: [{ number: 5, arcId: "arc", plot: "Plot", ideaIds: [], incomingCause: "Cause", characterChoice: "Choice", changedState: "State", outgoingPressure: "Pressure", artifactVersion: 1 }] });
+assert.equal(hydratedV4.schemaVersion, 5);
+assert.equal(hydratedV4.episodes[0].openingResponse, "Cause");
+assert.equal(hydratedV4.episodes[0].outgoingHandoffType, "consequence");
 assert.equal(
   canRestartPlotLabSession({ status: "active", seasonPlanDraft: draft }),
   true,
@@ -110,10 +126,11 @@ assert.equal(
 
 assert.match(ai, /createGoogleGenerativeAI/);
 assert.doesNotMatch(ai, /createOpenAI|createAnthropic|getAIModel/);
-assert.match(ai, /minimum:\s*20, maximum:\s*60/);
+assert.doesNotMatch(ai, /maximum:\s*60|>\s*60|Episode 60/);
 assert.match(ai, /targetEndingRange:\s*\[32, 35\]/);
 assert.match(ai, /missingEpisodeNumbers/);
-assert.match(ai, /minItems:\s*4, maxItems:\s*6/);
+assert.match(ai, /recommendedIdeaIds/);
+assert.match(ai, /monetizationPlan/);
 assert.match(
   ai,
   /selectedIdeaIds:\s*\{ type: "array", maxItems:\s*MAX_SELECTED_STORY_BEATS/,
@@ -129,33 +146,40 @@ assert.match(ai, /"completed" \| "current" \| "planned"/);
 assert.doesNotMatch(ai, /crosses the immutable Episode/);
 assert.match(ai, /assignedArcIdeaIds/);
 assert.match(ai, /bindingWriterGuidance: input\.guidance/);
+assert.match(ai, /selectedBeatTrajectories/);
+assert.match(ai, /writerDirectiveLedger/);
+assert.match(ai, /openingResponse/);
+assert.match(ai, /outgoingHandoffType/);
+assert.match(ai, /paywallImage/);
+assert.match(ai, /episode7Trigger/);
 
 assert.match(runner, /generateSeasonIdeaPortfolio/);
 assert.match(runner, /season_idea_portfolio/);
 assert.doesNotMatch(runner, /season_idea_curation/);
 assert.match(runner, /firstWritableEpisode/);
 assert.match(runner, /completeProvisionalSpine|spine:\s*draft\.spine/);
-assert.match(
-  runner,
-  /reviewSeasonPlan[\s\S]*kind:\s*"continuity"[\s\S]*reviewSeasonPlan[\s\S]*kind:\s*"creative"/,
-);
+assert.doesNotMatch(runner, /reviewSeasonPlan|season_arc_critic|season_arc_repair|season_review_/);
 assert.doesNotMatch(runner, /setStage\(jobId, stage, "generating_episodes"\); const repairInstruction/);
 assert.match(runner, /stageAttemptsJson/);
 assert.match(runner, /season_episode_repair_/);
 assert.match(runner, /episodeGenerationIssues/);
 assert.doesNotMatch(runner, /isLineageFinding/);
 assert.doesNotMatch(runner, /repairFindings/);
-assert.match(runner, /reviewNotes/);
+assert.match(runner, /formatWriterDirectives/);
+assert.match(runner, /Math\.ceil\(numbers\.length \/ 5\)/);
+assert.doesNotMatch(runner, /Promise\.allSettled\(requests\.map/);
+assert.match(runner, /captureEpisodeLineage/);
+assert.match(runner, /snapshotKind: originalNumbers\.has\(episode\.number\) \? "interim_generation" : "first_generation"/);
 assert.match(runner, /characterThreads: input\.draft\.characterThreads/);
 assert.match(runner, /phaseVersions/);
 assert.match(runner, /voiceTakeId/);
 assert.match(
   runner,
-  /generateSeasonIdeaPortfolio\(\{\s*source: input\.source,\s*storyState,\s*spine: draft\.spine,\s*guidance: draft\.guidance,\s*model,?\s*\}\)/,
+  /generateSeasonIdeaPortfolio\(\{\s*source: input\.source,\s*storyState,\s*spine: draft\.spine,\s*guidance: writerGuidance,\s*model,?\s*\}\)/,
 );
 assert.match(
   runner,
-  /writeSeasonArcEpisodes\(\{[\s\S]*guidance: input\.draft\.guidance/,
+  /writeSeasonArcEpisodes\(\{[\s\S]*guidance[\s\S]*threadPlan: input\.draft\.threadPlan[\s\S]*monetizationPlan: input\.draft\.monetizationPlan/,
 );
 assert.match(
   runner,
@@ -170,6 +194,17 @@ assert.doesNotMatch(runner, /splitEpisode|episodeGroups/);
 assert.match(service, /database\.transaction[\s\S]*microdrama_plots/);
 assert.match(service, /plot_lab_decisions/);
 assert.match(service, /sourceBaseline/);
+assert.match(service, /prepare_season_plan/);
+assert.match(service, /writerDirectives/);
+assert.match(service, /targetEpisodes/);
+assert.match(service, /targetTransitions/);
+assert.match(service, /captureWriterEpisodeLineage/);
+assert.match(service, /bindPromotedPlotsToLineage/);
+assert.match(service, /finalAcceptance: false/);
+assert.match(service, /snapshotKind: "interim_generation"[\s\S]*matchReason: "plot_lab_writer_edit"/);
+assert.match(service, /snapshotKind: "final_saved"[\s\S]*mutationKind: "saved_to_microdrama_plots"/);
+assert.match(service, /LOCKED_CHANGE_CONFIRMATION_REQUIRED/);
+assert.match(service, /mentionsLockedEpisode/);
 assert.match(service, /Keep existing story|keep_existing/);
 assert.match(service, /recordTargetedDownFeedback/);
 assert.match(service, /recordAsFeedback/);
@@ -218,7 +253,7 @@ for (const label of [
   "Generate 4 beats",
   "New beats ready",
   "Four Story beats are already selected",
-  "Review the story spine",
+  "Confirm scope &amp; build",
   "Make changes",
 ])
   assert.ok(workspace.includes(label), `workspace must include ${label}`);
@@ -240,6 +275,8 @@ assert.equal(
 );
 assert.match(workspace, /Levi notes \(\{visible\.length\}\)/);
 assert.match(workspace, /Change locked story material\?/);
+assert.match(workspace, /Change locked story decisions\?/);
+assert.match(workspace, /confirmLockedChange/);
 assert.match(workspace, /Edit this story movement/);
 assert.match(workspace, /parseSpineDocument\(editor\.text\)/);
 assert.match(
@@ -264,36 +301,37 @@ assert.match(plotLabWorkspace, /const MAX_WIDTH = 900/);
 assert.match(plotLabWorkspace, /const DEFAULT_WIDTH = 760/);
 assert.match(plotLabWorkspace, /Generated proposal/);
 
-assert.match(
-  prompts,
-  /must fully close the romance, main plot, and every selected story thread/i,
-);
-assert.match(prompts, /v4\.0/);
+assert.doesNotMatch(prompts, /must fully close the romance, main plot, and every selected story thread/i);
+assert.match(prompts, /v5\.1/);
 assert.match(prompts, /exactly eight distinct Story beats/i);
 assert.match(
   prompts,
-  /three Story beats by default and may select at most four/i,
+  /Autobuild uses three complementary Story beats; guided mode allows three or four/i,
 );
-assert.match(prompts, /five high-level movements/i);
-assert.match(prompts, /map every beat across all movements it touches/i);
-assert.match(prompts, /Audit motif families/i);
+assert.match(prompts, /must attach causally|spine creates the conditions/i);
+assert.match(prompts, /TARGET-EPISODE BACKPLANNING/);
+assert.match(prompts, /Every episode ends on an earned cliffhanger/);
+assert.match(prompts, /first playable movement must enact openingResponse/);
+assert.match(prompts, /strongest conversion cliffhanger/);
+assert.match(prompts, /plan the monetization turn backward/i);
+assert.match(prompts, /complete opening through the monetization episode/i);
 assert.match(prompts, /pulls? (?:the )?characters closer|pull_closer/i);
 assert.match(prompts, /push(?:es)? them apart|push_apart/i);
 assert.match(prompts, /advances? the plot|advance_plot/i);
-assert.match(prompts, /Never invent a replacement or a second unrelated anchor/i);
-assert.match(prompts, /roughly 120-200 words/i);
+assert.match(prompts, /Do not invent a replacement trait/i);
+assert.match(prompts, /approximately 120-200 words/i);
 assert.match(prompts, /two to four playable scene movements/i);
-assert.match(prompts, /Every non-finale episode ends on a concrete/i);
-assert.match(prompts, /All findings are advisory review notes/i);
-assert.match(prompts, /new named story-bearing character/i);
+assert.doesNotMatch(prompts, /Every non-finale episode ends on a concrete/i);
+assert.doesNotMatch(prompts, /Macro Arc Critic|Macro Arc Repairer|Continuity Reviewer|Creative Reviewer/);
+assert.match(prompts, /new named characters?/i);
 assert.match(prompts, /role/i);
-assert.match(prompts, /film/i);
 assert.match(migration, /season_plan_draft_json/);
 assert.match(migration, /season_route_disposition/);
 assert.match(migration, /idx_plot_lab_sessions_master_route_document/);
 assert.match(managedContent, /LEVI_ROUTE:/);
 assert.match(managedContent, /LEVI_ROUTE_END:/);
 assert.match(managedContent, /stripAllManagedSections/);
+assert.match(await read("../src/lib/plot-lab-v2/season-plan-source.ts"), /acceptedPlots:\s*trimContext\(canonicalPlots\.text/);
 assert.match(voiceRecorder, /MediaRecorder/);
 assert.match(voiceRecorder, /plot_lab_feedback/);
 assert.match(
@@ -310,5 +348,16 @@ assert.match(exporter, /parentArtifactId:\s*episode\.arcId/);
 assert.match(exporter, /authorization|cookie|token/i);
 assert.match(exportRoute, /Content-Disposition/);
 assert.match(diagnose, /Feedback without a traced follow-up/);
+assert.match(firstPassReport, /plotLineage/);
+assert.match(firstPassReport, /trainingReady/);
+assert.match(firstPassReport, /spineRevisionId/);
+assert.match(firstPassReport, /writerInputs/);
+assert.match(firstPassReport, /savedPlotSnapshotId/);
+assert.match(firstPassReport, /exportedPlotSnapshotId/);
+assert.match(contentLineage, /numberValue != null && !input\.generationRunId && !input\.spineId && !input\.sectionUid/);
+assert.match(contentLineage, /resolvedInput\.snapshotKind !== "final_export"/);
+assert.match(writerExport, /artifactType: "plot_lab_plot"/);
+assert.match(writerExport, /snapshotKind: "final_export"/);
+assert.match(writerExport, /writer_export_exact_spine_revision/);
 
 console.log("Plot Lab full-series planning checks passed");

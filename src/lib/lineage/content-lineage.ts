@@ -554,7 +554,7 @@ async function findOrCreateLineage(input: {
       )
     );
   }
-  if (numberValue != null) {
+  if (numberValue != null && !input.generationRunId && !input.spineId && !input.sectionUid) {
     candidates.push(
       and(
         eq(contentLineages.documentId, input.documentId),
@@ -822,6 +822,7 @@ export async function captureTextSnapshot(input: TextSnapshotInput): Promise<Cap
     .select({
       id: contentTextSnapshots.id,
       textHash: contentTextSnapshots.textHash,
+      sourceId: contentTextSnapshots.sourceId,
       sectionUid: contentTextSnapshots.sectionUid,
       spineId: contentTextSnapshots.spineId,
       spineRevisionId: contentTextSnapshots.spineRevisionId,
@@ -832,7 +833,8 @@ export async function captureTextSnapshot(input: TextSnapshotInput): Promise<Cap
     .orderBy(desc(contentTextSnapshots.createdAt))
     .limit(1);
 
-  if (latest[0]?.textHash === hash) {
+  const sameExport = resolvedInput.snapshotKind !== "final_export" || !resolvedInput.sourceId || latest[0]?.sourceId === resolvedInput.sourceId;
+  if (latest[0]?.textHash === hash && sameExport) {
     return {
       lineageId,
       snapshotId: latest[0].id,
