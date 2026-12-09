@@ -418,6 +418,7 @@ export async function captureMicrodramaPlotSpines(input: {
   tabId: string;
   contentJson: string | null;
   createdBy: string;
+  revisionMetadata?: Record<string, unknown>;
 }): Promise<LineageContentResult & { sectionsSeen: number; revisionsCreatedOrMatched: number }> {
   const ensured = ensureEpisodeSectionUids(input.contentJson);
   const doc = parseDoc(ensured.contentJson);
@@ -462,7 +463,7 @@ export async function captureMicrodramaPlotSpines(input: {
       textRaw,
       snapshotKind: "plot_saved",
       createdBy: input.createdBy,
-      metadata: { source: "microdrama_plots_save" },
+      metadata: { source: "microdrama_plots_save", ...(input.revisionMetadata ?? {}) },
     });
     revisionsCreatedOrMatched += 1;
   };

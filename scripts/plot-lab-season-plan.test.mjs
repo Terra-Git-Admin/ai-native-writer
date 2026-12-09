@@ -302,7 +302,11 @@ assert.match(plotLabWorkspace, /const DEFAULT_WIDTH = 760/);
 assert.match(plotLabWorkspace, /Generated proposal/);
 
 assert.doesNotMatch(prompts, /must fully close the romance, main plot, and every selected story thread/i);
-assert.match(prompts, /v5\.1/);
+assert.match(prompts, /v5\.2/);
+assert.match(prompts, /Preserve the approved spine movement count by default/);
+assert.match(prompts, /6-9 contiguous episodes/);
+assert.match(prompts, /monetization episode belongs inside the opening runway movement/);
+assert.match(workspace, /Monetization paywall · E\{monetizationEpisode\}/);
 assert.match(prompts, /exactly eight distinct Story beats/i);
 assert.match(
   prompts,

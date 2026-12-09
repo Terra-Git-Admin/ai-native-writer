@@ -441,11 +441,33 @@ export async function PUT(
   let lineagePreparedMicrodrama = 0;
   if (isOwner && !commentMarkOnly && body.content && tab.type === "microdrama_plots") {
     try {
+      const rawLineageMetadata = body.lineageMetadata;
+      const requestedMetadata = rawLineageMetadata && typeof rawLineageMetadata === "object" && !Array.isArray(rawLineageMetadata)
+        ? rawLineageMetadata as Record<string, unknown>
+        : null;
+      const lineageMetadata = requestedMetadata && versionReason === "workbook_levi_plot_revision"
+        ? {
+            source: "workbook_levi_chat",
+            writerInstruction: typeof requestedMetadata.writerInstruction === "string"
+              ? requestedMetadata.writerInstruction.slice(0, 10_000)
+              : "",
+            assistantProposal: typeof requestedMetadata.assistantProposal === "string"
+              ? requestedMetadata.assistantProposal.slice(0, 40_000)
+              : "",
+            affectedEpisodeNumbers: Array.isArray(requestedMetadata.affectedEpisodeNumbers)
+              ? requestedMetadata.affectedEpisodeNumbers
+                  .map(Number)
+                  .filter((value: number) => Number.isInteger(value) && value > 0)
+                  .slice(0, 80)
+              : [],
+          }
+        : undefined;
       const prepared = await captureMicrodramaPlotSpines({
         documentId: id,
         tabId,
         contentJson: body.content,
         createdBy: session.user.id,
+        revisionMetadata: lineageMetadata,
       });
       contentToSave = prepared.contentJson ?? body.content;
       lineagePreparedMicrodrama = prepared.sectionsSeen;

@@ -911,7 +911,9 @@ export default function SeasonPlanWorkspace({
         versionId: proposal.id,
       });
   };
-  const renderSpine = () => (
+  const renderSpine = () => {
+    const monetizationEpisode = draft.monetizationPlan?.targetEpisode ?? 8;
+    return (
     <div>
       <ArtifactHeader
         label="Story spine"
@@ -921,6 +923,9 @@ export default function SeasonPlanWorkspace({
       />
       <div>
         {spine.map((movement) => {
+          const ownsMonetization =
+            movement.approximateStartEpisode <= monetizationEpisode &&
+            movement.approximateEndEpisode >= monetizationEpisode;
           const locked = Boolean(
             latestLockedEpisode &&
               movement.approximateStartEpisode <= latestLockedEpisode,
@@ -950,8 +955,15 @@ export default function SeasonPlanWorkspace({
                   : () => openEditor(editItem, movement.id, locked || Boolean(approved))
               }
               title={
-                <span className="text-base font-semibold">
-                  {movement.order}. {movement.title}
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-base font-semibold">
+                    {movement.order}. {movement.title}
+                  </span>
+                  {ownsMonetization ? (
+                    <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                      Monetization paywall · E{monetizationEpisode}
+                    </span>
+                  ) : null}
                 </span>
               }
               meta={lockLabel}
@@ -981,7 +993,8 @@ export default function SeasonPlanWorkspace({
         })}
       </div>
     </div>
-  );
+    );
+  };
 
   const chooseBeat = (idea: SeasonStoryIdea) => {
     if (idea.preference === "up")
