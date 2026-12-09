@@ -8,13 +8,19 @@ import {
   formatWriterDirectives,
   hydrateSeasonPlanDraft,
   isSeasonPlanAction,
+  lockSeasonPhaseDecisions,
   storyBeatSelectionMessage,
+  upsertSeasonCheckpoint,
 } from "../src/lib/plot-lab-v2/season-plan-contracts.ts";
 import { canRestartPlotLabSession } from "../src/lib/plot-lab-v2/contracts.ts";
+import { extractEpisodeSections } from "../src/lib/editor/episode-sections.ts";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 const [
   ai,
+  seasonContracts,
+  episodeSections,
+  seasonSource,
   runner,
   service,
   workspace,
@@ -32,6 +38,9 @@ const [
   writerExport,
 ] = await Promise.all([
   read("../src/lib/plot-lab-v2/season-plan-ai.ts"),
+  read("../src/lib/plot-lab-v2/season-plan-contracts.ts"),
+  read("../src/lib/editor/episode-sections.ts"),
+  read("../src/lib/plot-lab-v2/season-plan-source.ts"),
   read("../src/lib/plot-lab-v2/season-plan-runner.ts"),
   read("../src/lib/plot-lab-v2/season-plan-service.ts"),
   read("../src/components/labs/SeasonPlanWorkspace.tsx"),
@@ -50,11 +59,23 @@ const [
 ]);
 
 const draft = createEmptySeasonPlanDraft("guided", "2026-11-30T00:00:00.000Z");
+const mixedEpisodeFormatting = JSON.stringify({
+  type: "doc",
+  content: [
+    { type: "heading", attrs: { level: 3 }, content: [{ type: "text", text: "Episode 1" }] },
+    { type: "paragraph", content: [{ type: "text", text: "Pilot plot." }] },
+    { type: "paragraph", content: [{ type: "text", text: "Episode 10: A paragraph-form title" }] },
+    { type: "paragraph", content: [{ type: "text", text: "Continuation plot." }] },
+  ],
+});
+assert.deepEqual(extractEpisodeSections(mixedEpisodeFormatting).map((section) => section.number), [1, 10]);
 assert.equal(draft.mode, "guided");
 assert.equal(draft.status, "idle");
-assert.equal(draft.schemaVersion, 5);
+assert.equal(draft.schemaVersion, 7);
 assert.equal(draft.activePhase, "story_spine");
 assert.deepEqual(draft.phaseVersions, []);
+assert.deepEqual(draft.checkpoints, []);
+assert.deepEqual(draft.lockedDecisions, []);
 assert.deepEqual(draft.routeProjection, {
   managedPlotSectionUids: [],
   managedPlotSectionHashes: {},
@@ -73,11 +94,13 @@ const hydratedV3 = hydrateSeasonPlanDraft({
   ideas: [v3Idea],
   ideaPages: [{ id: "v3-page", title: "Saved beats", lens: "roles", ideas: [v3Idea], generatedAt: draft.updatedAt }],
 });
-assert.equal(hydratedV3.schemaVersion, 5);
+assert.equal(hydratedV3.schemaVersion, 7);
 assert.equal(hydratedV3.migratedFromSchemaVersion, 3);
 assert.deepEqual(hydratedV3.characterThreads, []);
 assert.deepEqual(hydratedV3.writerDirectives, []);
 assert.deepEqual(hydratedV3.ideas[0].characterAnchorUses, []);
+assert.equal(hydratedV3.ideas[0].beatType, "legacy");
+assert.equal(hydratedV3.ideas[0].activationWindow, "pre_monetization");
 assert.deepEqual(hydratedV3.ideaPages[0].ideas[0].characterAnchorUses, []);
 assert.equal(isSeasonPlanAction({ kind: "approve_story_arcs" }), true);
 assert.equal(isSeasonPlanAction({ kind: "prepare_season_plan" }), true);
@@ -86,6 +109,7 @@ assert.equal(
   isSeasonPlanAction({ kind: "replace_story_idea_selection" }),
   true,
 );
+assert.equal(isSeasonPlanAction({ kind: "set_story_beat_timing" }), true);
 assert.equal(
   isSeasonPlanAction({ kind: "edit_established_spine_summary" }),
   true,
@@ -96,6 +120,9 @@ assert.equal(isSeasonPlanAction({ kind: "resolve_idea_variant" }), true);
 assert.equal(isSeasonPlanAction({ kind: "retry_season_stage" }), true);
 assert.equal(isSeasonPlanAction({ kind: "retry_missing_episodes" }), true);
 assert.equal(isSeasonPlanAction({ kind: "submit_phase_feedback" }), true);
+assert.equal(isSeasonPlanAction({ kind: "confirm_locked_decision_change" }), true);
+assert.equal(isSeasonPlanAction({ kind: "cancel_locked_decision_change" }), true);
+assert.equal(isSeasonPlanAction({ kind: "restart_season_from_checkpoint" }), true);
 assert.equal(isSeasonPlanAction({ kind: "approve_phase_version" }), true);
 assert.equal(isSeasonPlanAction({ kind: "fork_season_route" }), true);
 assert.equal(isSeasonPlanAction({ kind: "save_candidate_route" }), true);
@@ -111,9 +138,19 @@ assert.match(storyBeatSelectionMessage(4), /Maximum/);
 assert.match(formatWriterDirectives([{ id: "one", instruction: "Make Episode 8 expose the betrayal.", sourcePhase: "story_beats", targetEpisode: 8, scope: "target", persistsDownstream: true, createdAt: draft.updatedAt }]), /story_beats -> Episode 8, carry downstream/);
 assert.match(formatWriterDirectives([{ id: "many", instruction: "Change Episodes 4 and 5.", sourcePhase: "episode_plan", targetEpisodes: [4, 5], targetTransitions: [{ fromEpisode: 4, toEpisode: 5 }], directiveKind: "transition", scope: "target", persistsDownstream: false, createdAt: draft.updatedAt }]), /Episodes 4, 5; transitions 4->5; transition/);
 const hydratedV4 = hydrateSeasonPlanDraft({ ...draft, schemaVersion: 4, episodes: [{ number: 5, arcId: "arc", plot: "Plot", ideaIds: [], incomingCause: "Cause", characterChoice: "Choice", changedState: "State", outgoingPressure: "Pressure", artifactVersion: 1 }] });
-assert.equal(hydratedV4.schemaVersion, 5);
+assert.equal(hydratedV4.schemaVersion, 7);
 assert.equal(hydratedV4.episodes[0].openingResponse, "Cause");
 assert.equal(hydratedV4.episodes[0].outgoingHandoffType, "consequence");
+assert.equal(hydratedV4.episodes[0].episodeFunction, "State");
+assert.equal(hydratedV4.episodes[0].primarySituation, "Cause");
+assert.equal(hydratedV4.episodes[0].dramaticMovements.length, 1);
+const checkpointDraft = upsertSeasonCheckpoint({ ...draft, guidance: "Keep the romance slow.", sourceReceipt: { sourceHash: "source-1" } }, "story_spine", "2026-12-09T00:00:00.000Z");
+assert.equal(checkpointDraft.checkpoints.length, 1);
+assert.equal(checkpointDraft.checkpoints[0].step, "story_spine");
+assert.equal(checkpointDraft.checkpoints[0].sourceHash, "source-1");
+assert.equal(checkpointDraft.checkpoints[0].snapshot.guidance, "Keep the romance slow.");
+const decisionDraft = lockSeasonPhaseDecisions({ ...draft, storyState: { audiencePromise: "Romance", protagonistPursuit: "Survive", relationshipState: "Apart", oppositionState: "Mina attacks", romanceLed: true, primaryRomanceCharacters: ["Sofia", "Nico"], openPromises: [], roleCapabilities: [], recentPressurePatterns: [], canonFacts: [], groundedInferences: [], characterAnchors: [{ character: "Mina", role: "key_supporting", anchor: "Rival leader", dramaticMeaning: "Opposition", sourceEvidence: "Writer guidance", origin: "source" }] } }, "story_spine", "2026-12-09T00:00:00.000Z");
+assert.equal(decisionDraft.lockedDecisions.find((item) => item.key === "character.mina")?.source, "writer");
 assert.equal(
   canRestartPlotLabSession({ status: "active", seasonPlanDraft: draft }),
   true,
@@ -152,6 +189,10 @@ assert.match(ai, /openingResponse/);
 assert.match(ai, /outgoingHandoffType/);
 assert.match(ai, /paywallImage/);
 assert.match(ai, /episode7Trigger/);
+assert.match(ai, /validateSeasonIdeaPortfolio/);
+assert.match(ai, /validateBeatActivationSchedule/);
+assert.match(ai, /beatEligibilityByEpisode/);
+assert.match(ai, /movements\.length < 1 \|\| movements\.length > 2/);
 
 assert.match(runner, /generateSeasonIdeaPortfolio/);
 assert.match(runner, /season_idea_portfolio/);
@@ -173,6 +214,12 @@ assert.match(runner, /snapshotKind: originalNumbers\.has\(episode\.number\) \? "
 assert.match(runner, /characterThreads: input\.draft\.characterThreads/);
 assert.match(runner, /phaseVersions/);
 assert.match(runner, /voiceTakeId/);
+assert.match(runner, /startAt\?: SeasonPlanStep/);
+assert.match(runner, /upsertSeasonCheckpoint/);
+assert.match(runner, /lockSeasonPhaseDecisions/);
+assert.match(runner, /assertNoSupersededEntityLeak/);
+assert.match(seasonContracts, /item\.supersededBy === "writer-confirmed-change"/);
+assert.match(seasonContracts, /Superseded character .* still appears in regenerated story artifacts/);
 assert.match(
   runner,
   /generateSeasonIdeaPortfolio\(\{\s*source: input\.source,\s*storyState,\s*spine: draft\.spine,\s*guidance: writerGuidance,\s*model,?\s*\}\)/,
@@ -205,6 +252,19 @@ assert.match(service, /snapshotKind: "interim_generation"[\s\S]*matchReason: "pl
 assert.match(service, /snapshotKind: "final_saved"[\s\S]*mutationKind: "saved_to_microdrama_plots"/);
 assert.match(service, /LOCKED_CHANGE_CONFIRMATION_REQUIRED/);
 assert.match(service, /mentionsLockedEpisode/);
+assert.match(service, /restart_season_from_checkpoint/);
+assert.match(service, /confirm_locked_decision_change/);
+assert.match(service, /pendingDecisionImpact/);
+assert.match(service, /phaseItemEditInstruction/);
+assert.match(service, /pendingDecisionImpact: buildDecisionImpact\(draft, "episode_plan"/);
+assert.match(service, /restoreCheckpoint/);
+assert.match(service, /seasonRouteParentSessionId: row\.id/);
+assert.match(service, /Restart Plot Lab from scratch so Levi uses the current episodes instead of an outdated snapshot/);
+assert.match(service, /const source = currentSource/);
+assert.match(seasonSource, /row\.isProtected && row\.position === expectedPosition/);
+assert.match(seasonSource, /could not identify the canonical Writer tab/);
+assert.match(seasonSource, /sourceTabId: sourceTabFor\(tabType\)\?\.id/);
+assert.match(episodeSections, /node\.type === "paragraph"/);
 assert.match(service, /Keep existing story|keep_existing/);
 assert.match(service, /recordTargetedDownFeedback/);
 assert.match(service, /recordAsFeedback/);
@@ -276,7 +336,10 @@ assert.equal(
 assert.match(workspace, /Levi notes \(\{visible\.length\}\)/);
 assert.match(workspace, /Change locked story material\?/);
 assert.match(workspace, /Change locked story decisions\?/);
-assert.match(workspace, /confirmLockedChange/);
+assert.match(workspace, /Archive &amp; regenerate/);
+assert.match(workspace, /I understand this changes already accepted story facts\./);
+assert.match(workspace, /cancel_locked_decision_change/);
+assert.match(workspace, /confirm_locked_decision_change/);
 assert.match(workspace, /Edit this story movement/);
 assert.match(workspace, /parseSpineDocument\(editor\.text\)/);
 assert.match(
@@ -300,9 +363,16 @@ assert.match(plotLabWorkspace, /const MIN_WIDTH = 560/);
 assert.match(plotLabWorkspace, /const MAX_WIDTH = 900/);
 assert.match(plotLabWorkspace, /const DEFAULT_WIDTH = 760/);
 assert.match(plotLabWorkspace, /Generated proposal/);
+assert.match(plotLabWorkspace, /Available checkpoints/);
+assert.match(plotLabWorkspace, /restart_season_from_checkpoint/);
+assert.match(plotLabWorkspace, /Restart from scratch/);
 
 assert.doesNotMatch(prompts, /must fully close the romance, main plot, and every selected story thread/i);
-assert.match(prompts, /v5\.2/);
+assert.match(prompts, /v5\.4/);
+assert.match(prompts, /later confirmed correction supersedes an earlier incompatible instruction/i);
+assert.match(prompts, /global entity replacement/i);
+assert.match(prompts, /update the opposition state, open promises, role capabilities, character anchors/i);
+assert.match(ai, /proposedStoryState/);
 assert.match(prompts, /Preserve the approved spine movement count by default/);
 assert.match(prompts, /6-9 contiguous episodes/);
 assert.match(prompts, /monetization episode belongs inside the opening runway movement/);
@@ -318,13 +388,23 @@ assert.match(prompts, /Every episode ends on an earned cliffhanger/);
 assert.match(prompts, /first playable movement must enact openingResponse/);
 assert.match(prompts, /strongest conversion cliffhanger/);
 assert.match(prompts, /plan the monetization turn backward/i);
-assert.match(prompts, /complete opening through the monetization episode/i);
+assert.match(prompts, /opening through the monetization episode as one setup runway/i);
 assert.match(prompts, /pulls? (?:the )?characters closer|pull_closer/i);
 assert.match(prompts, /push(?:es)? them apart|push_apart/i);
 assert.match(prompts, /advances? the plot|advance_plot/i);
 assert.match(prompts, /Do not invent a replacement trait/i);
 assert.match(prompts, /approximately 120-200 words/i);
-assert.match(prompts, /two to four playable scene movements/i);
+assert.match(prompts, /exactly one or two dramaticMovements/i);
+assert.match(prompts, /exactly three Romance beats/i);
+assert.match(prompts, /pulls them together/i);
+assert.match(prompts, /pushes them apart/i);
+assert.match(prompts, /costly romantic choice/i);
+assert.match(prompts, /at least five distinct beatTypes/i);
+assert.match(prompts, /post_monetization is strict: do not seed, mention, set up, activate/i);
+assert.match(workspace, /Before \/ at paywall/);
+assert.match(workspace, /After paywall/);
+assert.match(workspace, /set_story_beat_timing/);
+assert.match(service, /recommendedActivationWindow: envelope\.action\.activationWindow/);
 assert.doesNotMatch(prompts, /Every non-finale episode ends on a concrete/i);
 assert.doesNotMatch(prompts, /Macro Arc Critic|Macro Arc Repairer|Continuity Reviewer|Creative Reviewer/);
 assert.match(prompts, /new named characters?/i);
@@ -332,6 +412,8 @@ assert.match(prompts, /role/i);
 assert.match(migration, /season_plan_draft_json/);
 assert.match(migration, /season_route_disposition/);
 assert.match(migration, /idx_plot_lab_sessions_master_route_document/);
+assert.match(exporter, /checkpoints: draft\.checkpoints/);
+assert.match(exporter, /lockedDecisions: draft\.lockedDecisions/);
 assert.match(managedContent, /LEVI_ROUTE:/);
 assert.match(managedContent, /LEVI_ROUTE_END:/);
 assert.match(managedContent, /stripAllManagedSections/);

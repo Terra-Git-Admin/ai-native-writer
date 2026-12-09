@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { asc, eq } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { tiptapJsonToTagged } from "@/lib/ai/context-engine";
+import { CANONICAL_TABS } from "@/lib/canonical-tabs";
 import * as schema from "@/lib/db/schema";
 import { documents, tabs } from "@/lib/db/schema";
 import { extractEpisodeSections } from "@/lib/editor/episode-sections";
@@ -64,12 +65,32 @@ export async function compileSeasonPlanSource(
   }
 
   const rows = database
-    .select({ type: tabs.type, content: tabs.content })
+    .select({ id: tabs.id, type: tabs.type, content: tabs.content, position: tabs.position, isProtected: tabs.isProtected })
     .from(tabs)
     .where(eq(tabs.documentId, documentId))
     .orderBy(asc(tabs.position))
     .all();
-  const contentFor = (type: string): string | null => rows.find((row) => row.type === type)?.content ?? null;
+  const sourceTabs = new Map<string, (typeof rows)[number] | undefined>();
+  const sourceTabFor = (type: string): (typeof rows)[number] | undefined => {
+    if (sourceTabs.has(type)) return sourceTabs.get(type);
+    const candidates = rows.filter((row) => row.type === type);
+    const expectedPosition = CANONICAL_TABS.find((tab) => tab.type === type)?.position;
+    const exactCanonical = candidates.filter((row) => row.isProtected && row.position === expectedPosition);
+    const protectedCandidates = candidates.filter((row) => row.isProtected);
+    const selected = exactCanonical.length === 1
+      ? exactCanonical[0]
+      : protectedCandidates.length === 1
+        ? protectedCandidates[0]
+        : candidates.length === 1
+          ? candidates[0]
+          : undefined;
+    if (candidates.length > 1 && !selected) {
+      throw new Error(`Plot Lab found multiple ${type.replaceAll("_", " ")} tabs and could not identify the canonical Writer tab. Open the document once to repair its fixed tabs, then restart Plot Lab.`);
+    }
+    sourceTabs.set(type, selected);
+    return selected;
+  };
+  const contentFor = (type: string): string | null => sourceTabFor(type)?.content ?? null;
   const canonicalContentFor = (type: string): string | null => stripAllManagedSections(contentFor(type));
   const render = (type: string, max: number): string => trimContext(tiptapJsonToTagged(contentFor(type)), max);
 
@@ -87,18 +108,18 @@ export async function compileSeasonPlanSource(
     latestPlottedEpisode: canonicalPlots.latest,
     latestScriptedEpisode: scripts.latest,
   };
-  const sectionInputs: Array<[string, string, string]> = [
-    ["accepted_plots", "Accepted plots", trimContext(canonicalPlots.text, 70_000)],
-    ["predefined", "Recent Predefined scripts", packet.predefinedEvidence],
-    ["decisions", "Plot Lab Decisions", packet.decisions],
-    ["characters", "Characters", packet.characters],
-    ["sketch", "Episode sketches", packet.writerSketch],
-    ["world_state", "World State", packet.worldState],
-    ["overview", "Series overview", packet.seriesOverview],
+  const sectionInputs: Array<[string, string, string, string]> = [
+    ["accepted_plots", "Accepted plots", trimContext(canonicalPlots.text, 70_000), "microdrama_plots"],
+    ["predefined", "Recent Predefined scripts", packet.predefinedEvidence, "predefined_episodes"],
+    ["decisions", "Plot Lab Decisions", packet.decisions, "plot_lab_decisions"],
+    ["characters", "Characters", packet.characters, "characters"],
+    ["sketch", "Episode sketches", packet.writerSketch, "episode_sketches"],
+    ["world_state", "World State", packet.worldState, "world_state"],
+    ["overview", "Series overview", packet.seriesOverview, "series_overview"],
   ];
   const sections = sectionInputs
     .filter(([, , value]) => value.trim())
-    .map(([key, label, value]) => ({ key, label, hash: hash(value), characters: value.length }));
+    .map(([key, label, value, tabType]) => ({ key, label, hash: hash(value), characters: value.length, sourceTabId: sourceTabFor(tabType)?.id }));
   const sourceHash = hash(JSON.stringify({ orientation: document.orientation, sections }));
 
   return {

@@ -27,9 +27,12 @@ function hashText(value: string): string {
 }
 
 function episodeHeadingNumber(node: TiptapNode, text: string): number | null {
-  if (node.type !== "heading") return null;
-
-  const match = text.trim().match(/^episode\s*(\d+)\b/i);
+  const normalized = text.trim();
+  const match = node.type === "heading"
+    ? normalized.match(/^episode\s*(\d+)\b/i)
+    : node.type === "paragraph"
+      ? normalized.match(/^episode\s*(\d+)(?:\s*[:\-—]\s*.+)?$/i)
+      : null;
   if (!match) return null;
 
   return Number(match[1]);
