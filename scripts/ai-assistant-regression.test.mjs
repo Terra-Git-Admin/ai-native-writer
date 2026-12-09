@@ -53,6 +53,10 @@ includes(documentPage, "onOpenPredefinedLab={handleOpenPredefinedLab}", "Assista
 includes(documentPage, "setAiSidebarOpen(false)", "Successful Predefined Lab handoff should close the Assistant.");
 includes(documentPage, "const AI_SIDEBAR_DEFAULT = 560", "Workbook story-room chat should open at a readable width.");
 includes(documentPage, 'activeTab?.type === "workbook" && aiSidebarWidth < 560', "Saved narrow sidebars should widen for Workbook review.");
+assert.ok(
+  documentPage.indexOf('activeTab?.type === "workbook" && aiSidebarWidth < 560') < documentPage.indexOf("if (loading)"),
+  "Document page hooks must run before conditional loading and empty-state returns.",
+);
 
 excludes(editRoute, "getCharacterQuestionnaireStatus", "Chat/edit modes should not query questionnaire status.");
 excludes(editRoute, "CHARACTER_QUESTIONNAIRE_INCOMPLETE", "Chat/edit modes should not be questionnaire-gated.");
