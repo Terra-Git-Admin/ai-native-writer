@@ -1,16 +1,15 @@
 # Plot Lab Levi V2 - Current Product and Test Handoff
 
 Date: 2026-12-09
-Status: Prompt suite v4.0 is live via PR #179. Prompt suite v5.1 and the flow changes below are implemented locally but are not released.
+Status: Prompt suite v5.1 and the flow changes below are live via PR #181.
 
 ## Release State
 
-- PR: `https://github.com/Terra-Git-Admin/ai-native-writer/pull/179`
-- Production merge commit: `61d42c9685f8b4878f0c347bdd9aa1cf656d3b88`
+- PR: `https://github.com/Terra-Git-Admin/ai-native-writer/pull/181`
+- Production merge commit: `70dfc5c3167cc3735fbf13aab496a65118059848`
 - Production host: VM-2 (`plotpix-2@192.168.0.170`), reached through the VM-1 private route; the checkout on VM-1 is retired and is not the production source of truth.
 - Verified after deployment: production checkout matched the merge commit, the `ai-native-writer` PM2 process was online on port `3004`, and the public login and auth-session endpoints returned HTTP 200.
-- Not yet verified: authenticated browser flow, new-document creation, full live Plot Lab flow, or paid real-AI generation against prompt suite v4.0.
-- Not yet released: the local v5.1 causal-planning, Episode 8 paywall backplanning, feedback-routing, lineage, scope-preflight, and non-blocking generation changes documented below.
+- Not yet verified: authenticated browser flow, new-document creation, full live Plot Lab flow, or paid real-AI generation against prompt suite v5.1. Chrome automation permission was unavailable during release verification.
 
 ## Current Local Handoff
 
@@ -18,7 +17,7 @@ Status: Prompt suite v4.0 is live via PR #179. Prompt suite v5.1 and the flow ch
 - Branch: `feat/plot-lab-character-driven-episodes`
 - Local URL: `http://localhost:3012`
 - Test document: `http://localhost:3012/doc/z5d_mcSWWCok`
-- Next release path: feature branch -> review -> PR -> `main` -> production VM webhook for `writer.plotpix.ai`; no push, PR, merge, or deploy has been performed for v5.1.
+- Release path completed: feature branch -> PR #181 -> `main` -> production VM webhook for `writer.plotpix.ai`.
 - AI test state: no fresh paid generation was run for v5.1.
 
 ## Local Generation Contract (Prompt Suite v5.1)

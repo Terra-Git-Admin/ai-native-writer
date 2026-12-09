@@ -4,9 +4,9 @@ Decision log and session summaries. Read at every session start.
 
 ---
 
-## Session - 2026-12-08 (Levi V2 causal planning v5 implemented locally)
+## Session - 2026-12-09 (Levi V2 causal planning v5.1 live)
 
-- Worktree: `D:/codex-global/anw-plot-lab-prompt-quality`; branch `feat/plot-lab-character-driven-episodes`. Prompt suite v5.1 is implemented locally and is not pushed, merged, deployed, or live.
+- Worktree: `D:/codex-global/anw-plot-lab-prompt-quality`; branch `feat/plot-lab-character-driven-episodes`. Prompt suite v5.1 shipped through PR #181 and is live from merge commit `70dfc5c3167cc3735fbf13aab496a65118059848`.
 - Canonical scope now strips all Levi-managed plot sections before computing accepted plots, latest locked episode, and the source receipt. Old generated routes can no longer become false immutable canon.
 - The prompts now make the approved spine the central route, treat selected Story beats as season-level causal threads, backplan target-episode requests, plan the monetization turn upstream, require motive/intention/access/opportunity for character actions and discoveries, reuse established character traits, and use earned outgoing turns instead of forced cliffhangers.
 - Episodes 32-35 are guidance rather than a hard cap. Levi may extend minimally to complete an active arc and records the rationale. Advisory content findings no longer fail generation: the creative critic, repair, continuity-review, and creative-review calls were removed; missing-episode technical retry remains.
@@ -14,7 +14,8 @@ Decision log and session summaries. Read at every session start.
 - The start flow now compiles and displays locked scope before resolving the AI provider or starting paid generation. Feedback or edits that may alter a written episode, approved spine, or approved phase decision require an explicit user confirmation in the UI and at the service boundary; prior versions remain in history.
 - The visible flow remains Story spine -> Story beats -> Episode plan. Monetization and ending-extension context appear as compact episode-plan details; enriched-spine architecture remains internal for compatibility.
 - Automated verification passed after the locked-change addition: TypeScript, focused ESLint, season-plan tests, Plot Lab V2 state-machine and mocked API suites, production build, and diff checks. Earlier in the same worktree, the real-AI contract/static, migration, and corrective suites also passed.
-- No paid real-AI generation, authenticated browser dogfood, push, PR, merge, or deploy was performed for v5.1.
+- Metadata lineage now records first generation, feedback/writer revisions, the exact `final_saved` Microdrama Plots spine revision, the Predefined generation that consumed it, and an export-specific `final_export` snapshot. The first-pass report marks a chain training-ready only when those exact identifiers match.
+- Post-release verification passed on VM-2: checkout matched the merge commit, PM2 was online with zero unstable restarts, and public login plus auth-session endpoints returned HTTP 200. Paid real-AI generation and authenticated browser dogfood were not run; Chrome automation permission was unavailable for the new-document smoke.
 
 ## Session - 2026-12-08 (Levi V2 character-driven episode quality live)
 
