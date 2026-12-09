@@ -4,6 +4,20 @@ Failed approaches and what worked instead. Check before trying similar approache
 
 ---
 
+## 2026-12-08 - Levi-managed output was counted as immutable source and hard validation discarded usable plans
+
+- **What failed:** A later generation could treat a previously promoted Levi route as accepted writer canon, infer that the story was already plotted farther than it really was, and then fail when the regenerated arc map did not satisfy rigid length/count/critic rules.
+- **Root cause:** Source compilation measured episodes before removing all Levi-managed sections. The v4 pipeline also mixed creative generation with hard 32-35/arc-count validation plus critic, repair, and review calls, so advisory quality differences could turn a usable draft into a blocked phase.
+- **What worked locally:** Compute accepted plots, latest locked episode, and source receipts only from canonical content after all managed sections are stripped. Put causal quality requirements directly in prompt suite v5.1; normalize only safe mechanical ranges, preserve output with warnings, and keep only technical retry for missing episode slots.
+- **Guardrail:** Episodes 32-35 are guidance, never a hard maximum. Do not reintroduce creative critic/repair/review gates. Any instruction or edit that can alter written episodes or approved story decisions must require explicit confirmation in both UI and service code.
+
+## 2026-12-08 - Production verification initially targeted the retired VM
+
+- **What failed:** The first post-merge verification checked the old VM-1 checkout, which remained on a prior commit and made the deployment appear missing.
+- **Root cause:** AI Native Writer production moved to VM-2 on 2026-12-06. VM-1 now contains `RETIRED_PROD_ON_VM2.txt`, but older operational docs still described VM-1 as production.
+- **What worked:** Connect to VM-1, then use its private route to `plotpix-2@192.168.0.170`. Verify the VM-2 checkout commit, deployment log, PM2 process, port 3004, and public HTTP endpoints.
+- **Note for next time:** Treat VM-2 as the production source of truth. Do not infer deployment status from the retired VM-1 checkout, and do not use broad PM2 JSON commands that expose environment values.
+
 ## 2026-12-08 - Unbounded Story Beat selection made a later phase look like a generation failure
 
 - **What failed:** The writer could shortlist more beats than the enriched-spine contract could reliably absorb. Continuing then failed repeatedly with an incomplete major-arc map, leaving the writer stuck even though the selected beats and prior spine were valid.
