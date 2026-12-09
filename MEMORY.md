@@ -699,3 +699,14 @@ Decision log and session summaries. Read at every session start.
 - Verification passed: TypeScript, focused ESLint, season-plan regression, Plot Lab V2 state-machine regression, production build, `git diff --check` except the existing journal CRLF notice, and localhost HTTP 200. Browser automation was unavailable, so the final visual click-through was not completed.
 - Not tested: no new paid AI generation, fresh Prince end-to-end run, partial-response recovery, migration, shared database write, commit, push, PR, merge, or deployment occurred.
 - Next: visually dogfood the repaired flow on localhost without generating first; then, with explicit approval, run a clean Prince generation through and beyond monetization, verify inline feedback, shortlist balancing, arc-to-episode lineage, Copy All, motif diversity, and export data. After that, prepare release readiness; all release and paid-AI actions remain separately confirmation-gated.
+
+## Session - 2026-12-09 (Workbook Levi thread room + Plot Lab v5.2 live)
+
+- Released PR #183 to production as merge commit `30644efe7b9e1975c6f2ca870145a25b896896b5`.
+- Workbook Levi now supports user-driven thread summaries, alternative plot chains, scoped episode/range/full-chain revisions, season compression/extension planning, and micro/macro cliffhanger exploration.
+- Apply-ready chat proposals explicitly list affected episodes and require confirmation before atomically replacing Microdrama Plots. Saves create a version checkpoint and attach the writer instruction, proposal, affected episodes, and Workbook source to plot-revision lineage.
+- Workbook chat branches are restored into model conversation state after reload; the Assistant opens wider for Workbook review.
+- Plot Lab prompt suite v5.2 preserves the approved movement count, plans beyond Episode 30 with generally 6-9 episodes per movement, and keeps Episode 8 inside the opening runway. The owning movement receives a monetization-paywall badge in the spine UI.
+- Verification passed: Workbook assistant/revision tests, Plot Lab season-plan and state-machine tests, first-pass lineage tests, focused ESLint with zero errors, production build, and diff check. Local `/login` returned 200; local authenticated routes could not run without `AUTH_SECRET`.
+- Production verification: VM-2 checkout matched `30644ef`, PM2 restarted online, and public `/login` plus `/api/auth/session` returned 200. No paid AI generation or authenticated end-to-end Workbook apply was run.
+- Next: authenticated production dogfood of View threads -> alternative branch -> targeted revision -> explicit apply, followed by a separately approved paid Plot Lab v5.2 generation to inspect movement ranges and Episode 8 placement.

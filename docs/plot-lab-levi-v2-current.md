@@ -1,15 +1,32 @@
 # Plot Lab Levi V2 - Current Product and Test Handoff
 
 Date: 2026-12-09
-Status: Prompt suite v5.1 and the flow changes below are live via PR #181.
+Status: Prompt suite v5.2 and the Workbook Levi plot room are live via PR #183.
 
 ## Release State
 
-- PR: `https://github.com/Terra-Git-Admin/ai-native-writer/pull/181`
-- Production merge commit: `70dfc5c3167cc3735fbf13aab496a65118059848`
+- PR: `https://github.com/Terra-Git-Admin/ai-native-writer/pull/183`
+- Production merge commit: `30644efe7b9e1975c6f2ca870145a25b896896b5`
 - Production host: VM-2 (`plotpix-2@192.168.0.170`), reached through the VM-1 private route; the checkout on VM-1 is retired and is not the production source of truth.
 - Verified after deployment: production checkout matched the merge commit, the `ai-native-writer` PM2 process was online on port `3004`, and the public login and auth-session endpoints returned HTTP 200.
-- Not yet verified: authenticated browser flow, new-document creation, full live Plot Lab flow, or paid real-AI generation against prompt suite v5.1. Chrome automation permission was unavailable during release verification.
+- Not yet verified: authenticated Workbook thread/revision/apply flow, full live Plot Lab generation, or paid real-AI generation against prompt suite v5.2. The clean release worktree intentionally had no auth/provider secrets.
+
+## Workbook Levi Plot Room
+
+- Workbook chat is user-driven: writers can request a thread map, alternative future chains, a targeted episode/range/full-chain revision, season compression/extension, or micro/macro cliffhanger options.
+- Thread summaries state participants, current state, latest movement, and possible next turns without automatically rewriting plots.
+- Alternative chains remain conversational drafts. Chat history is restored into Levi's model context so an active branch can continue after reload.
+- Apply-ready revisions use explicit episode boundaries. The UI lists the exact affected episodes and requires confirmation before atomically replacing them in Microdrama Plots.
+- Apply creates a tab version checkpoint and records bounded lineage metadata: writer instruction, assistant proposal, affected episode numbers, and Workbook Levi source.
+- The Workbook Assistant opens at a wider default width for plot review. Canonical material never changes from generation alone.
+
+## Plot Lab v5.2 Spine Shape
+
+- Preserve the approved spine movement count by default. Adding or splitting a movement requires writer intent or a necessary major reversal and must be surfaced as a structural change.
+- Plan the complete season beyond Episode 30 even when existing plots stop earlier; the generation frontier is not the ending.
+- Normal movements generally span 6-9 contiguous episodes.
+- Episode 8 remains inside the opening runway movement. The spine UI marks `Monetization paywall · E8` on the owning movement instead of presenting a standalone one-episode movement.
+- A typical four-movement shape after a locked pilot is E2-8, E9-15, E16-22, and E23-31; ranges remain story-dependent.
 
 ## Current Local Handoff
 
