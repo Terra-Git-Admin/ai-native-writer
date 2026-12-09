@@ -248,6 +248,12 @@ export default function DocumentPage() {
   const AI_SIDEBAR_MIN = 320;
   const AI_SIDEBAR_MAX = 900;
   const [aiSidebarWidth, setAiSidebarWidth] = useState(AI_SIDEBAR_DEFAULT);
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  useEffect(() => {
+    if (aiSidebarOpen && activeTab?.type === "workbook" && aiSidebarWidth < 560) {
+      setAiSidebarWidth(560);
+    }
+  }, [activeTab?.type, aiSidebarOpen, aiSidebarWidth]);
   const aiSidebarWidthRef = useRef(AI_SIDEBAR_DEFAULT);
   useEffect(() => {
     aiSidebarWidthRef.current = aiSidebarWidth;
@@ -995,12 +1001,6 @@ export default function DocumentPage() {
 
   if (!doc || !activeTabId) return null;
 
-  const activeTab = tabs.find((t) => t.id === activeTabId);
-  useEffect(() => {
-    if (aiSidebarOpen && activeTab?.type === "workbook" && aiSidebarWidth < 560) {
-      setAiSidebarWidth(560);
-    }
-  }, [activeTab?.type, aiSidebarOpen, aiSidebarWidth]);
   const activeTabContent = activeTab?.content ?? null;
   const bulkRunActive = predefinedBulkRun != null && ["pending", "running", "paused"].includes(predefinedBulkRun.status);
   const bulkSourceLocked = bulkRunActive && (activeTab?.type === "microdrama_plots" || activeTab?.type === "predefined_episodes");
