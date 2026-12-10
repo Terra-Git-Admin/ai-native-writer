@@ -42,7 +42,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { documentId, entryType, role, content, mode } = await req.json();
+  const { documentId, entryType, role, content, mode, metadata } = await req.json();
 
   if (!documentId || !entryType || !mode) {
     return NextResponse.json(
@@ -58,6 +58,7 @@ export async function POST(req: Request) {
     entryType,
     role: role || null,
     content: content || null,
+    metadata: metadata ? JSON.stringify(metadata) : null,
     mode,
     createdAt: new Date(),
   });

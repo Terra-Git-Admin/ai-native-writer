@@ -85,6 +85,7 @@ export function composePromptForOrientation(
   promptId: string,
   orientation: DocumentOrientation
 ): string {
+  if (promptId === "studio") return basePrompt;
   if (promptId.startsWith("ad_lab_")) return basePrompt;
   if (orientation === "portrait") return basePrompt;
   const families = FAMILY_BY_PROMPT.get(promptId) ?? ["unit_semantics", "script_output"];

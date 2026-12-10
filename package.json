@@ -29,7 +29,7 @@
     "test:plot-lab-season-plan": "node --experimental-strip-types scripts/plot-lab-season-plan.test.mjs",
     "test:pitch-lab": "node --experimental-strip-types scripts/pitch-lab-regression.test.mjs",
     "test:ai-assistant": "node scripts/ai-assistant-regression.test.mjs && node --experimental-strip-types scripts/workbook-plot-revisions.test.mjs",
-    "test:ai-studio": "node scripts/ai-studio-regression.test.mjs",
+    "test:ai-studio": "node scripts/ai-studio-regression.test.mjs && node scripts/ai-studio-context-receipt-migration.test.mjs",
     "test:content-profile": "node --experimental-strip-types scripts/content-profile-regression.test.mjs",
     "test:document-organization": "node --experimental-strip-types scripts/document-organization.test.mjs",
     "test:ad-lab": "node --experimental-strip-types scripts/ad-lab-regression.test.mjs",

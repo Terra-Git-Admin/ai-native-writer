@@ -11,6 +11,7 @@ import {
   FEEDBACK_SYSTEM_PROMPT,
   FORMAT_SYSTEM_PROMPT,
   CHAT_SYSTEM_PROMPT,
+  AI_STUDIO_SYSTEM_PROMPT,
   WORLD_STATE_SYSTEM_PROMPT,
   BEAT_GEN_SYSTEM_PROMPT,
   CAUSALITY_SYSTEM_PROMPT,
@@ -58,7 +59,7 @@ import { parseDocumentOrientation } from "@/lib/document-orientation";
 import { isAdLabEnabled } from "@/lib/ad-lab-flags";
 
 type Mode =
-  | "edit" | "draft" | "feedback" | "format" | "chat"
+  | "edit" | "draft" | "feedback" | "format" | "chat" | "studio"
   | "pipe_world_state" | "pipe_beat_gen" | "pipe_causality" | "pipe_plot_synth"
   | "pipe_continuation_state" | "pipe_continuation_beats" | "pipe_continuation_logic" | "pipe_continuation_synth"
   | "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft" | "predef_lab_iterate" | "predef_lab_dialogue_pass" | "predef_lab_visual_pass"
@@ -73,6 +74,7 @@ const FALLBACK_PROMPTS: Record<Mode, string> = {
   feedback: FEEDBACK_SYSTEM_PROMPT,
   format: FORMAT_SYSTEM_PROMPT,
   chat: CHAT_SYSTEM_PROMPT,
+  studio: AI_STUDIO_SYSTEM_PROMPT,
   pipe_world_state: WORLD_STATE_SYSTEM_PROMPT,
   pipe_beat_gen:    BEAT_GEN_SYSTEM_PROMPT,
   pipe_causality:   CAUSALITY_SYSTEM_PROMPT,
@@ -109,6 +111,7 @@ const VALID_MODES: ReadonlySet<string> = new Set<Mode>([
   "feedback",
   "format",
   "chat",
+  "studio",
   "pipe_world_state",
   "pipe_beat_gen",
   "pipe_causality",

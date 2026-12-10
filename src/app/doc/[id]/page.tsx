@@ -1495,7 +1495,6 @@ export default function DocumentPage() {
             {activeTab?.type === "ai_studio" ? (
               <AIStudioWorkspace
                 documentId={doc.id}
-                documentTitle={title}
                 tabs={tabs}
                 modelId={selectedModelId}
                 thinking={thinkingEnabled}
