@@ -19,6 +19,7 @@
     "test:first-pass": "node scripts/first-pass-eval.test.cjs && node scripts/first-pass-eval-db.test.cjs && node scripts/plot-lineage-db.test.cjs",
     "test:plot-lab-training": "node scripts/plot-lab-training-run.test.cjs",
     "test:plot-lab-lineage-health": "node scripts/plot-lab-lineage-health.test.cjs",
+    "test:plot-lab-lineage-integration": "tsx scripts/plot-lab-lineage-capture.regression-1.test.ts",
     "test:plot-lab": "node --experimental-strip-types scripts/plot-lab-regression.test.mjs",
     "test:plot-lab-v2": "node --experimental-strip-types scripts/plot-lab-v2-state-machine.test.mjs",
     "test:plot-lab-v2:api": "node scripts/plot-lab-v2-api.test.mjs",
