@@ -23,8 +23,8 @@ function evaluateHealth(report) {
   }
   if ((kinds.first_generation ?? 0) === 0) reasons.push("first_generation_capture_missing");
   if ((actions.submit_phase_feedback ?? 0) > 0 && (report.invalidWindowFeedbackActions ?? 0) > 0) reasons.push("feedback_action_payload_missing");
-  if ((actions.approve_episode_batch ?? 0) > 0 && (report.plotAcceptedFinalCandidates ?? 0) === 0) reasons.push("accepted_episode_capture_missing");
-  if ((funnel.windowExportEventsWhoseRunHasRevision ?? 0) > (funnel.windowExportEventsWithSpineRevision ?? 0)) {
+  if ((report.approvalActionsMissingAcceptedFinal ?? 0) > 0) reasons.push("accepted_episode_capture_missing");
+  if ((funnel.windowExportEventsMissingRunRevisionPropagation ?? 0) > 0) {
     reasons.push("spine_revision_dropped_during_export");
   }
 
@@ -39,6 +39,7 @@ function evaluateHealth(report) {
       windowFirstGenerations: windowKinds.first_generation ?? 0,
       windowInterimGenerations: windowKinds.interim_generation ?? 0,
       acceptedFinals: report.plotAcceptedFinalCandidates ?? 0,
+      approvalsMissingAcceptedFinal: report.approvalActionsMissingAcceptedFinal ?? 0,
       downstreamFinalExports: windowKinds.final_export ?? 0,
       feedbackActions: actions.submit_phase_feedback ?? 0,
       approvedBatches: actions.approve_episode_batch ?? 0,
@@ -46,6 +47,7 @@ function evaluateHealth(report) {
       plotDocumentExports: funnel.windowDistinctExportsFromPlotLabDocuments ?? 0,
       exportEventsWithRevision: funnel.windowExportEventsWithSpineRevision ?? 0,
       exportEventsWhoseRunHasRevision: funnel.windowExportEventsWhoseRunHasRevision ?? 0,
+      exportEventsMissingRunRevisionPropagation: funnel.windowExportEventsMissingRunRevisionPropagation ?? 0,
     },
   };
 }

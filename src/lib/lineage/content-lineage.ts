@@ -701,6 +701,9 @@ async function resolveGeneratedLineageByContent(input: TextSnapshotInput, textRa
         matchReason: input.matchReason ?? "generation_run_identity",
       };
     }
+    // A supplied run ID is authoritative even when an older row is incomplete.
+    // Never replace it with a similarity match from another generation.
+    return resolved;
   }
   if (
     resolved.artifactType !== "predefined_episode" ||
@@ -744,6 +747,7 @@ async function resolveGeneratedLineageByContent(input: TextSnapshotInput, textRa
 
   for (const row of rows) {
     if (!row.generationRunId && !row.spineId) continue;
+    if (resolved.spineId && row.spineId !== resolved.spineId) continue;
     const score = row.textHash === comparableHash ? 1 : diceSimilarity(row.textRaw, textRaw);
     if (!best || score > best.score) best = { ...row, score };
   }
@@ -752,9 +756,9 @@ async function resolveGeneratedLineageByContent(input: TextSnapshotInput, textRa
 
   return {
     ...resolved,
-    spineId: best.spineId ?? resolved.spineId ?? null,
+    spineId: resolved.spineId ?? best.spineId ?? null,
     spineRevisionId: best.spineRevisionId ?? resolved.spineRevisionId ?? null,
-    generationRunId: best.generationRunId ?? resolved.generationRunId ?? null,
+    generationRunId: resolved.generationRunId ?? best.generationRunId ?? null,
     matchConfidence: "high",
     matchReason: `content_similarity:${best.score.toFixed(3)}:first_generation:${best.id}`,
     metadata: {

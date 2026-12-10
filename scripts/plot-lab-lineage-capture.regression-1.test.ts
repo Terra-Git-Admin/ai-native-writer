@@ -36,7 +36,7 @@ function seedDatabase(databasePath: string): void {
 async function runChild(): Promise<void> {
   const { and, eq, sql } = await import("drizzle-orm");
   const { db } = await import("../src/lib/db/index");
-  const { contentTextSnapshots, plotLabActions, plotLabSessions } = await import("../src/lib/db/schema");
+  const { contentTextSnapshots, generationRuns, plotLabActions, plotLabSessions } = await import("../src/lib/db/schema");
   const { capturePredefinedTiptapSnapshots, captureTextSnapshot, createOrReuseGenerationRun } = await import("../src/lib/lineage/content-lineage");
   const { DrizzlePlotLabRepository } = await import("../src/lib/plot-lab-v2/repository");
   const { createEmptySeasonPlanDraft, syncSeasonEpisodeWorkflow } = await import("../src/lib/plot-lab-v2/season-plan-contracts");
@@ -163,6 +163,73 @@ async function runChild(): Promise<void> {
   assert.equal(predefined[0].spineId, generated.spineId);
   assert.equal(predefined[0].spineRevisionId, generated.spineRevisionId, "the generation run must rehydrate the missing revision attribute");
 
+  const exactIncompleteRun = await createOrReuseGenerationRun({
+    documentId: successDocument,
+    createdBy: "lineage-user",
+    labRunId: "exact-incomplete-run",
+    targetPlotText: "An exact run whose legacy revision link is incomplete.",
+    targetPlotSectionUid: "exact-incomplete-plot",
+    targetEpisodeNumber: 3,
+    targetTitle: "Episode 3: Exact",
+    selectedContext: { source: "integration_fixture" },
+    modelId: "fixture-model",
+    promptMode: "predef_lab_draft",
+  });
+  const decoyRun = await createOrReuseGenerationRun({
+    documentId: successDocument,
+    createdBy: "lineage-user",
+    labRunId: "decoy-complete-run",
+    targetPlotText: "A different plot with a complete revision link.",
+    targetPlotSectionUid: "decoy-complete-plot",
+    targetEpisodeNumber: 3,
+    targetTitle: "Episode 3: Decoy",
+    selectedContext: { source: "integration_fixture" },
+    modelId: "fixture-model",
+    promptMode: "predef_lab_draft",
+  });
+  const identicalScript = "Mira repeats the same script text used by both candidate runs.";
+  await captureTextSnapshot({
+    documentId: successDocument,
+    tabId: `${successDocument}-predefined`,
+    artifactType: "predefined_episode",
+    sourceSurface: "predefined_lab",
+    snapshotKind: "first_generation",
+    createdBy: "lineage-user",
+    textRaw: identicalScript,
+    episodeNumber: 3,
+    episodeTitle: "Episode 3: Decoy",
+    sectionUid: "decoy-predefined-3",
+    spineId: decoyRun.spineId,
+    spineRevisionId: decoyRun.spineRevisionId,
+    generationRunId: decoyRun.generationRunId,
+    labRunId: decoyRun.generationRunId,
+    matchConfidence: "high",
+    matchReason: "fixture_decoy_generation",
+  });
+  await db.update(generationRuns).set({ spineRevisionId: null }).where(eq(generationRuns.id, exactIncompleteRun.generationRunId));
+  const exactIncompleteContent = JSON.stringify({
+    type: "doc",
+    content: [
+      {
+        type: "heading",
+        attrs: { level: 3, anwSectionUid: "exact-predefined-3", anwSpineId: exactIncompleteRun.spineId, anwGenerationRunId: exactIncompleteRun.generationRunId },
+        content: [{ type: "text", text: "Episode 3: Exact" }],
+      },
+      { type: "paragraph", content: [{ type: "text", text: identicalScript }] },
+    ],
+  });
+  const exactIncomplete = await capturePredefinedTiptapSnapshots({
+    documentId: successDocument,
+    tabId: `${successDocument}-predefined`,
+    contentJson: exactIncompleteContent,
+    sourceSurface: "predefined_tab",
+    snapshotKind: "final_saved",
+    createdBy: "lineage-user",
+  });
+  assert.equal(exactIncomplete[0].generationRunId, exactIncompleteRun.generationRunId, "an explicit incomplete run must never be replaced by a similarity match");
+  assert.equal(exactIncomplete[0].spineId, exactIncompleteRun.spineId);
+  assert.equal(exactIncomplete[0].spineRevisionId, null);
+
   const failureDocument = "lineage-doc-capture-failure";
   const failureSession = "lineage-session-capture-failure";
   await prepareSession(failureDocument, failureSession);
@@ -179,7 +246,7 @@ async function runChild(): Promise<void> {
   assert.equal(nonBlockingAction[0].status, "completed", "lineage storage failure must not fail approval");
   const updatedSession = await db.select().from(plotLabSessions).where(eq(plotLabSessions.id, failureSession));
   assert.equal(JSON.parse(updatedSession[0].seasonPlanDraftJson ?? "{}").episodeBatches[0].status, "approved");
-  console.log(JSON.stringify({ acceptedFinals: accepted.length, approvalStatus: completedAction[0].status, recoveredSpineRevision: predefined[0].spineRevisionId === generated.spineRevisionId, captureFailureApprovalStatus: nonBlockingAction[0].status }));
+  console.log(JSON.stringify({ acceptedFinals: accepted.length, approvalStatus: completedAction[0].status, recoveredSpineRevision: predefined[0].spineRevisionId === generated.spineRevisionId, preservedExplicitIncompleteRun: exactIncomplete[0].generationRunId === exactIncompleteRun.generationRunId, captureFailureApprovalStatus: nonBlockingAction[0].status }));
 }
 
 async function main(): Promise<void> {

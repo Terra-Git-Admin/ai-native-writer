@@ -12,9 +12,13 @@ const jumpHost = argValue("--jump", "plotpix@ssh.plotpix.ai");
 const appDir = argValue("--app-dir", "/home/plotpix-2/ai-native-writer");
 const dbPath = argValue("--db", "/home/plotpix-2/ai-native-writer/data/writer.db");
 const nodePath = argValue("--node", "/home/plotpix-2/.nvm/versions/node/v24.14.0/bin/node");
-const from = argValue("--from", "2026-12-09T00:00:00+05:30");
-const fromSeconds = Math.floor(Date.parse(from) / 1000);
-if (!Number.isFinite(fromSeconds)) throw new Error(`Invalid --from: ${from}`);
+const explicitFrom = argValue("--from", null);
+const hours = Number(argValue("--hours", "48"));
+const fromSeconds = explicitFrom
+  ? Math.floor(Date.parse(explicitFrom) / 1000)
+  : Math.floor(Date.now() / 1000) - Math.floor(hours * 60 * 60);
+if (!Number.isFinite(fromSeconds)) throw new Error(`Invalid --from: ${explicitFrom}`);
+if (!explicitFrom && (!Number.isFinite(hours) || hours <= 0)) throw new Error(`Invalid --hours: ${hours}`);
 
 const remoteProgram = String.raw`
 const crypto = require("node:crypto");
@@ -31,7 +35,7 @@ try {
     plot_lab_messages: ["id", "session_id", "created_at", "superseded_at"],
     plot_lab_outputs: ["id", "session_id", "created_at", "accepted_at", "superseded_at"],
     plot_lab_feedback: ["id", "session_id", "created_at", "updated_at"],
-    plot_lab_actions: ["id", "session_id", "action_kind", "status", "request_json", "created_at", "completed_at"],
+    plot_lab_actions: ["id", "action_id", "session_id", "action_kind", "status", "request_json", "created_at", "completed_at"],
     ai_jobs: ["id", "plot_lab_session_id", "created_at", "started_at", "completed_at"],
     content_lineages: ["id", "document_id", "artifact_type", "spine_id"],
     content_text_snapshots: ["id", "document_id", "artifact_type", "snapshot_kind", "snapshot_status", "source_id", "lab_run_id", "section_uid", "spine_id", "spine_revision_id", "generation_run_id", "metadata_json", "created_at"],
@@ -83,6 +87,9 @@ try {
     if (row.snapshot_kind !== "final_saved") return false;
     try { return JSON.parse(row.metadata_json || "{}").finalAcceptance === true; } catch { return false; }
   });
+  const acceptedFinalActionIds = new Set(acceptedFinalCandidates.map((row) => row.source_id).filter(Boolean));
+  const approvalActionIds = db.prepare("select action_id from plot_lab_actions where created_at >= ? and created_at < ? and action_kind = 'approve_episode_batch' and status = 'completed'").all(from, to).map((row) => row.action_id);
+  const approvalActionsMissingAcceptedFinal = approvalActionIds.filter((actionId) => !acceptedFinalActionIds.has(actionId));
   const windowSnapshotKinds = Object.fromEntries([...new Set(snapshotRows.map((row) => row.snapshot_kind))].sort().map((kind) => [kind, snapshotRows.filter((row) => row.snapshot_kind === kind).length]));
   const schemaSql = tables.filter((row) => required[row.name]).sort((a, b) => a.name.localeCompare(b.name)).map((row) => row.sql).join("\n");
   const historicalPlotSnapshots = db.prepare("select id, lab_run_id, section_uid, metadata_json, snapshot_kind, snapshot_status, created_at from content_text_snapshots where artifact_type = 'plot_lab_plot'").all();
@@ -105,6 +112,7 @@ try {
     windowExportEventsWithSpine: db.prepare("select count(*) as rows from content_export_events where created_at >= ? and created_at < ? and spine_id is not null").get(from, to).rows,
     windowExportEventsWithSpineRevision: db.prepare("select count(*) as rows from content_export_events where created_at >= ? and created_at < ? and spine_id is not null and spine_revision_id is not null").get(from, to).rows,
     windowExportEventsWhoseRunHasRevision: db.prepare("select count(*) as rows from content_export_events event join generation_runs run on run.id = event.generation_run_id where event.created_at >= ? and event.created_at < ? and run.spine_revision_id is not null").get(from, to).rows,
+    windowExportEventsMissingRunRevisionPropagation: db.prepare("select count(*) as rows from content_export_events event join generation_runs run on run.id = event.generation_run_id where event.created_at >= ? and event.created_at < ? and run.spine_revision_id is not null and (event.spine_revision_id is null or event.spine_revision_id <> run.spine_revision_id)").get(from, to).rows,
     predefinedFirstGenerations: db.prepare("select count(*) as rows from content_text_snapshots where artifact_type = 'predefined_episode' and snapshot_kind = 'first_generation'").get().rows,
     predefinedFinalExports: db.prepare("select count(*) as rows from content_text_snapshots where artifact_type = 'predefined_episode' and snapshot_kind = 'final_export'").get().rows,
   };
@@ -129,6 +137,8 @@ try {
     plotSnapshotRows: snapshotRows.length,
     windowSnapshotKinds,
     plotAcceptedFinalCandidates: acceptedFinalCandidates.length,
+    completedApprovalActions: approvalActionIds.length,
+    approvalActionsMissingAcceptedFinal: approvalActionsMissingAcceptedFinal.length,
     plotFinalExportCandidates: exportCandidates.length,
     plotFinalExportCandidatesWithExactIdentity: exportCandidatesWithExactIdentity.length,
     historicalPlotLineage,
