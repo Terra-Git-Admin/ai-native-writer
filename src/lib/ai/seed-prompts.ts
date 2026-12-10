@@ -86,7 +86,7 @@ const DEFAULTS = [
   { id: "draft", label: "Series Creation (Blank Doc)", content: DRAFT_SYSTEM_PROMPT },
   { id: "feedback", label: "Full-Doc Feedback", content: FEEDBACK_SYSTEM_PROMPT },
   { id: "format", label: "Format Document", content: FORMAT_SYSTEM_PROMPT },
-  { id: "chat", label: "Workbook Chat Mode v1.2", content: CHAT_SYSTEM_PROMPT },
+  { id: "chat", label: "Workbook Chat Mode v1.3", content: CHAT_SYSTEM_PROMPT },
   { id: "ref_episode_format", label: "Reference Episode Format Spec", content: CANONICAL_REF_EPISODE_FORMAT },
   { id: "episode_plots_format", label: "Episode Plots Format Spec", content: EPISODE_PLOTS_FORMAT },
   { id: "scriptwriter_knowledge", label: "Microdrama Craft Knowledge", content: MICRODRAMA_SCRIPTWRITER_KNOWLEDGE },

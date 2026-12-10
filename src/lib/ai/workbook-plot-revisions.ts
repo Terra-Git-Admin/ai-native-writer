@@ -37,12 +37,23 @@ export function parseWorkbookPlotRevision(text: string): WorkbookPlotRevision | 
   const end = text.indexOf(PLOT_REVISION_END, start + PLOT_REVISION_START.length);
   if (start < 0 || end < 0 || end <= start) return null;
 
+  const outside = `${text.slice(0, start)} ${text.slice(end + PLOT_REVISION_END.length)}`.trim();
+  if (outside) {
+    const wordCount = outside.split(/\s+/).filter(Boolean).length;
+    const sentenceEndings = outside.match(/[.!?]+(?=\s|$)/g)?.length ?? 0;
+    if (wordCount > 30 || sentenceEndings > 1 || outside.includes("\n\n")) return null;
+  }
+
   const taggedContent = text.slice(start + PLOT_REVISION_START.length, end).trim();
+  if (taggedContent.split("\n").some((line) => line.trim() && !/^\[(?:H3|P)\]\s+\S/.test(line.trim()))) {
+    return null;
+  }
   const sections = splitEpisodeSections(taggedContent);
   const episodeNumbers = sections
     .map((section) => extractEpisodeNumber(section.title))
     .filter((number): number is number => number != null);
   if (!taggedContent || episodeNumbers.length === 0 || episodeNumbers.length !== sections.length) return null;
+  if (sections.some((section) => !/^\[H3\][\s\S]*\n\[P\]\s+\S/m.test(section.content))) return null;
   if (new Set(episodeNumbers).size !== episodeNumbers.length) return null;
   return { taggedContent, episodeNumbers: episodeNumbers.sort((a, b) => a - b) };
 }

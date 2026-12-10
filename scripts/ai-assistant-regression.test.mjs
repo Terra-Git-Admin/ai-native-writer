@@ -72,13 +72,14 @@ includes(promptsRoute, 'new Set(["prepare_character_questionnaire"])', "Retired 
 includes(promptsRoute, "!RETIRED_PROMPT_IDS.has(row.id)", "Retired prompts should be hidden from all prompt lists.");
 includes(promptsRoute, "status: 410", "Retired prompts should not be updateable.");
 excludes(seedPrompts, 'id: "prepare_character_questionnaire"', "Retired questionnaire prompt should not be seeded.");
-includes(seedPrompts, 'label: "Workbook Chat Mode v1.2"', "The revised Workbook chat prompt should carry a new version label.");
+includes(seedPrompts, 'label: "Workbook Chat Mode v1.3"', "The revised Workbook chat prompt should carry a new version label.");
 includes(seedPrompts, 'label: "Predefined Lab: Write Episode Draft v1.5"', "The predefined draft prompt should carry the current version.");
 includes(seedPrompts, 'label: "Predefined Lab: Iterate Draft v1.4"', "The predefined revision prompt should carry the current version.");
 includes(prompts, "Whenever the episode changes to a different location", "Predefined drafts should establish every actual location change visually.");
 includes(prompts, "If a location change lacks one, add it before action or dialogue", "Predefined revisions should restore missing location-establishing visuals.");
 
-includes(prompts, "Chat Mode prompt v1.2", "Chat prompt should document its version.");
+includes(prompts, "Chat Mode prompt v1.3", "Chat prompt should document its version.");
+includes(prompts, "2026-12-10", "Workbook direct-action prompt should include the dated changelog entry.");
 includes(prompts, "2026-12-09", "Workbook thread prompt should include the dated changelog entry.");
 includes(prompts, "2026-11-11", "Chat prompt should include the dated changelog entry.");
 includes(chatPrompt, "The Characters tab is authoritative for any completed character profiles.", "Completed Character profiles should remain authoritative.");
@@ -87,6 +88,12 @@ includes(chatPrompt, "clearly label them as proposals", "New fictional details s
 excludes(chatPrompt, "use only the names from the Characters tab. Never use the name of any real person", "Chat should no longer require names to originate in Characters.");
 includes(chatPrompt, "WORKBOOK PLOT ROOM", "Workbook chat should carry the thread-aware plot-room contract.");
 includes(chatPrompt, "[PLOT_REVISION_START]", "Workbook chat should emit apply-ready plot boundaries.");
+includes(chatPrompt, "treat the request as an execution command", "Workbook revisions should execute immediately.");
+includes(chatPrompt, "at most one sentence outside the markers", "Workbook revision prose should be strictly capped.");
+includes(chatPrompt, "Never include unchanged or unrequested episodes", "Only changed episodes should enter revision markers.");
+includes(chatPrompt, "exact locked decision", "Locked conflicts should produce one focused confirmation path.");
+excludes(chatPrompt, "For an apply-ready plot revision, first state:", "Direct revisions must not require an impact preview.");
+includes(sidebar, "Preserve everything not mentioned. Return only the complete revised episode blocks", "The Workbook quick prompt should request direct replacement blocks.");
 includes(chatPrompt, "Extend or compress the season", "Workbook chat should support user-directed season length changes.");
 includes(workbookPlotRevisions, "mergeWorkbookPlotRevision", "Workbook revisions should merge exact episode sections.");
 includes(workbookPlotRevisions, "new Set(episodeNumbers)", "Workbook revision parsing should reject duplicate episode numbers.");
