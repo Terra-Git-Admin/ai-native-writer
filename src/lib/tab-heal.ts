@@ -57,6 +57,7 @@ function classify(row: TabRow): CanonicalTabType | "research_legacy" | "archive"
   if (t === "predefined_episodes" || t === "reference_episode") return "predefined_episodes";
   if (t === "ads") return "ads";
   if (t === "workbook") return "workbook";
+  if (t === "ai_studio") return "ai_studio";
   if (t === "world_state") return "world_state";
   if (t === "beat_sequence") return "beat_sequence";
   if (t === "episode_sketches") return "episode_sketches";

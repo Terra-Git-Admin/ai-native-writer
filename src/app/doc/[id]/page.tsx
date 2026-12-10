@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import Editor, { EditorHandle, HeadingItem } from "@/components/editor/Editor";
 import TabRail, { TabRow } from "@/components/editor/TabRail";
 import AIChatSidebar from "@/components/ai/AIChatSidebar";
+import AIStudioWorkspace from "@/components/ai/AIStudioWorkspace";
 import QualityAgentModal from "@/components/ai/QualityAgentModal";
 import QualityAgentPanel from "@/components/ai/QualityAgentPanel";
 import StoryboardPanel from "@/components/ai/StoryboardPanel";
@@ -527,6 +528,19 @@ export default function DocumentPage() {
       // 3. Swap the active tab. Editor remount now reads the freshly-fetched
       // activeTabContent derived from updated tabs state.
       setActiveTabId(tabId);
+      if (tabs.find((tab) => tab.id === tabId)?.type === "ai_studio") {
+        setAiSidebarOpen(false);
+        setPlotLabActive(false);
+        setPredefinedLabOpen(false);
+        setCommentSidebarOpen(false);
+        setVersionHistoryOpen(false);
+        setPromptsOpen(false);
+        setResearchAgentOpen(false);
+        setOutsidersPanelRequest(null);
+        setQualityPanelRequest(null);
+        setNarrativeScanOpen(false);
+        setPlotScanOpen(false);
+      }
       if (predefinedLabOpen && sourcePaneCollapsed) {
         setSourcePaneCollapsed(false);
       }
@@ -545,7 +559,7 @@ export default function DocumentPage() {
         }, 400);
       }
     },
-    [activeTabId, params.id, predefinedLabOpen, sourcePaneCollapsed]
+    [activeTabId, params.id, predefinedLabOpen, sourcePaneCollapsed, tabs]
   );
 
   const handleTabsChange = useCallback(async () => {
@@ -1134,7 +1148,7 @@ export default function DocumentPage() {
               >
                 History
               </button>
-              <button
+              {activeTab?.type !== "ai_studio" && <button
                 disabled={predefinedLabOpen}
                 onClick={() => {
                   if (predefinedLabOpen) return;
@@ -1157,7 +1171,7 @@ export default function DocumentPage() {
                 }`}
               >
                 {plotLabAccess.canUsePlotLab ? "AI / Plot Lab" : "AI"}
-              </button>
+              </button>}
             </>
           )}
           {doc.isOwner && (
@@ -1478,7 +1492,17 @@ export default function DocumentPage() {
               </div>
             )}
 
-            {activeTab?.type === "pipeline_playground" ? (
+            {activeTab?.type === "ai_studio" ? (
+              <AIStudioWorkspace
+                documentId={doc.id}
+                documentTitle={title}
+                tabs={tabs}
+                modelId={selectedModelId}
+                thinking={thinkingEnabled}
+                models={aiModels}
+                onSetModel={setSelectedModelId}
+              />
+            ) : activeTab?.type === "pipeline_playground" ? (
               predefinedLabActive ? (
                 <div className="flex min-h-0 flex-1 items-center justify-center p-6">
                   <div className="max-w-md rounded-lg border border-border bg-card p-5 text-center shadow-sm">
@@ -1650,7 +1674,7 @@ export default function DocumentPage() {
             />
           </div>
         )}
-        {aiSidebarOpen && !plotLabActive && activeTab && (
+        {aiSidebarOpen && !plotLabActive && activeTab && activeTab.type !== "ai_studio" && (
           <div
             className="relative shrink-0 border-l border-border bg-muted"
             style={{ width: aiSidebarWidth }}

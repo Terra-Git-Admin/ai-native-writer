@@ -1,0 +1,658 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  Copy,
+  FileText,
+  MessageSquarePlus,
+  Paperclip,
+  PanelRightClose,
+  PanelRightOpen,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
+import type { TabRow } from "@/components/editor/TabRail";
+import { tiptapJsonToTagged } from "@/lib/ai/context-engine";
+
+type StudioMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: string;
+};
+
+type ContextRef = {
+  tabId: string;
+};
+
+type ContextAttachment = {
+  id: string;
+  name: string;
+  content: string;
+  size: number;
+};
+
+interface Props {
+  documentId: string;
+  documentTitle: string;
+  tabs: TabRow[];
+  modelId: string;
+  thinking: boolean;
+  models: { id: string; label: string; provider: string; thinking?: boolean }[];
+  onSetModel: (id: string) => void;
+}
+
+const STUDIO_MODE = "studio";
+const DEFAULT_STUDIO_MODEL_ID = "gemini-3.1-pro-preview";
+const MAX_ATTACHMENT_SIZE = 1024 * 1024;
+const MAX_ATTACHMENTS = 5;
+const ACCEPTED_ATTACHMENT_TYPES = ".txt,.md,.markdown,.csv,.tsv,.json,.srt,.vtt,text/plain,text/markdown,text/csv,application/json";
+const DEFAULT_INSTRUCTION = "Respond directly and specifically to the writer’s request; do not add filler, generic advice, or unrelated explanation.";
+const DEFAULT_STUDIO_AGENT = {
+  label: "Default writer",
+  description: "Uses your request with the context and instructions below.",
+};
+
+function contextStorageKey(documentId: string) {
+  return `ai-studio-context-v2:${documentId}`;
+}
+
+function instructionStorageKey(documentId: string) {
+  return `ai-studio-instructions:${documentId}`;
+}
+
+function contextRefKey(ref: ContextRef) {
+  return ref.tabId;
+}
+
+function tabText(tab: TabRow): string {
+  if (!tab.content || tab.type === "pipeline_playground" || tab.type === "ai_studio") return "";
+  return tiptapJsonToTagged(tab.content).trim();
+}
+
+function cleanStreamPrefix(value: string) {
+  return value.replace(/^[012]\n/, "");
+}
+
+function formatAttachmentSize(size: number) {
+  return size < 1024 ? `${size} B` : `${Math.ceil(size / 1024)} KB`;
+}
+
+export default function AIStudioWorkspace({
+  documentId,
+  documentTitle,
+  tabs,
+  modelId,
+  thinking,
+}: Props) {
+  const [messages, setMessages] = useState<StudioMessage[]>([]);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [input, setInput] = useState("");
+  const [streamingText, setStreamingText] = useState("");
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [contextRefs, setContextRefs] = useState<ContextRef[]>([]);
+  const [contextAttachments, setContextAttachments] = useState<ContextAttachment[]>([]);
+  const [conversationInstructions, setConversationInstructions] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState("");
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [instructionsOpen, setInstructionsOpen] = useState(true);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingValue, setEditingValue] = useState("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
+
+  const studioTab = tabs.find((tab) => tab.type === "ai_studio");
+  const availableTabs = useMemo(
+    () => tabs.filter((tab) => tab.id !== studioTab?.id && tab.type !== "pipeline_playground"),
+    [studioTab?.id, tabs]
+  );
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(contextStorageKey(documentId));
+      if (saved) setContextRefs(JSON.parse(saved) as ContextRef[]);
+      setConversationInstructions(window.localStorage.getItem(instructionStorageKey(documentId)) ?? "");
+    } catch {
+      setContextRefs([]);
+    }
+  }, [documentId]);
+
+  useEffect(() => {
+    window.localStorage.setItem(contextStorageKey(documentId), JSON.stringify(contextRefs));
+  }, [contextRefs, documentId]);
+
+  useEffect(() => {
+    window.localStorage.setItem(instructionStorageKey(documentId), conversationInstructions);
+  }, [conversationInstructions, documentId]);
+
+  useEffect(() => {
+    fetch(`/api/ai/chat-history?documentId=${documentId}&mode=${STUDIO_MODE}`)
+      .then((response) => response.json())
+      .then((entries: Array<{ id: string; entryType: string; role: string | null; content: string | null; createdAt: string }>) => {
+        if (!Array.isArray(entries)) return;
+        setMessages(
+          entries
+            .filter((entry) => entry.entryType === "message" && (entry.role === "user" || entry.role === "assistant"))
+            .map((entry) => ({
+              id: entry.id,
+              role: entry.role as "user" | "assistant",
+              content: entry.content ?? "",
+              createdAt: entry.createdAt,
+            }))
+        );
+      })
+      .catch(() => setError("Studio history could not be loaded."))
+      .finally(() => setHistoryLoaded(true));
+  }, [documentId]);
+
+  useEffect(() => {
+    if (!scrollRef.current) return;
+    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [messages, streamingText]);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPickerOpen(false);
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [pickerOpen]);
+
+  const persistMessage = useCallback(
+    async (role: "user" | "assistant", content: string): Promise<StudioMessage> => {
+      const response = await fetch("/api/ai/chat-history", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          documentId,
+          entryType: "message",
+          role,
+          content,
+          mode: STUDIO_MODE,
+        }),
+      });
+      if (!response.ok) throw new Error("The message could not be saved.");
+      const data = (await response.json()) as { id: string; createdAt?: string };
+      return { id: data.id, role, content, createdAt: data.createdAt ?? new Date().toISOString() };
+    },
+    [documentId]
+  );
+
+  const addContext = useCallback((ref: ContextRef) => {
+    setContextRefs((current) => {
+      if (current.some((item) => item.tabId === ref.tabId)) return current;
+      return [...current, ref];
+    });
+  }, []);
+
+  const removeContext = useCallback((ref: ContextRef) => {
+    setContextRefs((current) => current.filter((item) => contextRefKey(item) !== contextRefKey(ref)));
+  }, []);
+
+  const addAttachments = useCallback(async (files: FileList | null) => {
+    if (!files?.length) return;
+    const remainingSlots = Math.max(0, MAX_ATTACHMENTS - contextAttachments.length);
+    const selectedFiles = Array.from(files).slice(0, remainingSlots);
+    if (!selectedFiles.length) {
+      setError(`You can attach up to ${MAX_ATTACHMENTS} files.`);
+      return;
+    }
+    const next: ContextAttachment[] = [];
+    for (const file of selectedFiles) {
+      if (file.size > MAX_ATTACHMENT_SIZE) {
+        setError(`${file.name} is larger than 1 MB.`);
+        continue;
+      }
+      try {
+        const content = (await file.text()).trim();
+        if (!content) {
+          setError(`${file.name} is empty.`);
+          continue;
+        }
+        next.push({
+          id: `${file.name}-${file.size}-${file.lastModified}`,
+          name: file.name,
+          size: file.size,
+          content,
+        });
+      } catch {
+        setError(`${file.name} could not be read.`);
+      }
+    }
+    setContextAttachments((current) => {
+      const known = new Set(current.map((attachment) => attachment.id));
+      return [...current, ...next.filter((attachment) => !known.has(attachment.id))];
+    });
+    if (attachmentInputRef.current) attachmentInputRef.current.value = "";
+  }, [contextAttachments.length]);
+
+  const buildContextBlock = useCallback(() => {
+    const deduped = Array.from(new Map(contextRefs.map((ref) => [contextRefKey(ref), ref])).values());
+    const sources = deduped
+      .map((ref) => {
+        const tab = tabs.find((candidate) => candidate.id === ref.tabId);
+        if (!tab) return "";
+        const content = tabText(tab);
+        if (!content) return "";
+        return `=== ${tab.title} ===\n${content}`;
+      })
+      .filter(Boolean)
+      .join("\n\n");
+    const attachments = contextAttachments
+      .map((attachment) => `=== Attachment: ${attachment.name} ===\n${attachment.content}`)
+      .join("\n\n");
+    return [
+      `=== AI Studio default instruction ===\n${DEFAULT_INSTRUCTION}`,
+      conversationInstructions.trim()
+        ? `=== Writer instructions for this conversation ===\n${conversationInstructions.trim()}`
+        : "",
+      `=== Document ===\n${documentTitle}`,
+      sources ? `=== Document tabs ===\n${sources}` : "",
+      attachments ? `=== Attachments ===\n${attachments}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }, [contextAttachments, contextRefs, conversationInstructions, documentTitle, tabs]);
+
+  const runRequest = useCallback(
+    async (conversation: StudioMessage[], latestUserText: string) => {
+      setIsStreaming(true);
+      setStreamingText("");
+      setError(null);
+      const requestMessages = conversation.map((message, index) => ({
+        role: message.role,
+        content:
+          index === conversation.length - 1 && message.role === "user"
+            ? `${buildContextBlock()}\n\n=== Writer message ===\n${latestUserText}`
+            : message.content,
+      }));
+      try {
+        const response = await fetch("/api/ai/edit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            messages: requestMessages,
+            mode: "chat",
+            modelId: modelId || DEFAULT_STUDIO_MODEL_ID,
+            thinking,
+            documentId,
+          }),
+        });
+        if (!response.ok) {
+          const data = (await response.json().catch(() => ({}))) as { error?: string };
+          throw new Error(data.error ?? "Studio request failed.");
+        }
+        const reader = response.body?.getReader();
+        const decoder = new TextDecoder();
+        let accumulated = "";
+        while (reader) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          accumulated += decoder.decode(value, { stream: true });
+          setStreamingText(cleanStreamPrefix(accumulated));
+        }
+        const content = cleanStreamPrefix(accumulated).trim();
+        if (content) {
+          const saved = await persistMessage("assistant", content);
+          setMessages((current) => [...current, saved]);
+        }
+      } catch (requestError) {
+        setError(requestError instanceof Error ? requestError.message : "Studio request failed.");
+      } finally {
+        setStreamingText("");
+        setIsStreaming(false);
+      }
+    },
+    [buildContextBlock, documentId, modelId, persistMessage, thinking]
+  );
+
+  const handleSubmit = useCallback(async () => {
+    const content = input.trim();
+    if (!content || isStreaming) return;
+    setInput("");
+    try {
+      const userMessage = await persistMessage("user", content);
+      const next = [...messages, userMessage];
+      setMessages(next);
+      await runRequest(next, content);
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "The message could not be sent.");
+      setInput(content);
+    }
+  }, [input, isStreaming, messages, persistMessage, runRequest]);
+
+  const deleteMessage = useCallback(async (message: StudioMessage) => {
+    const response = await fetch(`/api/ai/chat-history?id=${message.id}`, { method: "DELETE" });
+    if (!response.ok) {
+      setError("The message could not be deleted.");
+      return;
+    }
+    setMessages((current) => current.filter((item) => item.id !== message.id));
+  }, []);
+
+  const saveEdit = useCallback(async (message: StudioMessage) => {
+    const content = editingValue.trim();
+    if (!content) return;
+    const response = await fetch("/api/ai/chat-history", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: message.id, content }),
+    });
+    if (!response.ok) {
+      setError("The edit could not be saved.");
+      return;
+    }
+    setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, content } : item)));
+    setEditingId(null);
+  }, [editingValue]);
+
+  const copyMessage = useCallback(async (message: StudioMessage) => {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopiedId(message.id);
+      window.setTimeout(() => setCopiedId((current) => current === message.id ? null : current), 1500);
+    } catch {
+      setError("The message could not be copied.");
+    }
+  }, []);
+
+  const rerunFrom = useCallback(async (message: StudioMessage) => {
+    if (message.role !== "user" || isStreaming) return;
+    const index = messages.findIndex((item) => item.id === message.id);
+    if (index < 0) return;
+    const response = await fetch(`/api/ai/chat-history?afterId=${message.id}&mode=${STUDIO_MODE}`, { method: "DELETE" });
+    if (!response.ok) {
+      setError("Later messages could not be cleared.");
+      return;
+    }
+    const next = messages.slice(0, index + 1);
+    setMessages(next);
+    await runRequest(next, message.content);
+  }, [isStreaming, messages, runRequest]);
+
+  const startNewConversation = useCallback(async () => {
+    if (messages.length > 0 && !window.confirm("Start a new Studio conversation? The current Studio history will be cleared.")) return;
+    const response = await fetch(`/api/ai/chat-history?documentId=${documentId}&mode=${STUDIO_MODE}`, { method: "DELETE" });
+    if (!response.ok) {
+      setError("The conversation could not be cleared.");
+      return;
+    }
+    setMessages([]);
+    setError(null);
+  }, [documentId, messages.length]);
+
+  const filteredPickerTabs = availableTabs.filter((tab) =>
+    `${tab.title} ${tab.type}`.toLowerCase().includes(pickerSearch.toLowerCase())
+  );
+
+  const renderedContextRefs = contextRefs
+    .map((ref) => ({ ref, tab: tabs.find((tab) => tab.id === ref.tabId) }))
+    .filter((item): item is { ref: ContextRef; tab: TabRow } => Boolean(item.tab));
+
+  return (
+    <section className="relative flex min-h-0 min-w-0 flex-1 bg-background" aria-label="AI Studio">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <Bot className="h-5 w-5 text-indigo-600" aria-hidden="true" />
+            <h1 className="truncate text-base font-semibold text-foreground">PlotPix AI Studio</h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={startNewConversation}
+              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted"
+            >
+              <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">New conversation</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPanelOpen((open) => !open)}
+              aria-label={panelOpen ? "Close agent panel" : "Open agent panel"}
+              aria-expanded={panelOpen}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground xl:hidden"
+            >
+              {panelOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+            </button>
+          </div>
+        </header>
+
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-muted/25">
+          <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8 sm:px-8">
+            {!historyLoaded && <p className="text-center text-sm text-muted-foreground">Loading Studio conversation…</p>}
+            {messages.map((message) => {
+              const isUser = message.role === "user";
+              const isEditing = editingId === message.id;
+              const editColumns = Math.min(72, Math.max(22, ...editingValue.split("\n").map((line) => line.length)));
+              return (
+                <article key={message.id} className={`group flex w-full flex-col ${isUser ? "items-end" : "items-start"}`}>
+                  <div className="mb-1.5 flex items-center gap-2 px-1 text-[11px] text-muted-foreground">
+                    <span>{isUser ? "You" : "Studio"}</span>
+                    <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
+                  </div>
+                  <div
+                    className={isEditing
+                      ? `w-fit min-w-72 max-w-[86%] rounded-xl border p-3 ${isUser ? "border-indigo-400 bg-slate-100 dark:bg-slate-800" : "border-indigo-400 bg-card"}`
+                      : isUser
+                        ? "max-w-[78%] rounded-2xl bg-slate-100 px-4 py-3 text-sm leading-6 text-slate-950 dark:bg-slate-800 dark:text-slate-50"
+                        : "w-full max-w-3xl px-1 text-sm leading-6 text-foreground"
+                    }
+                  >
+                    {isEditing ? (
+                      <div className="space-y-3">
+                        <textarea
+                          autoFocus
+                          value={editingValue}
+                          onChange={(event) => setEditingValue(event.target.value)}
+                          cols={editColumns}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                              event.preventDefault();
+                              setEditingId(null);
+                            }
+                            if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                              event.preventDefault();
+                              void saveEdit(message);
+                            }
+                          }}
+                          rows={Math.min(10, Math.max(2, editingValue.split("\n").length))}
+                          aria-label={`Edit ${isUser ? "your" : "Studio"} message`}
+                          className="block max-h-72 min-h-16 max-w-full resize-y bg-transparent px-1 py-0 text-sm leading-6 text-foreground outline-none"
+                        />
+                        <div className="flex items-center justify-between gap-3 border-t border-border/70 pt-3">
+                          <span className="text-[10px] text-muted-foreground">Ctrl/⌘ + Enter to save</span>
+                          <div className="flex gap-2">
+                            <button type="button" onClick={() => setEditingId(null)} className="min-h-9 rounded-md px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">Cancel</button>
+                            <button type="button" onClick={() => void saveEdit(message)} disabled={!editingValue.trim()} className="min-h-9 rounded-md bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40">Save</button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="whitespace-pre-wrap">{message.content}</div>
+                    )}
+                  </div>
+                  {!isEditing && (
+                    <div className={`mt-1 flex items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 ${isUser ? "justify-end" : "justify-start"}`}>
+                      <button type="button" onClick={() => { setEditingId(message.id); setEditingValue(message.content); }} aria-label="Edit message" title="Edit" className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><Pencil className="h-3.5 w-3.5" aria-hidden="true" /></button>
+                      {isUser && <button type="button" onClick={() => void rerunFrom(message)} disabled={isStreaming} aria-label="Rerun from this message" title="Rerun" className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /></button>}
+                      <button type="button" onClick={() => void copyMessage(message)} aria-label={copiedId === message.id ? "Message copied" : "Copy message"} title={copiedId === message.id ? "Copied" : "Copy"} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">{copiedId === message.id ? <Check className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}</button>
+                      <button type="button" onClick={() => void deleteMessage(message)} aria-label="Delete message" title="Delete" className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:hover:bg-red-950/30"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></button>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+
+            {isStreaming && (
+              <article className="flex w-full flex-col items-start" aria-live="polite">
+                <div className="mb-1.5 px-1 text-[11px] text-muted-foreground">Studio</div>
+                <div className="w-full max-w-3xl px-1 text-sm leading-6 text-foreground">
+                  {streamingText ? <div className="whitespace-pre-wrap">{streamingText}</div> : <span className="animate-pulse text-muted-foreground">Thinking…</span>}
+                </div>
+              </article>
+            )}
+            {error && <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{error}</div>}
+          </div>
+        </div>
+
+        <footer className="shrink-0 border-t border-border bg-background px-4 py-4 sm:px-6">
+          <div className="mx-auto max-w-4xl rounded-xl border border-border bg-card shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100 dark:focus-within:ring-indigo-950">
+            <textarea
+              ref={inputRef}
+              value={input}
+              onChange={(event) => {
+                setInput(event.target.value);
+                if (event.target.value.endsWith("@")) setPickerOpen(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                  event.preventDefault();
+                  void handleSubmit();
+                }
+              }}
+              rows={3}
+              placeholder="Ask Studio to review, plan, compare, or rewrite…"
+              className="block w-full resize-none rounded-t-xl bg-transparent px-4 pt-4 text-sm text-foreground outline-none placeholder:text-muted-foreground"
+            />
+            <div className="flex items-center justify-between gap-3 px-3 pb-3">
+              <button type="button" onClick={() => setPickerOpen(true)} className="inline-flex min-h-10 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+                <Plus className="h-4 w-4" aria-hidden="true" /> Add context
+              </button>
+              <div className="flex items-center gap-3">
+                <span className="hidden text-[11px] text-muted-foreground sm:inline">Ctrl/⌘ + Enter</span>
+                <button type="button" onClick={() => void handleSubmit()} disabled={!input.trim() || isStreaming} aria-label="Send message" className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40">
+                  <Send className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </footer>
+      </div>
+
+      <aside className={`${panelOpen ? "flex" : "hidden"} absolute inset-y-0 right-0 z-20 w-80 shrink-0 flex-col border-l border-border bg-card shadow-xl xl:static xl:flex xl:shadow-none`} aria-label="Agent configuration">
+        <div className="flex min-h-16 items-center justify-between border-b border-border px-4">
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">Studio setup</h2>
+            <p className="text-[11px] text-muted-foreground">Applies to the next response</p>
+          </div>
+          <button type="button" onClick={() => setPanelOpen(false)} aria-label="Close agent panel" className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted xl:hidden"><X className="h-4 w-4" /></button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <section className="border-b border-border pb-5">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Agent</p>
+            <div className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md border border-border bg-background px-3">
+              <span className="text-sm font-medium text-foreground">{DEFAULT_STUDIO_AGENT.label}</span>
+              <span className="rounded-full bg-muted px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Default</span>
+            </div>
+            <p className="mt-2 text-xs leading-5 text-muted-foreground">{DEFAULT_STUDIO_AGENT.description}</p>
+          </section>
+
+          <section className="border-b border-border py-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Context</h3>
+                <p className="mt-1 text-xs text-muted-foreground">Whole tabs and attachments</p>
+              </div>
+              <button type="button" onClick={() => setPickerOpen(true)} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-foreground hover:bg-muted"><Plus className="h-3.5 w-3.5" /> Add</button>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              {renderedContextRefs.length === 0 && contextAttachments.length === 0 && (
+                <p className="rounded-md border border-dashed border-border bg-background px-3 py-4 text-center text-xs text-muted-foreground">
+                  No context added yet.
+                </p>
+              )}
+              {renderedContextRefs.map(({ ref, tab }) => (
+                <div key={contextRefKey(ref)} className="rounded-md border border-border bg-background p-3">
+                  <div className="flex items-start gap-2">
+                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-medium text-foreground">{tab.title}</p><p className="mt-0.5 truncate text-[10px] text-muted-foreground">Entire tab</p></div>
+                    <button type="button" onClick={() => removeContext(ref)} aria-label={`Remove ${tab.title} from context`} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
+                  </div>
+                </div>
+              ))}
+              {contextAttachments.map((attachment) => (
+                <div key={attachment.id} className="rounded-md border border-border bg-background p-3">
+                  <div className="flex items-start gap-2">
+                    <Paperclip className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-medium text-foreground">{attachment.name}</p><p className="mt-0.5 truncate text-[10px] text-muted-foreground">{formatAttachmentSize(attachment.size)}</p></div>
+                    <button type="button" onClick={() => setContextAttachments((current) => current.filter((item) => item.id !== attachment.id))} aria-label={`Remove ${attachment.name} from context`} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="py-5">
+            <button type="button" onClick={() => setInstructionsOpen((open) => !open)} aria-expanded={instructionsOpen} className="flex min-h-10 w-full items-center justify-between text-left">
+              <span><span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Instructions</span><span className="mt-1 block text-xs text-muted-foreground">One shared rule plus your instructions</span></span>
+              <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${instructionsOpen ? "rotate-180" : ""}`} />
+            </button>
+            {instructionsOpen && (
+              <div className="mt-3 space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-foreground">Default instruction</label>
+                  <div className="rounded-md border border-border bg-muted p-3 text-[11px] leading-5 text-muted-foreground">{DEFAULT_INSTRUCTION}</div>
+                </div>
+                <div>
+                  <label htmlFor="studio-conversation-instructions" className="mb-1.5 block text-xs font-medium text-foreground">For this conversation</label>
+                  <textarea id="studio-conversation-instructions" value={conversationInstructions} onChange={(event) => setConversationInstructions(event.target.value)} rows={5} placeholder="Add constraints, tone, or output preferences…" className="w-full resize-y rounded-md border border-border bg-background p-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" />
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      </aside>
+
+      {pickerOpen && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="context-picker-title" onMouseDown={(event) => { if (event.target === event.currentTarget) setPickerOpen(false); }}>
+          <div className="flex max-h-[78vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+            <header className="flex items-center justify-between gap-4 border-b border-border px-5 py-4">
+              <div><h2 id="context-picker-title" className="text-base font-semibold text-foreground">Add context</h2><p className="mt-1 text-xs text-muted-foreground">Add whole document tabs or text files.</p></div>
+              <button type="button" onClick={() => setPickerOpen(false)} aria-label="Close context picker" className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
+            </header>
+            <div className="space-y-3 border-b border-border p-4">
+              <input ref={attachmentInputRef} type="file" multiple accept={ACCEPTED_ATTACHMENT_TYPES} onChange={(event) => void addAttachments(event.target.files)} className="sr-only" />
+              <button type="button" onClick={() => attachmentInputRef.current?.click()} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-dashed border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-muted">
+                <Paperclip className="h-4 w-4" aria-hidden="true" /> Attach files
+              </button>
+              <p className="text-[11px] text-muted-foreground">TXT, Markdown, CSV, JSON, SRT, or VTT. Up to 1 MB each.</p>
+              <label className="relative block"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><span className="sr-only">Search document tabs</span><input autoFocus value={pickerSearch} onChange={(event) => setPickerSearch(event.target.value)} placeholder="Search tabs…" className="min-h-11 w-full rounded-md border border-border bg-background pl-10 pr-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" /></label>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {filteredPickerTabs.map((tab) => {
+                const isSelected = contextRefs.some((ref) => ref.tabId === tab.id);
+                return (
+                  <div key={tab.id} className="mb-2 flex items-center gap-3 rounded-lg border border-border bg-background p-3">
+                    <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{tab.title}</p><p className="text-[11px] text-muted-foreground">{tab.type === "custom" ? "Workbook page" : "Document tab"}</p></div>
+                    {isSelected ? (
+                      <button type="button" onClick={() => removeContext({ tabId: tab.id })} className="min-h-9 rounded-md border border-border px-3 text-xs font-medium text-foreground hover:bg-muted">Remove</button>
+                    ) : (
+                      <button type="button" onClick={() => addContext({ tabId: tab.id })} className="min-h-9 rounded-md border border-border px-3 text-xs font-medium text-foreground hover:bg-muted">Add</button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <footer className="flex items-center justify-between gap-3 border-t border-border px-5 py-3"><span className="text-xs text-muted-foreground">{contextRefs.length + contextAttachments.length} added</span><button type="button" onClick={() => { setPickerOpen(false); inputRef.current?.focus(); }} className="min-h-10 rounded-md bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-500">Done</button></footer>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

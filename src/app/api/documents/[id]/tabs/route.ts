@@ -22,6 +22,7 @@ const VALID_TYPES: readonly string[] = [
   "predefined_episodes",
   "ads",
   "workbook",
+  "ai_studio",
   "world_state",
   "beat_sequence",
   "episode_sketches",
