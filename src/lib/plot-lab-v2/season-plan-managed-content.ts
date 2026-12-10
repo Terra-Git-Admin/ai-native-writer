@@ -4,6 +4,7 @@ import { taggedToTiptapJson } from "@/lib/ai/tagged-tiptap";
 type TiptapNode = {
   type?: string;
   text?: string;
+  attrs?: Record<string, unknown>;
   content?: TiptapNode[];
 };
 
@@ -34,6 +35,11 @@ function marker(prefix: string, uid: string): string {
 }
 
 function bounds(nodes: TiptapNode[], uid: string): { start: number; end: number } | null {
+  const attributedStart = nodes.findIndex((node) => node.attrs?.anwSectionUid === uid);
+  if (attributedStart >= 0) {
+    const relativeEnd = nodes.slice(attributedStart + 1).findIndex((node) => Boolean(node.attrs?.anwSectionUid));
+    return { start: attributedStart, end: relativeEnd < 0 ? nodes.length - 1 : attributedStart + relativeEnd };
+  }
   const startMarker = marker(START_PREFIX, uid);
   const endMarker = marker(END_PREFIX, uid);
   const start = nodes.findIndex((node) => nodeText(node).startsWith(startMarker));
@@ -64,6 +70,11 @@ export function upsertManagedSection(content: string | null, uid: string, tagged
   const document = parseDocument(content);
   const nodes = [...(document.content ?? [])];
   const addition = parseDocument(taggedToTiptapJson(tagged)).content ?? [];
+  const hasVisibleMarkers = addition.some((node) => nodeText(node).startsWith(START_PREFIX));
+  if (!hasVisibleMarkers) {
+    const heading = addition.find((node) => node.type === "heading");
+    if (heading) heading.attrs = { ...(heading.attrs ?? {}), anwSectionUid: uid };
+  }
   const section = bounds(nodes, uid);
   if (section) nodes.splice(section.start, section.end - section.start + 1, ...addition);
   else nodes.push(...addition);
@@ -80,12 +91,29 @@ export function removeManagedSections(content: string | null, uids: string[]): s
   return JSON.stringify({ ...document, type: "doc", content: nodes });
 }
 
+export function removeLegacyCandidateSections(content: string | null): string {
+  const document = parseDocument(content);
+  const nodes = [...(document.content ?? [])];
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const text = nodeText(nodes[index]);
+    if (!text.startsWith(START_PREFIX) || !text.includes(":candidate")) continue;
+    const uid = text.slice(START_PREFIX.length).split(" · ")[0];
+    const section = bounds(nodes, uid);
+    if (section) nodes.splice(section.start, section.end - section.start + 1);
+  }
+  return JSON.stringify({ ...document, type: "doc", content: nodes });
+}
+
 export function stripAllManagedSections(content: string | null): string {
   const document = parseDocument(content);
   const result: TiptapNode[] = [];
   let skipping = false;
   for (const node of document.content ?? []) {
     const text = nodeText(node);
+    if (node.attrs?.anwSectionUid) {
+      skipping = true;
+      continue;
+    }
     if (text.startsWith(START_PREFIX)) {
       skipping = true;
       continue;
@@ -94,6 +122,7 @@ export function stripAllManagedSections(content: string | null): string {
       skipping = false;
       continue;
     }
+    if (skipping && node.type === "heading") skipping = false;
     if (!skipping) result.push(node);
   }
   return JSON.stringify({ ...document, type: "doc", content: result });

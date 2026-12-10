@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { aiJobs, contentLineages, contentTextSnapshots, plotLabActions, plotLabMessages, plotLabSessions } from "@/lib/db/schema";
 import { captureTextSnapshot } from "@/lib/lineage/content-lineage";
 import type { PlotLabGenerationStage } from "@/lib/plot-lab-v2/contracts";
-import { assertNoSupersededEntityLeak, formatWriterDirectives, hydrateSeasonPlanDraft, lockSeasonPhaseDecisions, upsertSeasonCheckpoint, type PlotLabSeasonPlanDraft, type SeasonArc, type SeasonEpisodeGenerationIssue, type SeasonEpisodePlot, type SeasonPhaseVersion, type SeasonPlanPhase, type SeasonPlanStep } from "@/lib/plot-lab-v2/season-plan-contracts";
+import { assertNoSupersededEntityLeak, episodeBatchById, episodeBatchForNumber, episodeNumbersForBatch, formatWriterDirectives, hydrateSeasonPlanDraft, lockSeasonPhaseDecisions, syncSeasonEpisodeWorkflow, upsertSeasonCheckpoint, type PlotLabSeasonPlanDraft, type SeasonArc, type SeasonEpisodeBatchId, type SeasonEpisodeGenerationIssue, type SeasonEpisodePlot, type SeasonPhaseVersion, type SeasonPlanPhase, type SeasonPlanStep } from "@/lib/plot-lab-v2/season-plan-contracts";
 import {
   generateIdeaVariant, generateSeasonIdeaPortfolio, generateSeasonIdeas, mapSeasonStory, planSeasonArcs, previewSpineRevision,
   resolveSeasonPlanGemini, writeSeasonArcEpisodes,
@@ -13,7 +13,7 @@ import { SEASON_PLAN_PROMPT_VERSION } from "@/lib/plot-lab-v2/season-plan-prompt
 import type { SeasonPlanSourcePacket } from "@/lib/plot-lab-v2/season-plan-source";
 
 type JobMode = "spine" | "spine_revision" | "ideas" | "arcs" | "episodes" | "full" | "revision" | "additional_page" | "variant";
-interface JobInput { mode: JobMode; startAt?: SeasonPlanStep; source: SeasonPlanSourcePacket; draft: PlotLabSeasonPlanDraft; actionId: string; instruction?: string; voiceTakeId?: string; targetIdeaId?: string; target?: { artifactType: string; artifactId: string; artifactVersion: number } }
+interface JobInput { mode: JobMode; startAt?: SeasonPlanStep; source: SeasonPlanSourcePacket; draft: PlotLabSeasonPlanDraft; actionId: string; instruction?: string; voiceTakeId?: string; targetIdeaId?: string; targetEpisodeNumbers?: number[]; batchId?: SeasonEpisodeBatchId; target?: { artifactType: string; artifactId: string; artifactVersion: number } }
 interface TraceAttempt { stage: string; attempt: number; status: "completed" | "failed"; startedAt: string; completedAt: string; durationMs: number; modelId: string; promptVersion: string; input: unknown; output?: unknown; error?: { code: string; message: string } }
 
 const running = new Set<string>();
@@ -48,13 +48,15 @@ async function traced<T>(jobId: string, stage: string, modelId: string, input: u
   }
 }
 
-async function writeEpisodes(jobId: string, input: { source: SeasonPlanSourcePacket; draft: PlotLabSeasonPlanDraft; arcs: SeasonArc[]; model: Awaited<ReturnType<typeof resolveSeasonPlanGemini>>; revisionInstruction?: string }): Promise<{ episodes: SeasonEpisodePlot[]; issues: SeasonEpisodeGenerationIssue[] }> {
+async function writeEpisodes(jobId: string, input: { source: SeasonPlanSourcePacket; draft: PlotLabSeasonPlanDraft; arcs: SeasonArc[]; model: Awaited<ReturnType<typeof resolveSeasonPlanGemini>>; revisionInstruction?: string; targetEpisodeNumbers?: number[] }): Promise<{ episodes: SeasonEpisodePlot[]; issues: SeasonEpisodeGenerationIssue[]; generatedEpisodeNumbers: number[] }> {
   const guidance = formatWriterDirectives(input.draft.writerDirectives, input.draft.guidance);
   const existingNumbers = new Set(input.draft.episodes.map((episode) => episode.number));
+  const targetNumbers = input.targetEpisodeNumbers?.length ? new Set(input.targetEpisodeNumbers) : undefined;
   const firstWritableEpisode = (input.source.latestPlottedEpisode ?? 1) + 1;
-  const arcs = input.arcs.filter((arc) => arc.status !== "completed" && arc.endEpisode >= firstWritableEpisode && (input.revisionInstruction || Array.from({ length: arc.endEpisode - Math.max(arc.startEpisode, firstWritableEpisode) + 1 }, (_, index) => Math.max(arc.startEpisode, firstWritableEpisode) + index).some((number) => !existingNumbers.has(number))));
+  const shouldWrite = (number: number) => targetNumbers ? targetNumbers.has(number) : input.revisionInstruction ? true : !existingNumbers.has(number);
+  const arcs = input.arcs.filter((arc) => arc.status !== "completed" && arc.endEpisode >= firstWritableEpisode && Array.from({ length: arc.endEpisode - Math.max(arc.startEpisode, firstWritableEpisode) + 1 }, (_, index) => Math.max(arc.startEpisode, firstWritableEpisode) + index).some(shouldWrite));
   const requests = arcs.flatMap((arc) => {
-    const numbers = Array.from({ length: arc.endEpisode - Math.max(arc.startEpisode, firstWritableEpisode) + 1 }, (_, index) => Math.max(arc.startEpisode, firstWritableEpisode) + index).filter((number) => input.revisionInstruction || !existingNumbers.has(number));
+    const numbers = Array.from({ length: arc.endEpisode - Math.max(arc.startEpisode, firstWritableEpisode) + 1 }, (_, index) => Math.max(arc.startEpisode, firstWritableEpisode) + index).filter(shouldWrite);
     return Array.from({ length: Math.ceil(numbers.length / 5) }, (_, index) => ({ arc, numbers: numbers.slice(index * 5, index * 5 + 5) })).filter((request) => request.numbers.length);
   });
   let combined = [...input.draft.episodes];
@@ -70,8 +72,12 @@ async function writeEpisodes(jobId: string, input: { source: SeasonPlanSourcePac
     let missing = [...numbers];
     try {
       const written = await traced(jobId, stageName, input.model.modelId, { arcIds: [arc.id], requestedEpisodeNumbers: numbers, revisionInstruction: input.revisionInstruction, guidance, directiveIds: input.draft.writerDirectives.map((directive) => directive.id) }, () => writeSeasonArcEpisodes({ source: input.source, storyState: input.draft.storyState!, ideas: input.draft.ideas, arcs: [arc], allArcs: input.draft.arcs, guidance, writerDirectives: input.draft.writerDirectives, model: input.model, existingEpisodes: existingEpisodePlan, threadPlan: input.draft.threadPlan, monetizationPlan: input.draft.monetizationPlan, characterThreads: input.draft.characterThreads, revisionInstruction: input.revisionInstruction, requestedEpisodeNumbers: numbers }));
-      combined = replaceEpisodes(combined, written.episodes);
-      written.episodes.forEach((episode) => generatedNumbers.add(episode.number));
+      const replacements = written.episodes.map((episode) => {
+        const previous = combined.find((candidate) => candidate.number === episode.number);
+        return { ...episode, artifactVersion: previous ? previous.artifactVersion + 1 : episode.artifactVersion || 1 };
+      });
+      combined = replaceEpisodes(combined, replacements);
+      replacements.forEach((episode) => generatedNumbers.add(episode.number));
       missing = written.missingEpisodeNumbers;
       if (written.episodes.length) checkpoint(jobId, { ...input.draft, episodes: combined, status: "generating_episodes" });
     } catch {
@@ -79,9 +85,13 @@ async function writeEpisodes(jobId: string, input: { source: SeasonPlanSourcePac
     }
     if (missing.length) {
       try {
-        const repaired = await traced(jobId, `season_episode_repair_${arc.id}_${missing[0]}_${missing.at(-1)}`, input.model.modelId, { arcIds: [arc.id], requestedEpisodeNumbers: missing, guidance, directiveIds: input.draft.writerDirectives.map((directive) => directive.id) }, () => writeSeasonArcEpisodes({ source: input.source, storyState: input.draft.storyState!, ideas: input.draft.ideas, arcs: [arc], allArcs: input.draft.arcs, guidance, writerDirectives: input.draft.writerDirectives, model: input.model, existingEpisodes: combined.filter((episode) => episode.number < missing[0]).slice(-2), threadPlan: input.draft.threadPlan, monetizationPlan: input.draft.monetizationPlan, characterThreads: input.draft.characterThreads, requestedEpisodeNumbers: missing, revisionInstruction: "Generate only the missing episode slots. Preserve completed episodes and begin by engaging the nearest completed episode's exact outgoing pressure." }), 2);
-        combined = replaceEpisodes(combined, repaired.episodes);
-        repaired.episodes.forEach((episode) => generatedNumbers.add(episode.number));
+        const repaired = await traced(jobId, `season_episode_repair_${arc.id}_${missing[0]}_${missing.at(-1)}`, input.model.modelId, { arcIds: [arc.id], requestedEpisodeNumbers: missing, guidance, directiveIds: input.draft.writerDirectives.map((directive) => directive.id) }, () => writeSeasonArcEpisodes({ source: input.source, storyState: input.draft.storyState!, ideas: input.draft.ideas, arcs: [arc], allArcs: input.draft.arcs, guidance, writerDirectives: input.draft.writerDirectives, model: input.model, existingEpisodes: combined.filter((episode) => episode.number < missing[0]).slice(-2), threadPlan: input.draft.threadPlan, monetizationPlan: input.draft.monetizationPlan, characterThreads: input.draft.characterThreads, requestedEpisodeNumbers: missing, revisionInstruction: [input.revisionInstruction, "Generate only the missing episode slots. Preserve completed episodes and begin by engaging the nearest completed episode's exact outgoing pressure."].filter(Boolean).join("\n") }), 2);
+        const replacements = repaired.episodes.map((episode) => {
+          const previous = combined.find((candidate) => candidate.number === episode.number);
+          return { ...episode, artifactVersion: previous ? previous.artifactVersion + 1 : episode.artifactVersion || 1 };
+        });
+        combined = replaceEpisodes(combined, replacements);
+        replacements.forEach((episode) => generatedNumbers.add(episode.number));
         missing = repaired.missingEpisodeNumbers;
       } catch {
         // A technical retry may still fail. Preserve every completed episode and report only the missing slots.
@@ -91,7 +101,7 @@ async function writeEpisodes(jobId: string, input: { source: SeasonPlanSourcePac
   }
   await captureEpisodeLineage(jobId, input.draft, combined.filter((episode) => generatedNumbers.has(episode.number)), input.model.modelId);
   checkpoint(jobId, { ...input.draft, episodes: combined, episodeGenerationIssues: issues, status: "generating_episodes" });
-  return { episodes: combined, issues };
+  return { episodes: combined, issues, generatedEpisodeNumbers: [...generatedNumbers].sort((a, b) => a - b) };
 }
 
 async function captureEpisodeLineage(jobId: string, original: PlotLabSeasonPlanDraft, episodes: SeasonEpisodePlot[], modelId: string): Promise<void> {
@@ -243,16 +253,40 @@ function addCompletionVersions(draft: PlotLabSeasonPlanDraft, input: JobInput, j
     let next = draft;
     if (startAt === "story_spine") next = add(next, "story_spine", "approved", "spine");
     if (startAt !== "episode_plan") next = add(next, "story_beats", "approved", "ideas");
-    next = add(next, "enriched_spine", "approved", "arcs");
-    return add(next, "episode_plan", "proposal", "episodes");
+    return add(next, "enriched_spine", "approved", "arcs");
   }
   if (input.mode === "spine" || input.mode === "spine_revision") return add(draft, "story_spine", "proposal");
   if (["ideas", "additional_page", "variant"].includes(input.mode)) return add(draft, "story_beats", "approved");
   if (input.mode === "arcs") {
-    const next = add(draft, "enriched_spine", "approved");
-    return add(next, "episode_plan", "proposal", "episodes");
+    return add(draft, "enriched_spine", "approved");
   }
-  return add(draft, "episode_plan", "proposal");
+  if (input.mode === "revision") return add(draft, "episode_plan", "proposal");
+  return draft;
+}
+
+function applyEpisodeGenerationResult(
+  draft: PlotLabSeasonPlanDraft,
+  input: JobInput,
+  generated: Awaited<ReturnType<typeof writeEpisodes>>,
+): PlotLabSeasonPlanDraft {
+  const now = new Date().toISOString();
+  let next = syncSeasonEpisodeWorkflow({ ...draft, episodes: generated.episodes }, now);
+  const generatedSet = new Set(generated.generatedEpisodeNumbers);
+  const targetSet = new Set(input.targetEpisodeNumbers ?? generated.generatedEpisodeNumbers);
+  const retainedIssues = draft.episodeGenerationIssues.filter((issue) => !targetSet.has(issue.episodeNumber));
+  const episodeReviews = { ...next.episodeReviews };
+  for (const episode of next.episodes) {
+    if (!generatedSet.has(episode.number)) continue;
+    episodeReviews[String(episode.number)] = { status: "unreviewed", artifactVersion: episode.artifactVersion, updatedAt: now };
+  }
+  const batchId = input.batchId ?? episodeBatchForNumber(next, generated.generatedEpisodeNumbers[0] ?? input.targetEpisodeNumbers?.[0] ?? -1)?.id ?? "first";
+  next = {
+    ...next,
+    episodeReviews,
+    episodeGenerationIssues: [...retainedIssues, ...generated.issues].sort((a, b) => a.episodeNumber - b.episodeNumber),
+    episodeBatches: next.episodeBatches.map((batch) => batch.id === batchId ? { ...batch, status: "review", approvedAt: undefined, publishedAt: undefined } : batch),
+  };
+  return next;
 }
 
 function refreshCheckpointLineage(draft: PlotLabSeasonPlanDraft): PlotLabSeasonPlanDraft {
@@ -380,22 +414,26 @@ async function run(jobId: string): Promise<void> {
       const planned = await traced(jobId, stage, model.modelId, { selectedIdeaIds, spine: draft.spine, guidance: writerGuidance, directiveIds: draft.writerDirectives.map((directive) => directive.id), target: input.target }, () => planSeasonArcs({ source: input.source, storyState: draft.storyState!, spine: draft.spine, ideas: draft.ideas, selectedIdeaIds, guidance: writerGuidance, writerDirectives: draft.writerDirectives, model }));
       const result = planned.result; const firstPlanned = result.arcs.find((arc) => arc.status !== "completed");
       const firstEpisodeToWrite = firstPlanned?.status === "current" ? (input.source.latestPlottedEpisode ?? 1) + 1 : firstPlanned?.startEpisode;
-      draft = { ...draft, arcs: result.arcs, threadPlan: result.threadPlan, characterThreads: result.characterThreads, monetizationPlan: result.monetizationPlan, seasonPromise: result.seasonPromise, startEpisode: firstEpisodeToWrite, endingEpisode: result.endingEpisode, recommendedEndingEpisode: result.endingEpisode, endingExtensionRationale: result.endingExtensionRationale || undefined, warnings: [...new Set([...draft.warnings, ...planned.warnings])], status: "generating_episodes" };
+      draft = syncSeasonEpisodeWorkflow({ ...draft, arcs: result.arcs, threadPlan: result.threadPlan, characterThreads: result.characterThreads, monetizationPlan: result.monetizationPlan, seasonPromise: result.seasonPromise, startEpisode: firstEpisodeToWrite, endingEpisode: result.endingEpisode, recommendedEndingEpisode: result.endingEpisode, endingExtensionRationale: result.endingExtensionRationale || undefined, warnings: [...new Set([...draft.warnings, ...planned.warnings])], status: "generating_episodes" });
       draft = lockSeasonPhaseDecisions(draft, "enriched_spine");
       checkpoint(jobId, draft);
     }
 
     if (input.mode === "arcs" || input.mode === "episodes" || input.mode === "full") {
       stage = "season_episode_writing"; setStage(jobId, stage, "generating_episodes");
-      const generated = await writeEpisodes(jobId, { source: input.source, draft, arcs: draft.arcs.filter((arc) => arc.status !== "completed"), model });
-      draft = { ...draft, episodes: generated.episodes, episodeGenerationIssues: generated.issues }; checkpoint(jobId, draft);
+      const firstBatch = episodeBatchById(draft, "first");
+      const targetEpisodeNumbers = input.targetEpisodeNumbers ?? (firstBatch ? episodeNumbersForBatch(firstBatch) : undefined);
+      const batchId = input.batchId ?? "first";
+      draft = { ...draft, episodeBatches: draft.episodeBatches.map((batch) => batch.id === batchId ? { ...batch, status: "generating" } : batch) };
+      const generated = await writeEpisodes(jobId, { source: input.source, draft, arcs: draft.arcs.filter((arc) => arc.status !== "completed"), model, revisionInstruction: input.instruction, targetEpisodeNumbers });
+      draft = applyEpisodeGenerationResult(draft, { ...input, targetEpisodeNumbers, batchId }, generated); checkpoint(jobId, draft);
     }
 
     if (input.mode === "revision") {
       stage = "season_episode_writing"; setStage(jobId, stage, "generating_episodes"); const preview = draft.revisionPreview!;
       const arcs = draft.arcs.filter((arc) => preview.affectedArcIds.includes(arc.id) && arc.status !== "completed");
       const revised = await writeEpisodes(jobId, { source: input.source, draft, arcs, model, revisionInstruction: preview.instruction });
-      draft = { ...draft, episodes: replaceEpisodes(draft.episodes, revised.episodes), episodeGenerationIssues: revised.issues, revisionPreview: undefined }; checkpoint(jobId, draft);
+      draft = { ...applyEpisodeGenerationResult(draft, input, revised), revisionPreview: undefined }; checkpoint(jobId, draft);
     }
 
     if (draft.episodeGenerationIssues.length) {

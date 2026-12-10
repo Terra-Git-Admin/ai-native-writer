@@ -710,3 +710,14 @@ Decision log and session summaries. Read at every session start.
 - Verification passed: Workbook assistant/revision tests, Plot Lab season-plan and state-machine tests, first-pass lineage tests, focused ESLint with zero errors, production build, and diff check. Local `/login` returned 200; local authenticated routes could not run without `AUTH_SECRET`.
 - Production verification: VM-2 checkout matched `30644ef`, PM2 restarted online, and public `/login` plus `/api/auth/session` returned 200. No paid AI generation or authenticated end-to-end Workbook apply was run.
 - Next: authenticated production dogfood of View threads -> alternative branch -> targeted revision -> explicit apply, followed by a separately approved paid Plot Lab v5.2 generation to inspect movement ranges and Episode 8 placement.
+## Session - 2026-12-10 (Plot Lab episode-batch review MVP)
+
+- Project/worktree: `D:/codex-global/anw-plot-lab-episode-review`; branch `codex/plot-lab-episode-review`; based on production `main` commit `511f9df`. Work is uncommitted and unpushed.
+- Implemented first-batch episode writing through the configured monetization target (normally E2-E8) while preserving the one-pass story spine, Story beats, and full-season arc plan.
+- Added per-episode Keep/Discard review, shared-instruction regeneration of discarded episodes only, artifact-version stale-write protection, and explicit confirmation when an instruction may change canon or locked decisions.
+- Added independent batch approval, candidate saving, partial publishing to Microdrama Plots, and a manual dynamic action to generate the remaining configured range (for example E9-E37). Remaining generation is not coupled to Writer export.
+- Preserved approved first-batch actions while a later batch is being reviewed. Added accessible text/icon states, `aria-pressed` controls, 44px targets, inline guidance, and an explicit remaining-generation dialog following the current Plot Lab design language.
+- Verification passed: TypeScript, focused lint, Plot Lab state-machine tests, full-season planning tests, mocked Plot Lab API tests, `git diff --check`, and the production build. Full-repo lint had zero errors and 28 pre-existing warnings after removing the two warnings introduced during implementation.
+- Not tested: paid/real-AI generation, authenticated browser interaction, or production behavior. No migration, prompt change, push, PR, deploy, production write, or external send occurred.
+- Deferred release: silent post-export generation, auto-resume, export-triggered background work, and export deltas remain a separate later release.
+- Next: visually smoke the first-batch review/publish/manual-continuation flow with a local fixture, then run one explicitly approved real-AI quality dogfood before release preparation.

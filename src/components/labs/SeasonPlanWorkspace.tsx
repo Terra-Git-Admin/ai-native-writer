@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BookmarkPlus,
   Check,
   ChevronDown,
   ClipboardCopy,
@@ -10,6 +11,7 @@ import {
   MessageSquare,
   Pencil,
   Plus,
+  RotateCcw,
   Sparkles,
   X,
 } from "lucide-react";
@@ -29,6 +31,8 @@ import {
   type PlotLabSeasonPlanDraft,
   type SeasonPhaseVersion,
   type SeasonBeatActivationWindow,
+  type SeasonEpisodeReviewStatus,
+  type SeasonEpisodeBatchId,
   type SeasonGeneratedBeatType,
   type SeasonPlanPhase,
   type SeasonSpineMovement,
@@ -99,6 +103,37 @@ const timingLabels: Record<SeasonBeatActivationWindow, string> = {
   pre_monetization: "Before / at paywall",
   post_monetization: "After paywall",
 };
+const episodeReviewLabels: Record<SeasonEpisodeReviewStatus, string> = {
+  unreviewed: "Unreviewed",
+  kept: "Kept",
+  discarded: "Discarded",
+  source_locked: "Locked from workbook",
+};
+
+type PlanningInstructionTemplate = {
+  id: string;
+  label: string;
+  instruction: string;
+};
+
+const PLOTPIX_DEFAULT_INSTRUCTION = `Romance is a must.
+Episode 2 and 8 need banger cliffhangers.
+Resolve the tension of episode 8 till like episode 11-12. Then pivot to full on romance, cozy, lighthearted situations and emotional drama until episode 24-25. If there’s drama, it should be tied with romance. With foreshadowing of the oncoming danger/drama spread across episodes.
+24-25 onwards shit can get serious, super dramatic and/or dangerous.`;
+const PLANNING_TEMPLATE_STORAGE_KEY = "plot-lab-planning-instruction-templates-v1";
+const PLANNING_INSTRUCTION_TEMPLATES: PlanningInstructionTemplate[] = [
+  { id: "plotpix-default", label: "PlotPix default", instruction: PLOTPIX_DEFAULT_INSTRUCTION },
+];
+
+function episodeReviewBadge(status: SeasonEpisodeReviewStatus, regenerated = false) {
+  const tone = status === "kept" || status === "source_locked"
+    ? "border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300"
+    : status === "discarded" || regenerated
+      ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"
+      : "border-border bg-muted/40 text-muted-foreground";
+  const label = regenerated ? "Regenerated · review again" : episodeReviewLabels[status];
+  return <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${tone}`}>{label}</span>;
+}
 
 function BeatTimingControl({
   idea,
@@ -230,6 +265,9 @@ function CompactRow({
   changed,
   editing = false,
   editor,
+  reviewControls,
+  alwaysShowContent = false,
+  collapsible = true,
   children,
 }: {
   id: string;
@@ -242,6 +280,9 @@ function CompactRow({
   changed?: boolean;
   editing?: boolean;
   editor?: ReactNode;
+  reviewControls?: ReactNode;
+  alwaysShowContent?: boolean;
+  collapsible?: boolean;
   children: ReactNode;
 }) {
   if (editing)
@@ -250,31 +291,40 @@ function CompactRow({
         {editor}
       </article>
     );
+  const rowLabel = (
+    <>
+      <span className="flex flex-wrap items-center gap-2">
+        {title}
+        {changed ? (
+          <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+            Changed
+          </span>
+        ) : null}
+      </span>
+      <span className="mt-1 block text-xs font-medium text-muted-foreground">
+        {meta}
+      </span>
+      <span className="mt-1.5 block text-sm leading-6 text-muted-foreground">
+        {subtitle}
+      </span>
+    </>
+  );
   return (
     <article className="border-b border-border last:border-b-0">
       <div className="flex items-start gap-1 py-3">
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={open}
-          aria-controls={`${id}-details`}
-          className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-        >
-          <span className="flex flex-wrap items-center gap-2">
-            {title}
-            {changed ? (
-              <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-                Changed
-              </span>
-            ) : null}
-          </span>
-          <span className="mt-1 block text-xs font-medium text-muted-foreground">
-            {meta}
-          </span>
-          <span className="mt-1.5 block text-sm leading-6 text-muted-foreground">
-            {subtitle}
-          </span>
-        </button>
+        {collapsible ? (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            aria-controls={`${id}-details`}
+            className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            {rowLabel}
+          </button>
+        ) : (
+          <div className="min-w-0 flex-1">{rowLabel}</div>
+        )}
         {onEdit ? (
           <button
             type="button"
@@ -285,21 +335,24 @@ function CompactRow({
             <Pencil className="h-4 w-4" aria-hidden="true" />
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={open}
-          aria-controls={`${id}-details`}
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          aria-label={open ? "Collapse details" : "Expand details"}
-        >
-          <ChevronDown
-            className={`h-5 w-5 transition-transform ${open ? "rotate-180" : ""}`}
-            aria-hidden="true"
-          />
-        </button>
+        {collapsible ? (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            aria-controls={`${id}-details`}
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            aria-label={open ? "Collapse details" : "Expand details"}
+          >
+            <ChevronDown
+              className={`h-5 w-5 transition-transform ${open ? "rotate-180" : ""}`}
+              aria-hidden="true"
+            />
+          </button>
+        ) : null}
       </div>
-      {open ? (
+      {reviewControls ? <div className="pb-3">{reviewControls}</div> : null}
+      {open || alwaysShowContent ? (
         <div id={`${id}-details`} className="pb-5 text-sm leading-6">
           {children}
         </div>
@@ -573,7 +626,6 @@ export default function SeasonPlanWorkspace({
   } | null>(null);
   const [sourceRetconConfirmed, setSourceRetconConfirmed] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [scopeConfirmed, setScopeConfirmed] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [customTitle, setCustomTitle] = useState("");
   const [customPromise, setCustomPromise] = useState("");
@@ -587,14 +639,27 @@ export default function SeasonPlanWorkspace({
   );
   const [replacementCandidate, setReplacementCandidate] =
     useState<SeasonStoryIdea | null>(null);
-  const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [regenerationInstruction, setRegenerationInstruction] = useState("");
+  const [regenerationReviewOpen, setRegenerationReviewOpen] = useState(false);
+  const [remainingGenerationOpen, setRemainingGenerationOpen] = useState(false);
+  const [publishReviewBatchId, setPublishReviewBatchId] = useState<SeasonEpisodeBatchId | null>(null);
+  const [copiedEpisodes, setCopiedEpisodes] = useState(false);
+  const [planningTemplateId, setPlanningTemplateId] = useState("");
+  const [customPlanningTemplates, setCustomPlanningTemplates] = useState<PlanningInstructionTemplate[]>([]);
+  const [templateSaveOpen, setTemplateSaveOpen] = useState(false);
+  const [templateName, setTemplateName] = useState("");
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const guidanceRef = useRef<HTMLTextAreaElement>(null);
   const moreRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const replaceFirstRef = useRef<HTMLButtonElement>(null);
   const clientEvents = useRef<Array<Record<string, string>>>([]);
+  const planningTemplates = useMemo(() => [...PLANNING_INSTRUCTION_TEMPLATES, ...customPlanningTemplates], [customPlanningTemplates]);
+  const guidanceMatchesSelectedTemplate = planningTemplates.some(
+    (template) => template.id === planningTemplateId
+      && template.instruction.trim() === guidance.trim(),
+  );
 
   const isBusy = Boolean(draft && busyStatuses.has(draft.status));
   const selectedIdeas =
@@ -666,12 +731,33 @@ export default function SeasonPlanWorkspace({
     (draft?.ideas.filter((idea) => !additionalIdeaIds.has(idea.id)).length ??
       0) - visibleIdeas.length,
   );
-  const latestLockedEpisode = draft?.sourceReceipt?.latestPlottedEpisode ?? 0;
-  const scopeKey = session
-    ? `plot-lab-season-scope:${session.sessionId}:${draft?.sourceReceipt?.sourceHash ?? "draft"}`
-    : "";
-  const needsScopeConfirmation =
-    phase === "story_spine" && Boolean(draft?.sourceReceipt) && !draft?.spine.length && !scopeConfirmed && !isBusy;
+  const latestLockedEpisode = Math.max(
+    draft?.sourceReceipt?.latestPlottedEpisode ?? 0,
+    draft?.sourceReceipt?.latestScriptedEpisode ?? 0,
+    1,
+  );
+  const firstEpisodeBatch = draft?.episodeBatches.find((batch) => batch.id === "first");
+  const remainingEpisodeBatch = draft?.episodeBatches.find((batch) => batch.id === "remaining");
+  const publishReviewBatch = draft?.episodeBatches.find((batch) => batch.id === publishReviewBatchId);
+  const openingBatchFinalized = firstEpisodeBatch?.status === "published";
+  const activeEpisodeBatch = openingBatchFinalized && remainingEpisodeBatch && remainingEpisodeBatch.status !== "not_started"
+    ? remainingEpisodeBatch
+    : firstEpisodeBatch;
+  const activeBatchEpisodes = activeEpisodeBatch
+    ? draft?.episodes.filter((episode) => episode.number >= activeEpisodeBatch.startEpisode && episode.number <= activeEpisodeBatch.endEpisode) ?? []
+    : [];
+  const reviewCounts = activeBatchEpisodes.reduce((counts, episode) => {
+    const status = draft?.episodeReviews[String(episode.number)]?.status ?? "unreviewed";
+    counts[status] += 1;
+    return counts;
+  }, { unreviewed: 0, kept: 0, discarded: 0, source_locked: 0 } as Record<SeasonEpisodeReviewStatus, number>);
+  const reviewedCount = reviewCounts.kept + reviewCounts.discarded + reviewCounts.source_locked;
+  const activeBatchIssues = activeEpisodeBatch
+    ? draft?.episodeGenerationIssues.filter((issue) => issue.episodeNumber >= activeEpisodeBatch.startEpisode && issue.episodeNumber <= activeEpisodeBatch.endEpisode) ?? []
+    : [];
+  const keptBatchEpisodes = activeBatchEpisodes.filter((episode) => ["kept", "source_locked"].includes(draft?.episodeReviews[String(episode.number)]?.status ?? "unreviewed"));
+  const discardedBatchEpisodes = activeBatchEpisodes.filter((episode) => draft?.episodeReviews[String(episode.number)]?.status === "discarded");
+  const waitingToBegin = phase === "story_spine" && !draft?.spine.length && !isBusy;
   const episodeGroupsRef = useRef(episodeGroups);
   const changedIdsRef = useRef(changedIds);
   episodeGroupsRef.current = episodeGroups;
@@ -689,13 +775,18 @@ export default function SeasonPlanWorkspace({
     scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
   }, [phase, proposal?.id]);
   useEffect(() => {
-    if (!scopeKey) return;
+    if (!draft?.guidance) return;
+    setGuidance((current) => current.trim() ? current : draft.guidance);
+  }, [draft?.guidance]);
+  useEffect(() => {
     try {
-      setScopeConfirmed(sessionStorage.getItem(scopeKey) === "confirmed");
+      const saved = JSON.parse(window.localStorage.getItem(PLANNING_TEMPLATE_STORAGE_KEY) ?? "[]") as unknown;
+      if (!Array.isArray(saved)) return;
+      setCustomPlanningTemplates(saved.filter((item): item is PlanningInstructionTemplate => Boolean(item && typeof item === "object" && typeof (item as PlanningInstructionTemplate).id === "string" && typeof (item as PlanningInstructionTemplate).label === "string" && typeof (item as PlanningInstructionTemplate).instruction === "string")));
     } catch {
-      setScopeConfirmed(false);
+      setCustomPlanningTemplates([]);
     }
-  }, [scopeKey]);
+  }, []);
   useEffect(() => {
     if (!replacementCandidate) return;
     replaceFirstRef.current?.focus();
@@ -783,19 +874,6 @@ export default function SeasonPlanWorkspace({
       setEditor(null);
     }
   };
-  const copyEpisodes = async () => {
-    if (!draft?.episodes.length) return;
-    await navigator.clipboard.writeText(
-      draft.episodes
-        .map(
-          (episode) =>
-            `Episode ${episode.number}${episode.title ? `: ${episode.title}` : ""}\n${episode.plot}`,
-        )
-        .join("\n\n"),
-    );
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
-  };
   const exportSession = async () => {
     if (!session) return;
     setExporting(true);
@@ -828,7 +906,7 @@ export default function SeasonPlanWorkspace({
     }
   };
 
-  if (!draft)
+  if (!draft || waitingToBegin)
     return (
       <section
         className="min-h-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable] sm:p-6"
@@ -840,25 +918,49 @@ export default function SeasonPlanWorkspace({
           </div>
           <h3 className="mt-4 text-xl font-semibold">Build the full story</h3>
           <p className="mt-2 text-base leading-7 text-muted-foreground">
-            Levi will shape the story spine, explore Story beats, and turn the
-            approved direction into an episode plan.
+            Add the Writer instruction once, then choose how you want to build.
+            Plot Lab will generate Episodes {latestLockedEpisode + 1}–8 first.
+          </p>
+          <label htmlFor="planning-template" className="mt-6 block text-sm font-semibold">
+            Instruction template
+          </label>
+          <select
+            id="planning-template"
+            value={planningTemplateId}
+            onChange={(event) => {
+              const templateId = event.target.value;
+              setPlanningTemplateId(templateId);
+              const template = planningTemplates.find((candidate) => candidate.id === templateId);
+              if (template) setGuidance(template.instruction);
+            }}
+            className="mt-2 min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base outline-none focus:ring-2 focus:ring-indigo-500"
+          >
+            <option value="">Custom writer instruction</option>
+            {planningTemplates.map((template) => (
+              <option key={template.id} value={template.id}>{template.label}</option>
+            ))}
+          </select>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Selecting a template replaces the Writer instruction below.
           </p>
           <label
             htmlFor="season-guidance"
-            className="mt-6 block text-sm font-semibold"
+            className="mt-4 block text-sm font-semibold"
           >
-            What should Levi protect or explore?
+            Writer instruction
           </label>
           <p className="mt-1 text-sm text-muted-foreground">
-            Give Levi at least one priority before choosing how you want to
-            build.
+            What should Plot Lab protect, emphasize, or change?
           </p>
           <div className="mt-2 grid grid-cols-[1fr_auto] items-end gap-2">
             <textarea
               ref={guidanceRef}
               id="season-guidance"
               value={guidance}
-              onChange={(event) => setGuidance(event.target.value)}
+              onChange={(event) => {
+                setPlanningTemplateId("");
+                setGuidance(event.target.value);
+              }}
               rows={5}
               placeholder="Keep the romance slow-burn, give the rival a redemptive turn…"
               className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500"
@@ -870,6 +972,50 @@ export default function SeasonPlanWorkspace({
               onBusyChange={setVoiceBusy}
             />
           </div>
+          <div className="mt-2">
+            {!templateSaveOpen ? (
+              <button
+                type="button"
+                disabled={!guidance.trim() || guidanceMatchesSelectedTemplate}
+                onClick={() => setTemplateSaveOpen(true)}
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-indigo-300 dark:hover:bg-indigo-950/30"
+              >
+                <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
+                Save as template
+              </button>
+            ) : (
+              <div className="rounded-lg border border-border bg-muted/20 p-3">
+                <label htmlFor="planning-template-name" className="block text-sm font-semibold">Template name</label>
+                <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                  <input
+                    id="planning-template-name"
+                    value={templateName}
+                    onChange={(event) => setTemplateName(event.target.value)}
+                    autoFocus
+                    maxLength={80}
+                    className="min-h-11 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-base outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button type="button" onClick={() => { setTemplateSaveOpen(false); setTemplateName(""); }} className={`${buttonBase} border border-border bg-background`}>Cancel</button>
+                  <button
+                    type="button"
+                    disabled={!templateName.trim() || !guidance.trim()}
+                    onClick={() => {
+                      const template: PlanningInstructionTemplate = { id: `custom-${Date.now().toString(36)}`, label: templateName.trim(), instruction: guidance.trim() };
+                      const next = [...customPlanningTemplates, template];
+                      window.localStorage.setItem(PLANNING_TEMPLATE_STORAGE_KEY, JSON.stringify(next));
+                      setCustomPlanningTemplates(next);
+                      setPlanningTemplateId(template.id);
+                      setTemplateName("");
+                      setTemplateSaveOpen(false);
+                    }}
+                    className={`${buttonBase} bg-indigo-600 text-white`}
+                  >
+                    Save template
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
           {error ? (
             <p role="alert" className="mt-3 text-sm text-red-600">
               {error}
@@ -880,7 +1026,7 @@ export default function SeasonPlanWorkspace({
             disabled={mutating || !guidance.trim()}
             onClick={() =>
               void sendAction({
-                kind: "prepare_season_plan",
+                kind: "begin_season_plan",
                 mode: "direct",
                 guidance: guidance.trim(),
               })
@@ -902,7 +1048,7 @@ export default function SeasonPlanWorkspace({
             disabled={mutating || !guidance.trim()}
             onClick={() =>
               void sendAction({
-                kind: "prepare_season_plan",
+                kind: "begin_season_plan",
                 mode: "guided",
                 guidance: guidance.trim(),
               })
@@ -972,7 +1118,7 @@ export default function SeasonPlanWorkspace({
               onEdit={
                 readOnly
                   ? undefined
-                  : () => openEditor(editItem, movement.id, locked || Boolean(approved))
+                  : () => openEditor(editItem, movement.id, Boolean(approved))
               }
               title={
                 <span className="flex flex-wrap items-center gap-2">
@@ -1379,79 +1525,8 @@ export default function SeasonPlanWorkspace({
 
   const renderEpisodes = () => (
     <div>
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-semibold text-indigo-700 dark:text-indigo-300">
-            Series promise
-          </p>
-          <p className="mt-1 max-w-[75ch] text-base leading-7">
-            {draft.seasonPromise}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void copyEpisodes()}
-          className={`${buttonBase} gap-2 border border-border bg-background`}
-        >
-          <ClipboardCopy className="h-4 w-4" aria-hidden="true" />
-          {copied ? "Copied" : "Copy plan"}
-        </button>
-      </div>
-      {draft.monetizationPlan ? (
-        <details className="mb-5 border-y border-border py-3">
-          <summary className="cursor-pointer text-sm font-semibold">
-            Monetization turn · Episode {draft.monetizationPlan.targetEpisode}
-          </summary>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            {draft.monetizationPlan.desiredTurn}
-          </p>
-          <p className="mt-1 text-sm leading-6 text-muted-foreground">
-            Next: {draft.monetizationPlan.nextEpisodeConsequence}
-          </p>
-        </details>
-      ) : null}
-      {draft.endingExtensionRationale ? (
-        <p className="mb-5 text-sm text-muted-foreground">
-          {draft.endingExtensionRationale}
-        </p>
-      ) : null}
-      <div className="mb-3 flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={() =>
-            setOpenRows(
-              new Set(
-                episodeGroups.map(({ section }) => `section-${section.id}`),
-              ),
-            )
-          }
-          className="min-h-11 px-2 text-sm font-medium text-muted-foreground hover:text-foreground"
-        >
-          Expand all
-        </button>
-        <button
-          type="button"
-          onClick={() => setOpenRows(new Set())}
-          className="min-h-11 px-2 text-sm font-medium text-muted-foreground hover:text-foreground"
-        >
-          Collapse all
-        </button>
-      </div>
-      <div className="border-t border-border">
-        {episodeGroups.map(({ section, episodes }) => (
-          <CompactRow
-            key={section.id}
-            id={`section-${section.id}`}
-            open={openRows.has(`section-${section.id}`)}
-            onToggle={() => toggle(`section-${section.id}`)}
-            title={
-              <span className="text-base font-semibold">{section.title}</span>
-            }
-            meta={`Episodes ${section.startEpisode}–${section.endEpisode}`}
-            subtitle={`${episodes.length} episode${episodes.length === 1 ? "" : "s"} generated`}
-          >
-            <div className="border-t border-border">
-              {episodes.map((episode) => {
+      <div className="space-y-3">
+        {[...activeBatchEpisodes].sort((a, b) => a.number - b.number).map((episode) => {
                 const editItem: EditableItem = {
                   phase: "episode_plan",
                   id: String(episode.number),
@@ -1460,9 +1535,16 @@ export default function SeasonPlanWorkspace({
                 const editing =
                   editor?.phase === "episode_plan" &&
                   editor.id === String(episode.number);
+                const episodeBatch = draft.episodeBatches.find((batch) => episode.number >= batch.startEpisode && episode.number <= batch.endEpisode);
+                const reviewStatus = draft.episodeReviews[String(episode.number)]?.status ?? "unreviewed";
+                const regenerated = reviewStatus === "unreviewed" && episode.artifactVersion > 1 && !episode.writerEdited;
+                const reviewOpen = episodeBatch?.status === "review" && reviewStatus !== "source_locked";
                 return (
-                  <CompactRow
+                  <div
                     key={episode.number}
+                    className={`rounded-xl border px-3 transition-colors ${reviewStatus === "discarded" || regenerated ? "border-amber-500 bg-amber-50/50 dark:border-amber-700 dark:bg-amber-950/25" : "border-border bg-background"}`}
+                  >
+                  <CompactRow
                     id={`episode-${episode.number}`}
                     open={openRows.has(`episode-${episode.number}`)}
                     onToggle={() => toggle(`episode-${episode.number}`)}
@@ -1473,14 +1555,17 @@ export default function SeasonPlanWorkspace({
                             openEditor(
                               editItem,
                               `episode-${episode.number}`,
-                              Boolean(approved) || episode.number <= latestLockedEpisode,
+                              episodeBatch?.status === "approved" || episodeBatch?.status === "published" || episode.number <= latestLockedEpisode,
                             )
                     }
                     title={
+                      <>
                       <span className="text-base font-semibold">
                         Episode {episode.number}
                         {episode.title ? ` · ${episode.title}` : ""}
                       </span>
+                      {episodeReviewBadge(reviewStatus, regenerated)}
+                      </>
                     }
                     meta={
                       episode.ideaIds
@@ -1506,17 +1591,42 @@ export default function SeasonPlanWorkspace({
                         />
                       ) : null
                     }
+                    reviewControls={reviewOpen ? (
+                      <div role="group" aria-label={`Review Episode ${episode.number}`} className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+                        <button
+                          type="button"
+                          disabled={mutating || isBusy || readOnly}
+                          aria-pressed={reviewStatus === "kept"}
+                          onClick={() => void sendAction({ kind: "set_episode_review_status", episodeNumber: episode.number, status: "kept", expectedArtifactVersion: episode.artifactVersion })}
+                          className={`${buttonBase} gap-2 border ${reviewStatus === "kept" ? "border-indigo-500 bg-indigo-600 text-white" : "border-border bg-background hover:bg-muted"}`}
+                        >
+                          <Check className="h-4 w-4" aria-hidden="true" />
+                          Keep
+                        </button>
+                        <button
+                          type="button"
+                          disabled={mutating || isBusy || readOnly}
+                          aria-pressed={reviewStatus === "discarded"}
+                          onClick={() => void sendAction({ kind: "set_episode_review_status", episodeNumber: episode.number, status: "discarded", expectedArtifactVersion: episode.artifactVersion })}
+                          className={`${buttonBase} gap-2 border ${reviewStatus === "discarded" ? "border-amber-500 bg-amber-100 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200" : "border-border bg-background hover:bg-muted"}`}
+                        >
+                          <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                          Discard
+                        </button>
+                      </div>
+                    ) : null}
+                    alwaysShowContent
+                    collapsible={false}
                   >
                     <p className="text-muted-foreground">{episode.plot}</p>
                   </CompactRow>
+                  </div>
                 );
               })}
-              {draft.episodeGenerationIssues
-                .filter((issue) => issue.arcId === section.id)
-                .map((issue) => (
+              {activeBatchIssues.map((issue) => (
                   <div
                     key={issue.episodeNumber}
-                    className="border-b border-border py-4"
+                    className="rounded-xl border border-red-300 bg-red-50/40 p-4 dark:border-red-900 dark:bg-red-950/20"
                   >
                     <p className="font-semibold">
                       Episode {issue.episodeNumber} · Missing
@@ -1536,38 +1646,64 @@ export default function SeasonPlanWorkspace({
                     </button>
                   </div>
                 ))}
-            </div>
-          </CompactRow>
-        ))}
       </div>
-      {!readOnly ? (
+      {!readOnly && draft.episodeBatches.some((batch) => ["approved", "published"].includes(batch.status)) ? (
         <div className="mt-6 grid gap-3">
           <button
             type="button"
-            disabled={mutating || draft.episodeGenerationIssues.length > 0}
-            onClick={() => void sendAction({ kind: "save_candidate_route" })}
+            disabled={mutating || isBusy}
+            onClick={async () => {
+              const text = [...activeBatchEpisodes]
+                .sort((a, b) => a.number - b.number)
+                .map((episode) => `Episode ${episode.number}${episode.title ? `: ${episode.title}` : ""}\n\n${episode.plot}`)
+                .join("\n\n");
+              await navigator.clipboard.writeText(text);
+              setCopiedEpisodes(true);
+              window.setTimeout(() => setCopiedEpisodes(false), 2000);
+            }}
             className={`${buttonBase} border border-border bg-background`}
           >
-            Save as candidate route
+            <ClipboardCopy className="mr-2 h-4 w-4" aria-hidden="true" />
+            {copiedEpisodes ? "Copied" : `Copy Episodes ${activeEpisodeBatch?.startEpisode}–${activeEpisodeBatch?.endEpisode}`}
           </button>
-          <button
-            type="button"
-            disabled={mutating || draft.episodeGenerationIssues.length > 0}
-            onClick={() => {
-              if (
-                window.confirm(
-                  "Copy this complete plan into the Microdrama Plots workbook and replace the current Levi-managed plan? Previous routes remain recoverable.",
-                )
-              )
-                void sendAction({
-                  kind: "promote_route_to_master",
-                  confirmReplaceEditedMaster: true,
-                });
-            }}
-            className={`${buttonBase} bg-indigo-600 text-white`}
-          >
-            Copy all episodes to Workbook
-          </button>
+          {draft.episodeBatches.filter((batch) => batch.status === "approved").map((batch) => (
+            <button
+              key={batch.id}
+              type="button"
+              disabled={mutating || isBusy}
+              onClick={() => setPublishReviewBatchId(batch.id)}
+              className={`${buttonBase} bg-indigo-600 text-white`}
+            >
+              Move Episodes {batch.startEpisode}–{batch.endEpisode} to Microdrama Plots
+            </button>
+          ))}
+          {draft.episodeBatches.filter((batch) => batch.status === "published").map((batch) => (
+            <p key={batch.id} className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-800 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-200" role="status">
+              Episodes {batch.startEpisode}–{batch.endEpisode} are in Microdrama Plots.
+            </p>
+          ))}
+          {firstEpisodeBatch?.status === "published" && remainingEpisodeBatch?.status === "not_started" ? (
+            <button
+              type="button"
+              disabled={mutating || isBusy}
+              onClick={() => setRemainingGenerationOpen(true)}
+              className={`${buttonBase} border border-border bg-background`}
+            >
+              Generate remaining episodes (E{remainingEpisodeBatch.startEpisode}–E{remainingEpisodeBatch.endEpisode})
+            </button>
+          ) : null}
+          {draft.episodeBatches.length > 0 && draft.episodeBatches.every((batch) => batch.status === "published") ? (
+            <button
+              type="button"
+              disabled={mutating || isBusy}
+              onClick={() => {
+                if (window.confirm("Make this fully published route the Plot Lab master? Previous routes remain recoverable.")) void sendAction({ kind: "promote_route_to_master", confirmReplaceEditedMaster: true });
+              }}
+              className={`${buttonBase} border border-border bg-background`}
+            >
+              Make full route master
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -1758,48 +1894,11 @@ export default function SeasonPlanWorkspace({
               </ul>
             </details>
           ) : null}
-          {!needsScopeConfirmation ? (
-            <div className="mt-6">
-              <ConversationTimeline messages={messages} />
-            </div>
-          ) : null}
           <div className="mt-6">
-            {needsScopeConfirmation ? (
-              <div className="mx-auto max-w-2xl border-y border-indigo-400 py-7 text-center">
-                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-indigo-700 dark:text-indigo-300">
-                  Before you review
-                </p>
-                <h4 className="mt-2 text-2xl font-semibold">
-                  Confirm the planning scope
-                </h4>
-                <p className="mx-auto mt-3 max-w-xl text-base leading-7 text-muted-foreground">
-                  {latestLockedEpisode
-                    ? `Episodes 1–${latestLockedEpisode} are already written and will remain locked.`
-                    : "No episodes are locked yet."}{" "}
-                  Levi will plan from Episode {latestLockedEpisode + 1} toward
-                  the normal Episodes 32–35 ending range. The ending can extend
-                  only when the active arc needs room to finish.
-                </p>
-                <button
-                  type="button"
-                  disabled={mutating}
-                  onClick={async () => {
-                    if (!(await sendAction({
-                      kind: "begin_season_plan",
-                      mode: draft.mode,
-                      guidance: draft.guidance,
-                    }))) return;
-                    setScopeConfirmed(true);
-                    try {
-                      sessionStorage.setItem(scopeKey, "confirmed");
-                    } catch {}
-                  }}
-                  className={`${buttonBase} mt-6 w-full max-w-sm bg-indigo-600 text-white`}
-                >
-                  Confirm scope &amp; build
-                </button>
-              </div>
-            ) : isBusy && phase !== "story_beats" ? (
+            <ConversationTimeline messages={messages} />
+          </div>
+          <div className="mt-6">
+            {isBusy && phase !== "story_beats" ? (
               <LoadingPhase label={phaseContract.label} />
             ) : phase === "story_spine" ? (
               renderSpine()
@@ -1811,7 +1910,35 @@ export default function SeasonPlanWorkspace({
           </div>
         </div>
       </div>
-      {!readOnly && !needsScopeConfirmation && !isBusy ? (
+      {!readOnly && phase === "episode_plan" && activeEpisodeBatch?.status === "review" ? (
+        <footer className="sticky bottom-0 z-10 border-t border-border bg-background/95 px-4 py-3 shadow-[0_-8px_24px_rgba(0,0,0,0.08)] backdrop-blur sm:px-6" aria-label={`Finalize Episodes ${activeEpisodeBatch.startEpisode} to ${activeEpisodeBatch.endEpisode}`}>
+          <div className="mx-auto flex max-w-4xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="font-semibold">Finalize the opening batch</p>
+              <p className="mt-1 text-sm text-muted-foreground" aria-live="polite">
+                Episodes {activeEpisodeBatch.startEpisode}–{activeEpisodeBatch.endEpisode} · {reviewedCount} of {activeBatchEpisodes.length} reviewed · {reviewCounts.kept + reviewCounts.source_locked} kept · {reviewCounts.discarded} discarded
+              </p>
+              {error ? <p role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-300">{error}</p> : null}
+            </div>
+            <button
+              type="button"
+              disabled={mutating || isBusy || reviewCounts.unreviewed > 0 || activeBatchIssues.length > 0 || activeBatchEpisodes.length === 0}
+              onClick={() => {
+                if (reviewCounts.discarded > 0) setRegenerationReviewOpen(true);
+                else void sendAction({ kind: "approve_episode_batch", batchId: activeEpisodeBatch.id });
+              }}
+              className={`${buttonBase} min-w-52 shrink-0 bg-indigo-600 text-white disabled:bg-muted disabled:text-muted-foreground`}
+            >
+              {reviewCounts.unreviewed > 0
+                ? `Review ${reviewCounts.unreviewed} more episode${reviewCounts.unreviewed === 1 ? "" : "s"}`
+                : reviewCounts.discarded > 0
+                  ? `Regenerate (${reviewCounts.discarded})`
+                  : `Finalize Episodes ${activeEpisodeBatch.startEpisode}–${activeEpisodeBatch.endEpisode}`}
+            </button>
+          </div>
+        </footer>
+      ) : null}
+      {!readOnly && !isBusy && !(phase === "episode_plan" && activeEpisodeBatch?.status === "review") ? (
         <footer className="border-t border-border bg-background p-3">
           <div className="mx-auto max-w-4xl">
             {error ? (
@@ -1877,6 +2004,145 @@ export default function SeasonPlanWorkspace({
           </div>
         </footer>
       ) : null}
+      {regenerationReviewOpen && activeEpisodeBatch ? (
+        <div
+          className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="regeneration-review-title"
+        >
+          <div className="max-h-[85dvh] w-full max-w-xl overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl">
+            <h3 id="regeneration-review-title" className="text-lg font-semibold">
+              Regenerate {discardedBatchEpisodes.length} episode{discardedBatchEpisodes.length === 1 ? "" : "s"}?
+            </h3>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              Review exactly what will stay and what Levi will rewrite before generation starts.
+            </p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <section className="rounded-lg border border-indigo-200 bg-indigo-50/70 p-3 dark:border-indigo-900 dark:bg-indigo-950/20">
+                <h4 className="text-sm font-semibold">Will stay unchanged · {keptBatchEpisodes.length}</h4>
+                <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
+                  {keptBatchEpisodes.map((episode) => <li key={episode.number}>E{episode.number} · {episode.title || "Untitled"}</li>)}
+                </ul>
+              </section>
+              <section className="rounded-lg border border-amber-300 bg-amber-50/70 p-3 dark:border-amber-900 dark:bg-amber-950/20">
+                <h4 className="text-sm font-semibold">Will be regenerated · {discardedBatchEpisodes.length}</h4>
+                <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
+                  {discardedBatchEpisodes.map((episode) => <li key={episode.number}>E{episode.number} · {episode.title || "Untitled"}</li>)}
+                </ul>
+              </section>
+            </div>
+            <div className="mt-4 rounded-lg border border-border p-3 text-sm">
+              <p className="font-semibold">Writer instruction for this plan</p>
+              <p className="mt-1 whitespace-pre-wrap leading-6 text-muted-foreground">{draft.guidance || "No additional instruction."}</p>
+            </div>
+            <label htmlFor="regeneration-instruction" className="mt-4 block text-sm font-semibold">
+              What should change in the regenerated episodes?
+            </label>
+            <textarea
+              id="regeneration-instruction"
+              value={regenerationInstruction}
+              onChange={(event) => setRegenerationInstruction(event.target.value)}
+              rows={4}
+              autoFocus
+              className="mt-2 w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <p className="mt-2 text-sm text-muted-foreground">Kept episodes remain locked. Replacement episodes return with an amber background until you review them again.</p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setRegenerationReviewOpen(false)} className={`${buttonBase} border border-border bg-background`}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={mutating || !regenerationInstruction.trim()}
+                onClick={async () => {
+                  const expectedArtifactVersions = Object.fromEntries(discardedBatchEpisodes.map((episode) => [String(episode.number), episode.artifactVersion]));
+                  if (await sendAction({ kind: "regenerate_discarded_episodes", batchId: activeEpisodeBatch.id, instruction: regenerationInstruction.trim(), expectedArtifactVersions })) {
+                    setRegenerationInstruction("");
+                    setRegenerationReviewOpen(false);
+                  }
+                }}
+                className={`${buttonBase} gap-2 bg-indigo-600 text-white`}
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Regenerate E{discardedBatchEpisodes.map((episode) => episode.number).join(", E")}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {publishReviewBatch ? (
+        <div
+          className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="publish-batch-title"
+        >
+          <div className="w-full max-w-lg rounded-xl border border-border bg-background p-5 shadow-2xl">
+            <h3 id="publish-batch-title" className="text-lg font-semibold">
+              Move Episodes {publishReviewBatch.startEpisode}–{publishReviewBatch.endEpisode} to Microdrama Plots?
+            </h3>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              Microdrama Plots becomes the single source of truth for this batch. If any of these episode numbers already exist there, the finalized Plot Lab versions will replace them.
+            </p>
+            <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50/70 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+              Existing Episodes {publishReviewBatch.startEpisode}–{publishReviewBatch.endEpisode} in Microdrama Plots will be overwritten. Other episodes and document content will remain unchanged.
+            </div>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setPublishReviewBatchId(null)} className={`${buttonBase} border border-border bg-background`}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={mutating || isBusy}
+                onClick={async () => {
+                  if (await sendAction({ kind: "publish_episode_batch_to_plots", batchId: publishReviewBatch.id, confirmReplaceExisting: true })) setPublishReviewBatchId(null);
+                }}
+                className={`${buttonBase} bg-indigo-600 text-white`}
+              >
+                Confirm & move
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {remainingGenerationOpen && remainingEpisodeBatch ? (
+        <div
+          className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="remaining-generation-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-border bg-background p-5 shadow-2xl">
+            <h3 id="remaining-generation-title" className="text-lg font-semibold">
+              Generate Episodes {remainingEpisodeBatch.startEpisode}–{remainingEpisodeBatch.endEpisode}?
+            </h3>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              Levi will use the approved full-season arc plan and preserve every existing episode. This starts AI generation now; it is not connected to Writer export.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setRemainingGenerationOpen(false)}
+                className={`${buttonBase} border border-border bg-background`}
+              >
+                Not now
+              </button>
+              <button
+                type="button"
+                disabled={mutating}
+                onClick={async () => {
+                  if (await sendAction({ kind: "generate_remaining_episodes" })) setRemainingGenerationOpen(false);
+                }}
+                className={`${buttonBase} bg-indigo-600 text-white`}
+              >
+                Generate remaining episodes
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {lockedEdit ? (
         <div
           className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-4"
@@ -1927,7 +2193,9 @@ export default function SeasonPlanWorkspace({
               Change locked story decisions?
             </h3>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              The current route will remain in history. Levi must restart from the {draft.pendingDecisionImpact.earliestAffectedStep.replaceAll("_", " ")} checkpoint and regenerate {draft.pendingDecisionImpact.affectedSteps.map((step) => step.replaceAll("_", " ")).join(", ")}.
+              {draft.pendingDecisionImpact.resumeAction === "regenerate_discarded"
+                ? `This instruction may change previously locked story decisions. Only discarded Episodes ${draft.pendingDecisionImpact.targetEpisodeNumbers?.join(", ") ?? ""} will be regenerated after confirmation.`
+                : `The current route will remain in history. Levi must restart from the ${draft.pendingDecisionImpact.earliestAffectedStep.replaceAll("_", " ")} checkpoint and regenerate ${draft.pendingDecisionImpact.affectedSteps.map((step) => step.replaceAll("_", " ")).join(", ")}.`}
             </p>
             <div className="mt-4 rounded-lg border border-border bg-muted/30 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Requested change</p>
@@ -1963,7 +2231,7 @@ export default function SeasonPlanWorkspace({
                 onClick={() => void sendAction({ kind: "confirm_locked_decision_change", impactId: draft.pendingDecisionImpact!.id, confirmSourceRetcon: sourceRetconConfirmed || undefined })}
                 className={`${buttonBase} bg-indigo-600 text-white`}
               >
-                Archive &amp; regenerate
+                {draft.pendingDecisionImpact.resumeAction === "regenerate_discarded" ? "Confirm change & regenerate" : "Archive & regenerate"}
               </button>
             </div>
           </div>
