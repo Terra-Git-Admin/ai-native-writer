@@ -48,6 +48,7 @@ includes(sidebar, 'placeholder={plotLabActive ? "Chat with Levi..." : "What woul
 includes(sidebar, 'disabled={isStreaming || !input.trim()}', "Sending should not depend on character profiles.");
 excludes(sidebar.toLowerCase(), "questionnaire", "The retired questionnaire should not appear in the Assistant UI.");
 excludes(sidebar, 'handleStartJob("next_reference_episode")', "Assistant should not create predefined episodes through the legacy job action.");
+includes(documentPage, 'document.title = documentName ? `${documentName} · AI Writer` : "AI Writer";', "The browser tab should follow the current document title.");
 
 includes(documentPage, "onOpenPredefinedLab={handleOpenPredefinedLab}", "Assistant should use the page-level Predefined Lab handoff.");
 includes(documentPage, "setAiSidebarOpen(false)", "Successful Predefined Lab handoff should close the Assistant.");
