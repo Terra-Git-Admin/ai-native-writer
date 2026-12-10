@@ -86,6 +86,14 @@ const LineageHeading = Heading.extend({
         renderHTML: (attributes) =>
           attributes.anwSpineId ? { "data-anw-spine-id": attributes.anwSpineId } : {},
       },
+      anwSpineRevisionId: {
+        default: null,
+        parseHTML: (element) => element.getAttribute("data-anw-spine-revision-id"),
+        renderHTML: (attributes) =>
+          attributes.anwSpineRevisionId
+            ? { "data-anw-spine-revision-id": attributes.anwSpineRevisionId }
+            : {},
+      },
       anwGenerationRunId: {
         default: null,
         parseHTML: (element) => element.getAttribute("data-anw-generation-run-id"),

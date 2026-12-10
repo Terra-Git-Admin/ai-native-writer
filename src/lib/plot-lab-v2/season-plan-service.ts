@@ -628,6 +628,55 @@ async function captureWriterEpisodeLineage(input: { documentId: string; userId: 
   }
 }
 
+async function captureAcceptedEpisodeLineage(input: { documentId: string; userId: string; sessionId: string; actionId: string; batchId: SeasonEpisodeBatchId; draft: PlotLabSeasonPlanDraft }): Promise<void> {
+  const episodeNumbers = new Set(episodeNumbersForBatch(episodeBatchOrThrow(input.draft, input.batchId)));
+  for (const episode of input.draft.episodes.filter((candidate) => episodeNumbers.has(candidate.number))) {
+    try {
+      const sectionUid = episodeSectionUid(input.sessionId, episode.number);
+      const lineage = db.select({ id: contentLineages.id }).from(contentLineages).where(and(eq(contentLineages.documentId, input.documentId), eq(contentLineages.artifactType, "plot_lab_plot"), eq(contentLineages.sectionUid, sectionUid))).limit(1).get();
+      const parent = lineage ? db.select({ id: contentTextSnapshots.id }).from(contentTextSnapshots).where(eq(contentTextSnapshots.lineageId, lineage.id)).orderBy(desc(contentTextSnapshots.createdAt)).limit(1).get() : undefined;
+      const applicableDirectives = input.draft.writerDirectives.filter((directive) => !directive.targetEpisodes?.length || directive.targetEpisodes.includes(episode.number) || directive.scope !== "target");
+      await captureTextSnapshot({
+        documentId: input.documentId,
+        artifactType: "plot_lab_plot",
+        sourceSurface: "plot_lab",
+        snapshotKind: "final_saved",
+        createdBy: input.userId,
+        textRaw: episode.plot,
+        episodeNumber: episode.number,
+        episodeTitle: episode.title,
+        sectionUid,
+        sourceId: input.actionId,
+        labRunId: `${input.sessionId}:episode:${episode.number}`,
+        labTurnId: input.actionId,
+        parentSnapshotId: parent?.id ?? null,
+        matchConfidence: "high",
+        matchReason: "plot_lab_writer_approved_batch",
+        metadata: {
+          plotLabSessionId: input.sessionId,
+          actionId: input.actionId,
+          messageIds: [],
+          directiveIds: applicableDirectives.map((directive) => directive.id),
+          writerDirectives: applicableDirectives.map(({ id, instruction, sourcePhase, targetEpisodes, targetTransitions, directiveKind, scope, voiceTakeId }) => ({ id, instruction, sourcePhase, targetEpisodes, targetTransitions, directiveKind, scope, voiceTakeId })),
+          voiceTakeIds: applicableDirectives.map((directive) => directive.voiceTakeId).filter(Boolean),
+          artifactVersion: episode.artifactVersion,
+          arcId: episode.arcId,
+          selectedIdeaIds: episode.ideaIds,
+          promptVersion: SEASON_PLAN_PROMPT_VERSION,
+          author: "writer",
+          mutationKind: "writer_approved_episode_batch",
+          finalAcceptance: true,
+          confirmationState: "writer_approved",
+          batchId: input.batchId,
+          episodeReview: input.draft.episodeReviews[String(episode.number)] ?? null,
+        },
+      });
+    } catch (error) {
+      console.warn("Plot Lab accepted-final lineage capture failed", { actionId: input.actionId, episodeNumber: episode.number, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+}
+
 async function bindPromotedPlotsToLineage(input: { documentId: string; userId: string; sessionId: string; actionId: string; draft: PlotLabSeasonPlanDraft; episodeNumbers?: number[] }): Promise<void> {
   try {
     const plots = db.select().from(tabs).where(and(eq(tabs.documentId, input.documentId), eq(tabs.type, "microdrama_plots"))).get();
@@ -1303,6 +1352,9 @@ export async function executeSeasonPlanAction(input: {
   });
   if (writerEditedEpisodes.length && !jobId) {
     await captureWriterEpisodeLineage({ documentId: input.documentId, userId: input.userId, sessionId: session.sessionId, actionId: envelope.actionId, draft, episodes: writerEditedEpisodes });
+  }
+  if (envelope.action.kind === "approve_episode_batch") {
+    await captureAcceptedEpisodeLineage({ documentId: input.documentId, userId: input.userId, sessionId: session.sessionId, actionId: envelope.actionId, batchId: envelope.action.batchId, draft });
   }
   if (promoteMaster || publishBatchId) {
     const episodeNumbers = publishBatchId ? episodeNumbersForBatch(episodeBatchOrThrow(draft, publishBatchId)) : undefined;

@@ -39,6 +39,7 @@ interface ExtractedSection {
   episodeTitle: string;
   sectionUid: string | null;
   spineId: string | null;
+  spineRevisionId: string | null;
   generationRunId: string | null;
   positionIndex: number;
   textRaw: string;
@@ -263,6 +264,7 @@ function extractEpisodeSections(contentJson: string | null): ExtractedSection[] 
         episodeTitle: current.episodeTitle,
         sectionUid: readAttr(current.heading, "anwSectionUid"),
         spineId: readAttr(current.heading, "anwSpineId"),
+        spineRevisionId: readAttr(current.heading, "anwSpineRevisionId"),
         generationRunId: readAttr(current.heading, "anwGenerationRunId"),
         positionIndex: sections.length,
         textRaw,
@@ -683,14 +685,30 @@ export async function createOrReuseGenerationRun(input: {
 }
 
 async function resolveGeneratedLineageByContent(input: TextSnapshotInput, textRaw: string): Promise<TextSnapshotInput> {
+  let resolved = input;
+  if (input.generationRunId && (!input.spineId || !input.spineRevisionId)) {
+    const run = await db
+      .select({ spineId: generationRuns.spineId, spineRevisionId: generationRuns.spineRevisionId })
+      .from(generationRuns)
+      .where(and(eq(generationRuns.id, input.generationRunId), eq(generationRuns.documentId, input.documentId)))
+      .limit(1);
+    if (run[0]) {
+      resolved = {
+        ...input,
+        spineId: input.spineId ?? run[0].spineId ?? null,
+        spineRevisionId: input.spineRevisionId ?? run[0].spineRevisionId ?? null,
+        matchConfidence: input.matchConfidence ?? "high",
+        matchReason: input.matchReason ?? "generation_run_identity",
+      };
+    }
+  }
   if (
-    input.artifactType !== "predefined_episode" ||
-    !["final_saved", "final_export"].includes(input.snapshotKind) ||
-    input.generationRunId ||
-    input.spineId ||
+    resolved.artifactType !== "predefined_episode" ||
+    !["final_saved", "final_export"].includes(resolved.snapshotKind) ||
+    resolved.spineRevisionId ||
     !textRaw.trim()
   ) {
-    return input;
+    return resolved;
   }
 
   const comparableHash = contentHash(normalizeComparableText(textRaw));
@@ -710,8 +728,8 @@ async function resolveGeneratedLineageByContent(input: TextSnapshotInput, textRa
     .from(contentTextSnapshots)
     .where(
       and(
-        eq(contentTextSnapshots.documentId, input.documentId),
-        eq(contentTextSnapshots.artifactType, input.artifactType),
+        eq(contentTextSnapshots.documentId, resolved.documentId),
+        eq(contentTextSnapshots.artifactType, resolved.artifactType),
         eq(contentTextSnapshots.snapshotKind, "first_generation")
       )
     )
@@ -730,17 +748,17 @@ async function resolveGeneratedLineageByContent(input: TextSnapshotInput, textRa
     if (!best || score > best.score) best = { ...row, score };
   }
 
-  if (!best || best.score < 0.92) return input;
+  if (!best || best.score < 0.92) return resolved;
 
   return {
-    ...input,
-    spineId: best.spineId ?? input.spineId ?? null,
-    spineRevisionId: best.spineRevisionId ?? input.spineRevisionId ?? null,
-    generationRunId: best.generationRunId ?? input.generationRunId ?? null,
+    ...resolved,
+    spineId: best.spineId ?? resolved.spineId ?? null,
+    spineRevisionId: best.spineRevisionId ?? resolved.spineRevisionId ?? null,
+    generationRunId: best.generationRunId ?? resolved.generationRunId ?? null,
     matchConfidence: "high",
     matchReason: `content_similarity:${best.score.toFixed(3)}:first_generation:${best.id}`,
     metadata: {
-      ...(input.metadata ?? {}),
+      ...(resolved.metadata ?? {}),
       lineageContentMatch: {
         firstGenerationSnapshotId: best.id,
         firstGenerationLineageId: best.lineageId,
@@ -836,6 +854,23 @@ export async function captureTextSnapshot(input: TextSnapshotInput): Promise<Cap
 
   const sameExport = resolvedInput.snapshotKind !== "final_export" || !resolvedInput.sourceId || latest[0]?.sourceId === resolvedInput.sourceId;
   if (latest[0]?.textHash === hash && sameExport) {
+    const enrichedSpineId = latest[0].spineId ?? effectiveSpineId;
+    const enrichedSpineRevisionId = latest[0].spineRevisionId ?? resolvedInput.spineRevisionId ?? null;
+    const enrichedGenerationRunId = latest[0].generationRunId ?? effectiveGenerationRunId;
+    if (
+      enrichedSpineId !== latest[0].spineId ||
+      enrichedSpineRevisionId !== latest[0].spineRevisionId ||
+      enrichedGenerationRunId !== latest[0].generationRunId
+    ) {
+      await db
+        .update(contentTextSnapshots)
+        .set({
+          spineId: enrichedSpineId,
+          spineRevisionId: enrichedSpineRevisionId,
+          generationRunId: enrichedGenerationRunId,
+        })
+        .where(eq(contentTextSnapshots.id, latest[0].id));
+    }
     return {
       lineageId,
       snapshotId: latest[0].id,
@@ -844,9 +879,9 @@ export async function captureTextSnapshot(input: TextSnapshotInput): Promise<Cap
       textHash: hash,
       textLength: textRaw.length,
       sectionUid: latest[0].sectionUid ?? effectiveSectionUid,
-      spineId: latest[0].spineId ?? effectiveSpineId,
-      spineRevisionId: latest[0].spineRevisionId ?? resolvedInput.spineRevisionId ?? null,
-      generationRunId: latest[0].generationRunId ?? effectiveGenerationRunId,
+      spineId: enrichedSpineId,
+      spineRevisionId: enrichedSpineRevisionId,
+      generationRunId: enrichedGenerationRunId,
     };
   }
 
@@ -947,6 +982,7 @@ export async function capturePredefinedTiptapSnapshots(input: {
       episodeTitle: episode.episodeTitle,
       sectionUid: episode.sectionUid,
       spineId: episode.spineId,
+      spineRevisionId: episode.spineRevisionId,
       generationRunId: episode.generationRunId,
       positionIndex: episode.positionIndex,
       matchConfidence: episode.generationRunId || episode.spineId || episode.sectionUid ? "high" : "medium",

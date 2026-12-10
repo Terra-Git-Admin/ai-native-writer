@@ -644,6 +644,7 @@ function appendDraftToTiptap(input: {
   draft: string;
   sectionUid: string;
   spineId: string | null;
+  spineRevisionId: string | null;
   generationRunId: string;
 }): string {
   let doc: { type: "doc"; content: Array<Record<string, unknown>> };
@@ -664,6 +665,7 @@ function appendDraftToTiptap(input: {
       level: 3,
       anwSectionUid: input.sectionUid,
       anwSpineId: input.spineId,
+      anwSpineRevisionId: input.spineRevisionId,
       anwGenerationRunId: input.generationRunId,
     },
     content: [{ type: "text", text: input.title }],
@@ -854,6 +856,7 @@ async function saveItem(run: BulkRun, item: BulkItem): Promise<"saved" | "skippe
     draft,
     sectionUid,
     spineId: generated.spineId,
+    spineRevisionId: generated.spineRevisionId,
     generationRunId: generated.generationRunId,
   });
   const now = new Date(Math.floor(Date.now() / 1000) * 1000);
@@ -1305,6 +1308,7 @@ export async function approvePredefinedBulkRun(documentId: string, runId: string
       draft: item.draftOutput ?? "",
       sectionUid,
       spineId: null,
+      spineRevisionId: null,
       generationRunId: item.generationRunId ?? "",
     });
   }
