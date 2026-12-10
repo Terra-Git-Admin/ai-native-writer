@@ -1714,17 +1714,27 @@ export default function SeasonPlanWorkspace({
     selectedIdeas.length <= MAX_SELECTED_STORY_BEATS;
   const decision =
     draft.status === "recoverable_error" ? (
-      <div className="flex flex-wrap items-center gap-3">
-        <p className="min-w-48 flex-1 text-sm text-red-700 dark:text-red-300">
+      <div className="flex flex-wrap items-center gap-3" role="alert">
+        <p className="min-w-48 flex-1 text-sm text-amber-800 dark:text-amber-200">
           {draft.failure?.message}
         </p>
+        {draft.failedStage === "season_arc_planning" ? (
+          <button
+            type="button"
+            disabled={mutating || readOnly}
+            onClick={() => void sendAction({ kind: "continue_with_approved_spine" })}
+            className={`${buttonBase} bg-indigo-600 text-white`}
+          >
+            Continue with approved spine
+          </button>
+        ) : null}
         <button
           type="button"
           disabled={mutating || readOnly}
           onClick={() => void sendAction({ kind: "retry_season_stage" })}
           className={`${buttonBase} border border-border bg-background`}
         >
-          Retry this phase
+          {draft.failedStage === "season_arc_planning" ? "Retry detailed plan" : "Retry this phase"}
         </button>
       </div>
     ) : proposal ? (
@@ -1880,7 +1890,7 @@ export default function SeasonPlanWorkspace({
             {phaseContract.decision}
           </p>
           {draft.warnings.length && !isBusy ? (
-            <details className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/60 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/20">
+            <details className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/60 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/20" role="status">
               <summary className="cursor-pointer font-semibold text-amber-800 dark:text-amber-200">
                 Draft kept · {draft.warnings.length} review note
                 {draft.warnings.length === 1 ? "" : "s"}

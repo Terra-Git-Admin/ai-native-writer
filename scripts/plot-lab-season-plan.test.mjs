@@ -24,6 +24,10 @@ execFileSync(process.execPath, [
   fileURLToPath(new URL("../node_modules/tsx/dist/cli.mjs", import.meta.url)),
   fileURLToPath(new URL("./plot-lab-arc-normalization.test.ts", import.meta.url)),
 ], { stdio: "inherit" });
+execFileSync(process.execPath, [
+  fileURLToPath(new URL("../node_modules/tsx/dist/cli.mjs", import.meta.url)),
+  fileURLToPath(new URL("./plot-lab-arc-recovery.test.ts", import.meta.url)),
+], { stdio: "inherit" });
 const [
   ai,
   seasonContracts,
@@ -136,6 +140,7 @@ assert.equal(isSeasonPlanAction({ kind: "regenerate_discarded_episodes" }), true
 assert.equal(isSeasonPlanAction({ kind: "approve_episode_batch" }), true);
 assert.equal(isSeasonPlanAction({ kind: "publish_episode_batch_to_plots" }), true);
 assert.equal(isSeasonPlanAction({ kind: "generate_remaining_episodes" }), true);
+assert.equal(isSeasonPlanAction({ kind: "continue_with_approved_spine" }), true);
 assert.equal(isSeasonPlanAction({ kind: "submit_phase_feedback" }), true);
 assert.equal(isSeasonPlanAction({ kind: "confirm_locked_decision_change" }), true);
 assert.equal(isSeasonPlanAction({ kind: "cancel_locked_decision_change" }), true);

@@ -343,20 +343,22 @@ function withActivationRecommendation(idea: SeasonStoryIdea): SeasonStoryIdea {
   return { ...idea, activationWindow: idea.recommendedActivationWindow };
 }
 
-export function validateSeasonIdeaPortfolio(ideas: SeasonStoryIdea[], storyState: SeasonStoryState): void {
-  if (ideas.length !== 8) throw new Error("Levi must return exactly eight Story beats.");
+export function validateSeasonIdeaPortfolio(ideas: SeasonStoryIdea[], storyState: SeasonStoryState): string[] {
+  const warnings: string[] = [];
+  if (ideas.length !== 8) warnings.push(`Levi returned ${ideas.length} Story beats instead of eight; the usable beats were preserved for writer review.`);
   const distinctTypes = new Set(ideas.map((idea) => idea.beatType));
-  if (distinctTypes.size < 5) throw new Error("Story beats need at least five distinct dramatic types.");
-  if (!storyState.romanceLed) return;
+  if (distinctTypes.size < 5) warnings.push("The Story beats cover fewer than five dramatic types; the writer can adjust the mix before generation.");
+  if (!storyState.romanceLed) return warnings;
   const romanceIdeas = ideas.filter((idea) => idea.beatType === "romance");
-  if (romanceIdeas.length !== 3) throw new Error("A romance-led story needs exactly three distinct Romance beats.");
+  if (romanceIdeas.length !== 3) warnings.push(`This romance-led story has ${romanceIdeas.length} Romance beats instead of the recommended three.`);
   const pair = storyState.primaryRomanceCharacters.map((name) => name.trim().toLocaleLowerCase()).filter(Boolean);
   if (pair.length !== 2 || romanceIdeas.some((idea) => !pair.every((name) => idea.characters.some((character) => character.trim().toLocaleLowerCase() === name)))) {
-    throw new Error("Every Romance beat must center the canonical primary romance pair.");
+    warnings.push("At least one Romance beat does not center the canonical primary romance pair; review it before keeping the beat.");
   }
   if (new Set(ideas.filter((idea) => idea.beatType !== "romance").map((idea) => idea.beatType)).size < 4) {
-    throw new Error("The five non-romance beats must span at least four dramatic types.");
+    warnings.push("The non-romance Story beats have limited dramatic variety; the writer can replace or edit them before generation.");
   }
+  return warnings;
 }
 
 function recommendedShortlist(ideas: SeasonStoryIdea[], requestedIds: string[], romanceLed: boolean): string[] {
@@ -384,7 +386,7 @@ export async function generateSeasonIdeaPortfolio(input: {
   spine: SeasonSpineMovement[];
   guidance: string;
   model: SeasonPlanGemini;
-}): Promise<{ pages: SeasonIdeaPage[]; recommendedIdeaIds: string[] }> {
+}): Promise<{ pages: SeasonIdeaPage[]; recommendedIdeaIds: string[]; warnings: string[] }> {
   const result = await call<{ pages: Array<{ id: string; title: string; lens: SeasonIdeaLens; ideas: SeasonStoryIdea[] }>; recommendedIdeaIds: string[] }>(
     input.model.model,
     SEASON_IDEA_PORTFOLIO_PROMPT,
@@ -410,7 +412,7 @@ export async function generateSeasonIdeaPortfolio(input: {
     }),
   }));
   const allIdeas = pages.flatMap((page) => page.ideas);
-  validateSeasonIdeaPortfolio(allIdeas, input.storyState);
+  const warnings = validateSeasonIdeaPortfolio(allIdeas, input.storyState);
   const validIds = new Set(pages.flatMap((page) => page.ideas.map((idea) => idea.id)));
   const requestedRecommendedIds = [...new Set(result.recommendedIdeaIds.map((id) => rawToStable.get(id) ?? id).filter((id) => validIds.has(id)))];
   const fallback = [...allIdeas].sort((a, b) => {
@@ -418,7 +420,7 @@ export async function generateSeasonIdeaPortfolio(input: {
     return reach(b) - reach(a) || b.characterAnchorUses.length - a.characterAnchorUses.length;
   });
   const recommendedIdeaIds = recommendedShortlist(fallback, requestedRecommendedIds, input.storyState.romanceLed);
-  return { pages, recommendedIdeaIds };
+  return { pages, recommendedIdeaIds, warnings };
 }
 
 export async function generateSeasonIdeas(input: {

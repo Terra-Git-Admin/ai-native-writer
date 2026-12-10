@@ -20,6 +20,7 @@ import {
   lockSeasonPhaseDecisions,
   seasonStepForPhase,
   selectedStoryBeatIds,
+  syncSeasonEpisodeWorkflow,
   upsertSeasonCheckpoint,
   type PlotLabSeasonPlanAction,
   type PlotLabSeasonPlanDraft,
@@ -44,6 +45,7 @@ import {
   upsertManagedSection,
 } from "@/lib/plot-lab-v2/season-plan-managed-content";
 import { SEASON_PLAN_PROMPT_VERSION } from "@/lib/plot-lab-v2/season-plan-prompts";
+import { buildRecoveredArcPlan } from "@/lib/plot-lab-v2/season-plan-recovery";
 
 type Database = BetterSQLite3Database<typeof schema>;
 
@@ -415,6 +417,7 @@ function jobMode(action: PlotLabSeasonPlanAction, failedStage?: string): "spine"
   if (action.kind === "preview_spine_revision") return "spine_revision";
   if (action.kind === "build_story_arcs") return "arcs";
   if (action.kind === "approve_story_arcs") return "episodes";
+  if (action.kind === "continue_with_approved_spine") return "episodes";
   if (action.kind === "retry_missing_episodes") return "episodes";
   if (action.kind === "regenerate_discarded_episodes" || action.kind === "generate_remaining_episodes") return "episodes";
   if (action.kind === "apply_season_revision") return "revision";
@@ -963,6 +966,34 @@ export async function executeSeasonPlanAction(input: {
     const pageIndex = draft.ideaPages.findIndex((page) => page.lens === "writer");
     const ideaPages = pageIndex >= 0 ? draft.ideaPages.map((page, index) => index === pageIndex ? { ...page, ideas: [...page.ideas, idea] } : page) : [...draft.ideaPages, { id: "writer-ideas", title: "My ideas", lens: "writer" as const, ideas: [idea], generatedAt: now.toISOString() }];
     draft = { ...draft, ideas: [...draft.ideas, idea], ideaPages, updatedAt: now.toISOString() };
+  } else if (envelope.action.kind === "continue_with_approved_spine") {
+    if (draft.failedStage !== "season_arc_planning" || !draft.storyState || !draft.spine.length) {
+      throw new SeasonPlanServiceError("INVALID_ACTION", "There is no failed major-arc step to recover.");
+    }
+    const recovered = buildRecoveredArcPlan({
+      storyState: draft.storyState,
+      spine: draft.spine,
+      ideas: draft.ideas,
+      selectedIdeaIds: selectedStoryBeatIds(draft),
+      nextEpisode: Math.max(2, (currentSource.latestPlottedEpisode ?? 1) + 1),
+    });
+    draft = syncSeasonEpisodeWorkflow({
+      ...draft,
+      arcs: recovered.arcs,
+      threadPlan: recovered.threadPlan,
+      characterThreads: recovered.characterThreads,
+      monetizationPlan: recovered.monetizationPlan,
+      seasonPromise: recovered.seasonPromise,
+      startEpisode: Math.max(2, (currentSource.latestPlottedEpisode ?? 1) + 1),
+      endingEpisode: recovered.endingEpisode,
+      recommendedEndingEpisode: recovered.endingEpisode,
+      warnings: [...new Set([...draft.warnings.filter((warning) => !warning.includes("complete major-arc map")), ...recovered.warnings])],
+      failure: undefined,
+      failedStage: undefined,
+      activePhase: "episode_plan",
+      updatedAt: now.toISOString(),
+    });
+    draft = lockSeasonPhaseDecisions(draft, "enriched_spine", now.toISOString());
   } else if (envelope.action.kind === "approve_story_arcs") {
     const proposal = latestPhaseVersion(draft, "enriched_spine", "proposal");
     if (proposal) draft = approvePhaseVersion(draft, "enriched_spine", proposal.id);

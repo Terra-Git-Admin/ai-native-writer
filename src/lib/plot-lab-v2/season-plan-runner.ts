@@ -11,6 +11,7 @@ import {
 } from "@/lib/plot-lab-v2/season-plan-ai";
 import { SEASON_PLAN_PROMPT_VERSION } from "@/lib/plot-lab-v2/season-plan-prompts";
 import type { SeasonPlanSourcePacket } from "@/lib/plot-lab-v2/season-plan-source";
+import { buildRecoveredArcPlan } from "@/lib/plot-lab-v2/season-plan-recovery";
 
 type JobMode = "spine" | "spine_revision" | "ideas" | "arcs" | "episodes" | "full" | "revision" | "additional_page" | "variant";
 interface JobInput { mode: JobMode; startAt?: SeasonPlanStep; source: SeasonPlanSourcePacket; draft: PlotLabSeasonPlanDraft; actionId: string; instruction?: string; voiceTakeId?: string; targetIdeaId?: string; targetEpisodeNumbers?: number[]; batchId?: SeasonEpisodeBatchId; target?: { artifactType: string; artifactId: string; artifactVersion: number } }
@@ -381,7 +382,7 @@ async function run(jobId: string): Promise<void> {
         ideas = ideas.map((idea) => ({ ...idea, preference: chosen.has(idea.id) ? "up" : "neutral", selected: chosen.has(idea.id) }));
         for (const page of ideaPages) page.ideas = page.ideas.map((idea) => ideas.find((item) => item.id === idea.id)!);
       }
-      draft = { ...draft, ideaPages, ideas, status: input.mode === "ideas" ? "ideas_ready" : "generating_arcs" };
+      draft = { ...draft, ideaPages, ideas, warnings: [...new Set([...draft.warnings, ...portfolio.warnings])], status: input.mode === "ideas" ? "ideas_ready" : "generating_arcs" };
       if (input.mode === "full") {
         draft = lockSeasonPhaseDecisions(draft, "story_beats");
         draft = upsertSeasonCheckpoint(draft, "episode_plan");
@@ -411,7 +412,21 @@ async function run(jobId: string): Promise<void> {
     if (input.mode === "arcs" || input.mode === "full") {
       stage = "season_arc_planning"; setStage(jobId, stage, "generating_arcs");
       const selectedIdeaIds = draft.ideas.filter((idea) => idea.preference === "up").map((idea) => idea.id);
-      const planned = await traced(jobId, stage, model.modelId, { selectedIdeaIds, spine: draft.spine, guidance: writerGuidance, directiveIds: draft.writerDirectives.map((directive) => directive.id), target: input.target }, () => planSeasonArcs({ source: input.source, storyState: draft.storyState!, spine: draft.spine, ideas: draft.ideas, selectedIdeaIds, guidance: writerGuidance, writerDirectives: draft.writerDirectives, model }));
+      let planned: Awaited<ReturnType<typeof planSeasonArcs>>;
+      try {
+        planned = await traced(jobId, stage, model.modelId, { selectedIdeaIds, spine: draft.spine, guidance: writerGuidance, directiveIds: draft.writerDirectives.map((directive) => directive.id), target: input.target }, () => planSeasonArcs({ source: input.source, storyState: draft.storyState!, spine: draft.spine, ideas: draft.ideas, selectedIdeaIds, guidance: writerGuidance, writerDirectives: draft.writerDirectives, model }));
+      } catch (error) {
+        const info = errorInfo(error);
+        if (info.code === "PROVIDER_CONFIGURATION" || info.code === "PROVIDER_TRANSIENT") throw error;
+        const recovered = buildRecoveredArcPlan({
+          storyState: draft.storyState!,
+          spine: draft.spine,
+          ideas: draft.ideas,
+          selectedIdeaIds,
+          nextEpisode: Math.max(2, (input.source.latestPlottedEpisode ?? 1) + 1),
+        });
+        planned = { result: recovered, warnings: recovered.warnings };
+      }
       const result = planned.result; const firstPlanned = result.arcs.find((arc) => arc.status !== "completed");
       const firstEpisodeToWrite = firstPlanned?.status === "current" ? (input.source.latestPlottedEpisode ?? 1) + 1 : firstPlanned?.startEpisode;
       draft = syncSeasonEpisodeWorkflow({ ...draft, arcs: result.arcs, threadPlan: result.threadPlan, characterThreads: result.characterThreads, monetizationPlan: result.monetizationPlan, seasonPromise: result.seasonPromise, startEpisode: firstEpisodeToWrite, endingEpisode: result.endingEpisode, recommendedEndingEpisode: result.endingEpisode, endingExtensionRationale: result.endingExtensionRationale || undefined, warnings: [...new Set([...draft.warnings, ...planned.warnings])], status: "generating_episodes" });
