@@ -413,6 +413,10 @@ export default function TabRail({
   // the live stream from the editor so the outline updates as the writer
   // types. For other tabs, fall back to parsing the last-fetched content.
   const headingsForTab = (tab: TabRow): OutlineHeading[] => {
+    // AI Studio is a standalone workspace, not a document editor. Never let
+    // the shared active-editor heading stream make it look like it owns the
+    // previously selected document tab's outline.
+    if (tab.type === "ai_studio") return [];
     if (tab.id === activeTabId && activeTabHeadings) {
       const raw: OutlineHeading[] = activeTabHeadings.map((h, i) => ({
         text: h.text,
