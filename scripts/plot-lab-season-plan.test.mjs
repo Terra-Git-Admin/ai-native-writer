@@ -28,6 +28,10 @@ execFileSync(process.execPath, [
   fileURLToPath(new URL("../node_modules/tsx/dist/cli.mjs", import.meta.url)),
   fileURLToPath(new URL("./plot-lab-arc-recovery.test.ts", import.meta.url)),
 ], { stdio: "inherit" });
+execFileSync(process.execPath, [
+  fileURLToPath(new URL("../node_modules/tsx/dist/cli.mjs", import.meta.url)),
+  fileURLToPath(new URL("./plot-lab-managed-content.test.ts", import.meta.url)),
+], { stdio: "inherit" });
 const [
   ai,
   seasonContracts,
