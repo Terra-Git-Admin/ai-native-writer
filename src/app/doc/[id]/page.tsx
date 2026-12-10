@@ -1249,22 +1249,24 @@ export default function DocumentPage() {
               </div>
             </details>
           )}
-          {doc.isOwner && predefinedBulkRun && (bulkRunActive || predefinedBulkRun.status === "completed") && (
+          {doc.isOwner && predefinedBulkRun && (bulkRunActive || predefinedBulkRun.status === "completed" || predefinedBulkRun.status === "approved") && (
             <button
               type="button"
               onClick={() => void handleOpenPredefinedLab()}
               className={`inline-flex min-h-9 items-center rounded-full border px-3 text-xs font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                 predefinedBulkRun.status === "paused"
                   ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
-                  : predefinedBulkRun.status === "completed"
+                  : predefinedBulkRun.status === "completed" || predefinedBulkRun.status === "approved"
                     ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"
                     : "border-cyan-200 bg-cyan-50 text-cyan-800 hover:bg-cyan-100 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-200"
               }`}
             >
               {predefinedBulkRun.status === "paused"
                 ? `Bulk paused · Ep ${predefinedBulkRun.currentEpisode ?? "—"}`
-                : predefinedBulkRun.status === "completed"
-                  ? `${predefinedBulkRun.completedItems} episodes saved`
+                : predefinedBulkRun.status === "approved"
+                  ? `${predefinedBulkRun.completedItems} episodes moved`
+                  : predefinedBulkRun.status === "completed"
+                    ? `${predefinedBulkRun.completedItems} episodes ${predefinedBulkRun.workflowVersion >= 2 ? "staged" : "saved"}`
                   : `Bulk ${predefinedBulkRun.completedItems + predefinedBulkRun.skippedItems}/${predefinedBulkRun.totalItems}`}
             </button>
           )}
