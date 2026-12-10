@@ -285,6 +285,7 @@ export const aiChatHistory = sqliteTable("ai_chat_history", {
   entryType: text("entry_type").notNull(), // "mode-change" | "message"
   role: text("role"), // "user" | "assistant" (null for mode-change)
   content: text("content"), // message text (null for mode-change)
+  metadata: text("metadata"), // optional JSON metadata such as AI Studio context receipts
   mode: text("mode").notNull(), // "edit" | "draft" | "feedback"
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()
