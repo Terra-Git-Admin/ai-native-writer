@@ -15,6 +15,11 @@ type TiptapDoc = {
 
 const START_PREFIX = "LEVI_ROUTE:";
 const END_PREFIX = "LEVI_ROUTE_END:";
+const PLOT_LAB_MANAGED_UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?:candidate|episode:\d+)$/i;
+
+function isPlotLabManagedUid(value: unknown): value is string {
+  return typeof value === "string" && PLOT_LAB_MANAGED_UID.test(value);
+}
 
 function parseDocument(content: string | null): TiptapDoc {
   if (!content) return { type: "doc", content: [] };
@@ -110,7 +115,7 @@ export function stripAllManagedSections(content: string | null): string {
   let skipping = false;
   for (const node of document.content ?? []) {
     const text = nodeText(node);
-    if (node.attrs?.anwSectionUid) {
+    if (isPlotLabManagedUid(node.attrs?.anwSectionUid)) {
       skipping = true;
       continue;
     }
