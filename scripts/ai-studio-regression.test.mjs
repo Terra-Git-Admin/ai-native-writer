@@ -17,6 +17,7 @@ includes(canonicalTabs, 'type: "ai_studio"', "AI Studio must be a canonical docu
 includes(documentPage, 'activeTab?.type === "ai_studio"', "The document page must render Studio in the tab canvas.");
 includes(documentPage, "<AIStudioWorkspace", "The Studio workspace must be wired into the document page.");
 assert.ok(!tabRail.includes("Add full tab to AI Studio context"), "The document rail must not expose unexplained Studio shortcuts.");
+includes(tabRail, 'if (tab.type === "ai_studio") return [];', "AI Studio must remain a standalone rail tab without document-heading children.");
 includes(studio, 'label: "Default writer"', "Studio must present one generic default writer for the MVP.");
 assert.ok(!studio.includes("STORY_THREAD_PROMPTS"), "Agent-specific Story Threads requests must remain hidden in the default-writer MVP.");
 assert.ok(!studio.includes('id: "research_agent"'), "Unavailable agents must remain hidden in the MVP.");
