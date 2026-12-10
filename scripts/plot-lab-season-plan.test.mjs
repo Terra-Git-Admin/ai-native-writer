@@ -229,6 +229,19 @@ assert.match(ai, /outgoingHandoffType/);
 assert.match(ai, /paywallImage/);
 assert.match(ai, /episode7Trigger/);
 assert.match(ai, /validateSeasonIdeaPortfolio/);
+assert.match(ai, /plot_lab_story_spine_and_beats/);
+assert.match(ai, /required: \["storyState", "spine", "pages", "recommendedIdeaIds"\]/);
+assert.match(ai, /normalizeIdeaPortfolio\(\{ pages: mapped\.pages/);
+assert.match(ai, /characterAnchorUses: \[\]/);
+assert.match(ai, /storyState: beatCreativeContext\(input\.storyState\)/);
+assert.match(ai, /nonBindingProvisionalSpine: input\.spine/);
+assert.doesNotMatch(ai, /const touched = new Set\(Object\.values\(spineJourney\)/);
+assert.doesNotMatch(ai, /SEASON_IDEA_PORTFOLIO_PROMPT,[\s\S]{0,500}source: formatSeasonPlanSource/);
+assert.match(ai, /latestAcceptedEpisode: input\.source\.latestAcceptedEpisode/);
+assert.match(ai, /approvedOpeningBrief: input\.openingBrief/);
+assert.match(ai, /plot: \{ type: "string", maxLength: 900 \}/);
+assert.match(ai, /behavioralRules/);
+assert.match(ai, /eventOnsetEpisode: result\.monetizationPlan\.targetEpisode/);
 assert.match(ai, /normalizeBeatActivationSchedule/);
 assert.match(ai, /premature setup was moved or removed without discarding the arc plan/);
 assert.doesNotMatch(ai, /A character thread linked to \$\{ideaId\} appears before its post-monetization activation/);
@@ -237,6 +250,10 @@ assert.match(ai, /movements\.length < 1 \|\| movements\.length > 2/);
 
 assert.match(runner, /generateSeasonIdeaPortfolio/);
 assert.match(runner, /season_idea_portfolio/);
+assert.match(runner, /ideaPages, ideas, sourceReceipt/);
+assert.match(runner, /status: input\.mode === "spine" \? "spine_ready" : "generating_arcs"/);
+assert.match(runner, /openingBrief: input\.draft\.openingBrief/);
+assert.match(runner, /openingBrief: draft\.openingBrief/);
 assert.doesNotMatch(runner, /season_idea_curation/);
 assert.match(runner, /firstWritableEpisode/);
 assert.match(runner, /completeProvisionalSpine|spine:\s*draft\.spine/);
@@ -258,12 +275,18 @@ assert.match(runner, /voiceTakeId/);
 assert.match(runner, /startAt\?: SeasonPlanStep/);
 assert.match(runner, /upsertSeasonCheckpoint/);
 assert.match(runner, /lockSeasonPhaseDecisions/);
+assert.match(service, /const hasPreGeneratedBeats = draft\.ideas\.length > 0 && draft\.ideaPages\.length > 0/);
+assert.match(service, /if \(hasPreGeneratedBeats\) mode = null/);
+assert.match(service, /openingBrief: approveOpeningBrief\(draft, currentSource, now\)/);
+assert.match(service, /contentHash: createHash\("sha256"\)/);
+assert.match(service, /if \(invalidatesOpeningBrief && draft\.openingBrief\) draft = \{ \.\.\.draft, openingBrief: undefined \}/);
+assert.match(seasonContracts, /openingBrief: step === "episode_plan" \? draft\.openingBrief : undefined/);
 assert.match(runner, /assertNoSupersededEntityLeak/);
 assert.match(seasonContracts, /item\.supersededBy === "writer-confirmed-change"/);
 assert.match(seasonContracts, /Superseded character .* still appears in regenerated story artifacts/);
 assert.match(
   runner,
-  /generateSeasonIdeaPortfolio\(\{\s*source: input\.source,\s*storyState,\s*spine: draft\.spine,\s*guidance: writerGuidance,\s*model,?\s*\}\)/,
+  /generateSeasonIdeaPortfolio\(\{\s*storyState,\s*spine: draft\.spine,\s*guidance: writerGuidance,\s*model,?\s*\}\)/,
 );
 assert.match(
   runner,
@@ -352,7 +375,7 @@ for (const label of [
   "Generate remaining episodes",
   "Move Episodes",
   "Approve spine & explore Story beats",
-  "Approve beats & generate episodes",
+  "Lock E1–8 brief & plan episodes",
   "Generate 4 beats",
   "New beats ready",
   "Four Story beats are already selected",
@@ -379,6 +402,7 @@ assert.doesNotMatch(workspace, /Save as candidate route/);
 assert.doesNotMatch(workspace, /Expand all|Collapse all|Review regeneration/);
 assert.doesNotMatch(workspace, /Series promise|Monetization turn/);
 assert.match(workspace, /kind: "begin_season_plan"/);
+assert.match(workspace, /draft\?\.status !== "recoverable_error"/);
 assert.match(workspace, /feedbackOpen/);
 assert.equal(
   (workspace.match(/<LoadingPhase/g) ?? []).length,
@@ -390,8 +414,12 @@ assert.match(workspace, /Change locked story material\?/);
 assert.match(workspace, /Change locked story decisions\?/);
 assert.match(workspace, /Archive & regenerate/);
 assert.match(workspace, /aria-pressed=\{reviewStatus === "kept"\}/);
-assert.match(workspace, /alwaysShowContent/);
-assert.match(workspace, /collapsible=\{false\}/);
+assert.doesNotMatch(workspace, /alwaysShowContent/);
+assert.doesNotMatch(workspace, /collapsible=\{false\}/);
+assert.match(workspace, /Opening lock · E1–8/);
+assert.match(workspace, /Lock E1–8 brief & plan episodes/);
+assert.match(workspace, /subtitle=\{episode\.openingResponse \|\| episode\.changedState\}/);
+assert.match(workspace, /Full summary:/);
 assert.match(workspace, /sticky bottom-0/);
 assert.match(workspace, /border-amber-500/);
 assert.match(workspace, /Regenerated · review again/);
@@ -437,16 +465,27 @@ assert.match(plotLabWorkspace, /Generated proposal/);
 assert.match(plotLabWorkspace, /Available checkpoints/);
 assert.match(plotLabWorkspace, /restart_season_from_checkpoint/);
 assert.match(plotLabWorkspace, /Restart from scratch/);
-assert.match(plotLabWorkspace, /Microdrama Plots will be cleared/);
+assert.match(plotLabWorkspace, /Writer-owned episodes stay in Microdrama Plots/);
 assert.match(repository, /tx\.insert\(documentVersions\)/);
 assert.match(repository, /eq\(tabs\.type, "microdrama_plots"\)/);
-assert.match(repository, /JSON\.stringify\(\{ type: "doc", content: \[\] \}\)/);
+assert.match(repository, /stripAllManagedSections\(microdramaPlots\.content\)/);
+assert.doesNotMatch(repository, /JSON\.stringify\(\{ type: "doc", content: \[\] \}\)/);
 assert.match(plotLabWorkspace, /lastActionErrorCode/);
 assert.match(plotLabWorkspace, /SOURCE_CONFLICT/);
 assert.match(plotLabWorkspace, /Choose Restart from scratch to use the latest document content/);
 
 assert.doesNotMatch(prompts, /must fully close the romance, main plot, and every selected story thread/i);
-assert.match(prompts, /v5\.4/);
+assert.match(prompts, /v5\.8/);
+assert.match(prompts, /title of no more than six words and one concrete causal promise of no more than 18 words/i);
+assert.match(ai, /promise: \{ type: "string" as const, maxLength: 140 \}/);
+assert.match(prompts, /Episode 1 establishes the starting state[\s\S]*not a list of ingredients/i);
+assert.match(prompts, /A beat needs no Episode 1 reference, keyword, prop, setup, or anchor/i);
+assert.match(prompts, /Create an actual new causal idea compatible with the spine/i);
+assert.match(prompts, /Use writer feedback as creative intent, not wording to echo/i);
+assert.match(prompts, /character acts [\\"]*flirtatiously/i);
+assert.match(prompts, /Do not justify compliance with phrases such as [\\"]*but not romantically/i);
+assert.match(prompts, /Generate them in the same response only to save time/i);
+assert.match(prompts, /Return characterAnchorUses=\[\]/i);
 assert.match(prompts, /later confirmed correction supersedes an earlier incompatible instruction/i);
 assert.match(prompts, /global entity replacement/i);
 assert.match(prompts, /update the opposition state, open promises, role capabilities, character anchors/i);
@@ -460,10 +499,13 @@ assert.match(
   prompts,
   /Autobuild uses three complementary Story beats; guided mode allows three or four/i,
 );
-assert.match(prompts, /must attach causally|spine creates the conditions/i);
+assert.doesNotMatch(prompts, /Every beat must connect at least two causally related spine movements/i);
+assert.match(prompts, /current central route, not the creative boundary for Story beats/i);
+assert.match(prompts, /Do not derive them from the spine, limit them to events already visible there, or use Episode 1 as an idea gate/i);
+assert.match(prompts, /empty arrays are valid when integration should be decided later/i);
 assert.match(prompts, /TARGET-EPISODE BACKPLANNING/);
 assert.match(prompts, /Every episode ends on an earned cliffhanger/);
-assert.match(prompts, /first playable movement must enact openingResponse/);
+assert.match(prompts, /first playable movement must visibly answer, evade, continue, or consequentially refuse/);
 assert.match(prompts, /strongest conversion cliffhanger/);
 assert.match(prompts, /plan the monetization turn backward/i);
 assert.match(prompts, /opening through the monetization episode as one setup runway/i);
@@ -471,8 +513,23 @@ assert.match(prompts, /pulls? (?:the )?characters closer|pull_closer/i);
 assert.match(prompts, /push(?:es)? them apart|push_apart/i);
 assert.match(prompts, /advances? the plot|advance_plot/i);
 assert.match(prompts, /Do not invent a replacement trait/i);
-assert.match(prompts, /approximately 120-200 words/i);
-assert.match(prompts, /exactly one or two dramaticMovements/i);
+assert.doesNotMatch(prompts, /approximately 120-200 words/i);
+assert.doesNotMatch(prompts, /exactly one or two dramaticMovements/i);
+assert.match(prompts, /Use one dramaticMovement by default/i);
+assert.match(prompts, /no more than 100 words, with no minimum/i);
+assert.match(prompts, /headline event normally begins in the target episode/i);
+assert.match(prompts, /may not begin the same physical attack/i);
+assert.match(prompts, /latestAcceptedEpisode as the binding handoff/i);
+assert.match(prompts, /Obey compactCanon\.behavioralRules/i);
+assert.match(prompts, /Do not recycle a distinctive Episode 1 prop/i);
+assert.match(prompts, /Kamo in Nurse or memory loss in Prince may be introduced after the pilot/i);
+assert.match(prompts, /Do not limit Story beats to material already named in Episode 1/i);
+assert.match(prompts, /Interpret feedback as a requested change to causality/i);
+assert.match(prompts, /Never introduce the motive in a later episode after the action it caused/i);
+assert.match(prompts, /name the concrete objective or threatened consequence.*before naming access or opportunity/i);
+assert.match(prompts, /cause -> motivation -> access -> opportunity -> action -> reaction -> consequence/i);
+assert.match(prompts, /replace ornamental description, repeated setup, and low-value logistics with missing causal links/i);
+assert.match(prompts, /Do not add causal labels, audit text, parenthetical justification, extra fields/i);
 assert.match(prompts, /exactly three Romance beats/i);
 assert.match(prompts, /pulls them together/i);
 assert.match(prompts, /pushes them apart/i);
@@ -500,6 +557,7 @@ assert.doesNotMatch(service, /Levi master Episode/);
 assert.match(workspace, /draft\?\.sourceReceipt\?\.latestScriptedEpisode/);
 assert.match(workspace, /openingBatchFinalized && remainingEpisodeBatch/);
 assert.match(await read("../src/lib/plot-lab-v2/season-plan-source.ts"), /acceptedPlots:\s*trimContext\(canonicalPlots\.text/);
+assert.match(await read("../src/lib/plot-lab-v2/season-plan-source.ts"), /latestAcceptedEpisode:\s*canonicalPlots\.latestEpisode/);
 assert.match(voiceRecorder, /MediaRecorder/);
 assert.match(voiceRecorder, /plot_lab_feedback/);
 assert.match(
