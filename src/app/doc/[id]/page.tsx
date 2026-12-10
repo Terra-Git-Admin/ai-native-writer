@@ -158,6 +158,14 @@ export default function DocumentPage() {
   const [titleSaveTimeout, setTitleSaveTimeout] =
     useState<NodeJS.Timeout | null>(null);
 
+  useEffect(() => {
+    const documentName = title.trim();
+    document.title = documentName ? `${documentName} · AI Writer` : "AI Writer";
+    return () => {
+      document.title = "AI Writer";
+    };
+  }, [title]);
+
   const [aiSidebarOpen, setAiSidebarOpen] = useState(false);
   const [plotLabActive, setPlotLabActive] = useState(false);
   const [plotLabAccess, setPlotLabAccess] = useState<PlotLabAccessState>({
