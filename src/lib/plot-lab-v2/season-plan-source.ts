@@ -22,6 +22,7 @@ export interface SeasonPlanSourcePacket {
   seriesOverview: string;
   latestPlottedEpisode?: number;
   latestScriptedEpisode?: number;
+  latestAcceptedEpisode?: { number: number; text: string };
   receipt: SeasonPlanSourceReceipt;
 }
 
@@ -34,14 +35,16 @@ function trimContext(value: string, max: number): string {
   return `${value.slice(0, max)}\n[P] [Earlier context truncated at a safe generation limit]`;
 }
 
-function episodeContext(content: string | null, fullLimit: number): { text: string; latest?: number } {
+function episodeContext(content: string | null, fullLimit: number): { text: string; latest?: number; latestEpisode?: { number: number; text: string } } {
   const sections = extractEpisodeSections(content);
   if (sections.length === 0) return { text: "" };
   const latest = Math.max(...sections.map((section) => section.number));
+  const latestSection = sections.find((section) => section.number === latest);
   const full = sections.slice(-fullLimit);
   const earlier = sections.slice(0, -fullLimit);
   return {
     latest,
+    latestEpisode: latestSection ? { number: latestSection.number, text: latestSection.text } : undefined,
     text: [
       earlier.length ? `Earlier accepted episodes: ${earlier.map((section) => section.label).join(" | ")}` : "",
       ...full.map((section) => section.text),
@@ -107,6 +110,7 @@ export async function compileSeasonPlanSource(
     seriesOverview: render("series_overview", 20_000),
     latestPlottedEpisode: canonicalPlots.latest,
     latestScriptedEpisode: scripts.latest,
+    latestAcceptedEpisode: canonicalPlots.latestEpisode,
   };
   const sectionInputs: Array<[string, string, string, string]> = [
     ["accepted_plots", "Accepted plots", trimContext(canonicalPlots.text, 70_000), "microdrama_plots"],

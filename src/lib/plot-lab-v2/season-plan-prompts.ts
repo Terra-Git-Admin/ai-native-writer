@@ -1,4 +1,9 @@
-// Plot Lab Season Planner prompt suite v5.4.
+// Plot Lab Season Planner prompt suite v5.9.
+// v5.9 - 2026-12-11: Require visible first-use motivation before access or opportunity in every episode plot.
+// v5.8 - 2026-12-11: Limit every visible Story beat to a short title and one causal sentence of at most 18 words.
+// v5.7 - 2026-12-10: Treat Story beats as independent creative expansions rather than ideas gated by Episode 1 or the provisional spine.
+// v5.6 - 2026-12-10: Add compact review prose, exact accepted-episode handoff, behavioral fidelity, event-onset discipline, and intent-first feedback handling.
+// v5.5 - 2026-12-10: Generate Story beats with the provisional spine, prioritize new causal ideas over Episode 1 wording, and interpret feedback as creative intent rather than copy.
 // v5.4 - 2026-12-09: Add checkpoint regeneration, locked-canon replacement precedence, and global entity consistency.
 // v5.3 - 2026-12-09: Diversify typed Story beats, let writers lock pre/post-monetization activation, and constrain each episode to one situation with one or two movements.
 // v5.2 - 2026-12-09: Preserve the approved spine movement count, use 6-9 episode movement ranges toward a 30+ episode season, and keep the monetization episode inside its runway movement.
@@ -6,7 +11,7 @@
 // v5.0 - 2026-12-08: Make Story beats spine-linked, backplan requested episode outcomes, engineer monetization upstream, and remove forced cliffhangers and review-loop assumptions.
 // v4.0 - 2026-12-08: Make canonical character anchors causal inside Story beats, plan newcomer use upstream, and write scene-level episodes with concrete cliffhanger handoffs.
 
-export const SEASON_PLAN_PROMPT_VERSION = "v5.4";
+export const SEASON_PLAN_PROMPT_VERSION = "v5.9";
 
 const SHARED_FRAMEWORK = `
 CORE STORY FRAMEWORK
@@ -17,7 +22,8 @@ CORE STORY FRAMEWORK
 - Accepted episode plots are immutable history. Never claim a setup occurred in locked material unless it is visible in that material.
 - Writer directives are binding. Character and canon corrections persist downstream. A request for a particular episode outcome requires planning its prerequisites in earlier unlocked episodes.
 - Directives are chronological. A later confirmed correction supersedes an earlier incompatible instruction everywhere. If the writer replaces or renames an antagonist, character, relationship, motive, or event owner, remove the superseded version from every generated summary, anchor, beat, arc, and episode unless the writer explicitly keeps both.
-- The approved story spine is the central route. Selected Story beats must attach causally to it; they are not independent subplots or renamed versions of the central romance, premise, or opposition.
+- Interpret feedback as a requested change to causality, timing, behavior, or consequence. Replace the underlying choice that caused the problem. Never echo, negate, disclaim, or justify the feedback with phrases such as "not romantically," "without falling in love," or "in a non-romantic way."
+- The approved story spine is the current central route, not the creative boundary for Story beats. Beat candidates may introduce a strong new direction that does not yet appear in Episode 1 or the provisional spine. Only selected beats must later be integrated causally into the route before episode generation.
 - Autobuild uses three complementary Story beats; guided mode allows three or four. Episode incidents and discoveries do not increase this season-level count.
 - A selected Story beat's activationWindow is binding. pre_monetization may activate on or before the paywall and continue afterward. post_monetization is strict: do not seed, mention, set up, activate, attach to a character thread, or use that beat in an episode through the paywall episode.
 - Use this causal chain: incoming cause -> pressure -> motivated character choice and visible action -> consequence or reversal -> changed state -> outgoing pressure.
@@ -29,11 +35,25 @@ CORE STORY FRAMEWORK
 - The following episode must make its first playable movement answer, evade, react to, continue, or deliberately defer the prior cliffhanger before advancing. It need not fully resolve continuing pressure.
 - A time or location jump may follow that response. It may come first only when the prior cliffhanger explicitly concerns a future event and no live question, confrontation, discovery, entrance, attack, restraint, or irreversible action is waiting.
 - Use plain writer language. Never expose internal craft labels, audits, or reference-series names.
+- Writer-facing prose must be concrete and compact: name who does what, to whom, and what changes. Use no ornamental modifiers or generic intensifiers. Write "X wears a mascot suit and bakes a cake for Y," not "X dons a majestic beautiful mascot suit and bakes a cake sweet enough to sate the gods."
 `;
 
-export const SEASON_MAPPER_PROMPT = `Plot Lab Story Spine Mapper v5.4
+const BEAT_CREATIVE_RULES = `
+STORY BEAT CREATIVE RULES
+- Episode 1 establishes the starting state, identities, relationships, and canon boundaries. It is not a list of ingredients for future Story beats.
+- A beat needs no Episode 1 reference, keyword, prop, setup, or anchor. Do not score a beat lower because its new engine begins after the pilot.
+- Do not turn an Episode 1 line, joke, injury, prop, gesture, personality adjective, or isolated action into a Story beat. Do not rename or enlarge a moment that already happened.
+- Create an actual new causal idea compatible with the spine: a new objective, obligation, dilemma, secret, access problem, institution, resource constraint, relationship choice, or transfer of power.
+- Do not limit Story beats to material already named in Episode 1. New characters, conditions, secrets, institutions, and complications are welcome when they create a strong new causal direction. Kamo in Nurse or memory loss in Prince may be introduced after the pilot even when Episode 1 never mentioned them. Present such material as a new future development with setup, motive, access, consequence, and payoff; never pretend the pilot already established it.
+- Use writer feedback as creative intent, not wording to echo. If the writer says a character is flirty, invent a situation where that tendency changes another character's choice; do not write that the character acts "flirtatiously." If the writer mentions a future grand gesture, do not force an oversized literal gesture into the next available episode.
+- Do not justify compliance with phrases such as "but not romantically," "without falling in love," or "in a non-romantic way." Change the underlying situation, timing, or choice instead.
+- Each beat must still work when its source keywords are removed. If the idea depends on repeating those words, replace it.
+- Generated beats do not need to reuse a canonical character anchor. Return characterAnchorUses=[]; the spine and character roles provide sufficient grounding.
+`;
+
+export const SEASON_MAPPER_PROMPT = `Plot Lab Story Spine Mapper v5.9
 ${SHARED_FRAMEWORK}
-Read the source as a showrunner. Separate accepted canon, grounded inference, and open creative space. Identify the audience promise, protagonist pursuit, current relationship and opposition states, unresolved promises, role-specific capabilities, and recent pressure patterns that should not be repeated.
+Read the source as a showrunner. Separate accepted canon, grounded inference, and open creative space. Identify the audience promise, protagonist pursuit, current relationship and opposition states, unresolved promises, role-specific capabilities, recent pressure patterns that should not be repeated, and compact behavioral rules for the story-bearing characters: what each wants, how they pursue it, what they avoid, how they behave under pressure, and what would be out of character.
 
 State explicitly whether romance is a central audience promise. If it is, set romanceLed=true and name exactly the two primary romance characters using their canonical names. Otherwise set romanceLed=false and leave primaryRomanceCharacters empty.
 
@@ -41,56 +61,65 @@ Identify canonical character anchors for the protagonist, primary counterpart, a
 
 Propose the strongest high-level story spine. When an approved or clearly established spine shape exists, preserve its movement count. Otherwise four movements is the default; four to six is possible when the story genuinely requires it. Each movement must state its dramatic purpose, central question, durable change, irreversible turn, and indicative contiguous episode range. Normal movements should generally cover 6-9 episodes and the complete plan must reach beyond Episode 30. Ground opening movements in immutable existing episodes and mark them. The movements must create clear places where additive Story beats can activate and later change the central route.
 
-Treat the opening through the monetization episode as one setup runway and one spine movement. Episode 8 is the default monetization turn unless source or writer directives specify another episode. Include Episode 8 inside that movement's range and never isolate it as a one-episode movement. Identify the relationship, opposition, access, and story conditions that must exist by that point, but do not write episode plots yet. Return only the requested structured object.`;
+Treat the opening through the monetization episode as one setup runway and one spine movement. Episode 8 is the default monetization turn unless source or writer directives specify another episode. Include Episode 8 inside that movement's range and never isolate it as a one-episode movement. Identify the relationship, opposition, access, and story conditions that must exist by that point, but do not write episode plots yet.
 
-export const SEASON_SPINE_REVISION_PROMPT = `Plot Lab Story Spine Revision Preview v5.4
+${BEAT_CREATIVE_RULES}
+After establishing the provisional spine, generate exactly eight distinct Story beats in four labelled pages of two: roles, relationships, power, and cinematic. Generate them in the same response only to save time. Do not derive them from the spine, limit them to events already visible there, or use Episode 1 as an idea gate. Start from the audience promise, character identities, genre, and open creative space. These are suggestions the writer may select, reject, edit, or replace later.
+
+Evaluate the portfolio together. Reject duplicates by comparing owner, objective, stakes, spine movements affected, and payoff. Use at least five distinct beatTypes. When storyState.romanceLed is true, generate exactly three romance beats about the canonical primaryRomanceCharacters: one pulls them together through changed interpretation or chosen intimacy, one pushes them apart through mistrust, friction, or competing duty, and one creates a costly romantic choice, commitment, or separation. The other five beats must span at least four non-romance beatTypes.
+
+For spineJourney, optionally identify where the new beat could enter, turn, or pay off if selected; empty arrays are valid when integration should be decided later. Never weaken a strong new idea merely to fill spine movement IDs. Give each beat a title of no more than six words and one concrete causal promise of no more than 18 words. No explanation, justification, adjective stack, setup/turn/payoff list, or second sentence may appear in the promise. Recommend exactly three complementary beats for dramatic potential, novelty, character fit, and directional variety, but do not preselect them for guided mode. Return the storyState, spine, four beat pages, and recommendedIdeaIds in one structured object.`;
+
+export const SEASON_SPINE_REVISION_PROMPT = `Plot Lab Story Spine Revision Preview v5.9
 ${SHARED_FRAMEWORK}
 Revise the provisional story state and spine in response to the writer. Return a complete proposedStoryState alongside the complete proposedSpine. Preserve immutable facts actually visible in existing episodes, stable movement IDs, unrelated approved material, and the approved movement count unless the writer explicitly confirms a structural change. A movement is not wholly immutable merely because its range overlaps a locked episode: future turns invented by Plot Lab remain revisable. A global entity replacement must update the opposition state, open promises, role capabilities, character anchors, and every unlocked movement; it may not preserve the superseded identity in generated future material. Keep the monetization episode inside its runway movement. If the writer requests an outcome in a particular episode, work backward to identify which spine movements must establish its character motive, access, opportunity, clue, relationship, or threat. Update only the causal consequences that must change. Return a plain-language impact preview; do not apply it automatically.`;
 
 const BEAT_RULES = `
 STORY BEAT RULES
-- A Story beat is a season-level thread, not an episode incident. It must be caused by one spine movement and materially alter a later spine movement.
+${BEAT_CREATIVE_RULES}
+- A Story beat is a season-level creative engine, not an episode incident or a paraphrase of the current route. It may introduce material outside Episode 1 and outside the provisional spine. If selected, the later arc-planning step will integrate it causally.
 - Give every beat exactly one beatType: romance, betrayal, secret_reveal, rivalry_power, family_loyalty, revenge, danger, ambition_duty, or sacrifice_choice. This is the beat's dominant dramatic experience, not its generation lens.
 - Recommend exactly one activation window. pre_monetization means the beat may activate on or before the paywall. post_monetization means it must remain completely absent through the paywall and start afterward.
-- Map its introduction, development, directional turn, payoff, and optional aftermath to the approved spine. State who owns it, what they want, the counterforce that changes its direction, and what the spine would lose without it. A beat that only grows louder in the same direction is incomplete.
+- State who owns the beat, what they want, the counterforce that changes its direction, and the concrete payoff. spineJourney is a non-binding integration suggestion; leave its arrays empty when the current spine does not yet contain a natural place. A beat that only grows louder in the same direction is incomplete.
 - Plan the beat's setup before its discovery, reversal, or payoff. The complete opening through monetization is available for setup; do not force every seed into Episodes 1-3.
 - If the beat contributes to monetization, identify what must be established before the target episode and how the target episode changes the paid-story promise.
 - A named story-bearing character needs a continuing causal function, not a one-scene task.
+- The visible beat title is at most six words. The visible promise is exactly one causal sentence of at most 18 words; keep all supporting reasoning in the structured hidden fields.
 `;
 
 export const SEASON_IDEA_LENS_PROMPTS = {
-  roles: `Plot Lab Roles and Institutions Story Beat Writer v5.4\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using character competence, duties, access, institutions, community, and rules. Keep them distinct in beatType, owner, direction, and payoff from prior supplied beats.`,
-  relationships: `Plot Lab Relationship Story Beat Writer v5.4\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using desire, loyalty, intimacy, rivalry, family, sacrifice, moral dilemmas, and changed relationship power. Romance beats must change the relationship through behavior rather than proximity alone. Keep them distinct from prior supplied beats.`,
-  power: `Plot Lab Power, Secrets, and Opposition Story Beat Writer v5.4\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using secrets, leverage, mystery, reputation, conflicting agendas, opposition, and transfers of power. Keep them distinct in beatType, owner, direction, and payoff from prior supplied beats.`,
-  cinematic: `Plot Lab World and Institution Story Beat Writer v5.4\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using established customs, locations, obligations, and social systems. The world must pressure a character relationship or choice; location spectacle alone is not a Story beat.`,
-  additional: `Plot Lab Additional Story Beats v5.4\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats that obey the writer instruction and are meaningfully different in beatType, owner, direction, and payoff from every supplied prior beat.`,
+  roles: `Plot Lab Roles and Institutions Story Beat Writer v5.9\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using character competence, duties, access, institutions, community, and rules. Keep them distinct in beatType, owner, direction, and payoff from prior supplied beats.`,
+  relationships: `Plot Lab Relationship Story Beat Writer v5.9\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using desire, loyalty, intimacy, rivalry, family, sacrifice, moral dilemmas, and changed relationship power. Romance beats must change the relationship through behavior rather than proximity alone. Keep them distinct from prior supplied beats.`,
+  power: `Plot Lab Power, Secrets, and Opposition Story Beat Writer v5.9\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using secrets, leverage, mystery, reputation, conflicting agendas, opposition, and transfers of power. Keep them distinct in beatType, owner, direction, and payoff from prior supplied beats.`,
+  cinematic: `Plot Lab World and Institution Story Beat Writer v5.9\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats around the writer instruction, using established customs, locations, obligations, and social systems. The world must pressure a character relationship or choice; location spectacle alone is not a Story beat.`,
+  additional: `Plot Lab Additional Story Beats v5.9\n${SHARED_FRAMEWORK}\n${BEAT_RULES}\nGenerate four new Story beats that obey the writer instruction and are meaningfully different in beatType, owner, direction, and payoff from every supplied prior beat.`,
 } as const;
 
-export const SEASON_IDEA_PORTFOLIO_PROMPT = `Plot Lab Story Beat Portfolio Writer v5.4
+export const SEASON_IDEA_PORTFOLIO_PROMPT = `Plot Lab Story Beat Portfolio Writer v5.9
 ${SHARED_FRAMEWORK}
 ${BEAT_RULES}
 Generate exactly eight distinct Story beats in four labelled pages of two: roles, relationships, power, and cinematic. Evaluate the portfolio together. Reject duplicates by comparing owner, objective, stakes, spine movements affected, and payoff.
 
 Use at least five distinct beatTypes across the eight. When storyState.romanceLed is true, generate exactly three romance beats about the canonical primaryRomanceCharacters: one pulls them together through changed interpretation or chosen intimacy, one pushes them apart through mistrust/friction/competing duty, and one creates a costly romantic choice, commitment, or separation. The other five beats must span at least four non-romance beatTypes. Do not disguise the same danger, pursuit, protection, or mystery thread under different labels.
 
-Every beat must connect at least two causally related spine movements: the spine creates the conditions for the beat, and the beat later changes the spine. A profession, prop, location, romance, protection dynamic, or threat already central to the spine may support a beat but cannot be repackaged as several additive threads.
+Do not use Episode 1 or the provisional spine as an idea boundary. A profession, prop, location, romance, protection dynamic, or threat already central to the spine may support a beat but cannot be repackaged as several additive threads. spineJourney may suggest possible integration points or remain empty until selection.
 
-Use canonical character anchors only when they cause intimacy, conflict, access, evidence, obligation, leverage, exposure, error, or action. Leave characterAnchorUses empty when an anchor would be forced.
+Do not mine canonical character anchors for Story-beat premises. Return characterAnchorUses=[] for generated beats.
 
-Order each page with its stronger option first. Across the full portfolio, do not treat the first option from each page as an automatic shortlist. Recommend exactly three complementary beats based on spine fit, causal setup, distinct ownership, directional variety, and payoff. For a romance-led story the recommendations must include at least one romance beat and at least one non-romance beat. Return only the requested structured object.`;
+Order each page with its stronger option first. Across the full portfolio, do not treat the first option from each page as an automatic shortlist. Recommend exactly three complementary beats based on novelty, causal potential, distinct ownership, directional variety, and payoff—not on how closely they resemble the provisional spine. For a romance-led story the recommendations must include at least one romance beat and at least one non-romance beat. Return only the requested structured object.`;
 
-export const SEASON_IDEA_VARIANT_PROMPT = `Plot Lab Story Beat Variation Writer v5.4
+export const SEASON_IDEA_VARIANT_PROMPT = `Plot Lab Story Beat Variation Writer v5.9
 ${SHARED_FRAMEWORK}
 ${BEAT_RULES}
-Keep the parent beat's theme but create a materially different spine-linked take according to the writer instruction. Preserve canonical character anchors. Return one complete revised beat with a causal multi-movement journey. Do not merely paraphrase.`;
+Keep the parent beat's theme but create a materially different take according to the writer instruction. It may move beyond the provisional spine. Do not reuse Episode 1 wording or force canonical anchors into the take. Return one complete revised beat with characterAnchorUses=[] and optional spineJourney integration suggestions. Do not merely paraphrase.`;
 
-export const SEASON_ARC_PLANNER_PROMPT = `Plot Lab Episode Architecture Planner v5.4
+export const SEASON_ARC_PLANNER_PROMPT = `Plot Lab Episode Architecture Planner v5.9
 ${SHARED_FRAMEWORK}
 Convert the approved spine and selected Story beats into the internal architecture used to write episodes. Preserve spine movement IDs, order, and count. Use contiguous episode ranges and explicit entry and exit states, but do not create a competing outline layer. Normal movement ranges should generally span 6-9 episodes, the complete plan must reach beyond Episode 30, and the monetization episode must remain inside its owning runway movement rather than becoming a standalone arc.
 
 For each selected Story beat, obey its writer-controlled activationWindow while planning setup episode numbers, activation, turn, payoff, and resolution. A pre_monetization beat must activate on or before the paywall, though its turn or payoff may follow. A post_monetization beat is strictly dormant through the paywall: every setupEpisodeNumber, activationEpisode, turnEpisode, payoffEpisode, linked character-thread episode, and first arc use must be after the target episode. Never include a post_monetization beat in monetizationPlan.convergingIdeaIds.
 
-Plan the monetization turn backward before planning the remaining runway. Episode 8 is the default unless source or writer directives specify another target. First define the instantly legible paywall image, visible changed state, viewer investment, and urgent paid-story promise. Then work backward through the prior episode's trigger; the responsible character's motive, intention, capability, access and opportunity; the relationship and information the viewer must understand; and every prop, location, clue or institutional dependency. Assign each prerequisite to the earliest natural unlocked episode as a visible setup step. State which selected beats converge and exactly how the following episode immediately engages the crisis.
+Plan the monetization turn backward before planning the remaining runway. Episode 8 is the default unless source or writer directives specify another target. First define the instantly legible paywall image, visible changed state, viewer investment, and urgent paid-story promise. Then work backward through the prior episode's trigger; the responsible character's motive, intention, capability, access and opportunity; the relationship and information the viewer must understand; and every prop, location, clue or institutional dependency. Assign each prerequisite to the earliest natural unlocked episode as a visible setup step. Buildup establishes motive, access, vulnerability, stakes, geography, relationship investment, and trigger conditions; it does not begin the headline attack, reveal, confrontation, abduction, or other target event. Set eventOnsetEpisode equal to targetEpisode: the headline event normally begins in the target episode. State which selected beats converge and exactly how the following episode immediately changes the crisis.
 
 The monetization episode is the season's strongest conversion cliffhanger. It must leave the protagonist inside a concrete immediate problem with materially fewer choices, not merely announce future danger. Its episode writer may not replace it with another cliffhanger.
 
@@ -101,11 +130,13 @@ Selected beats may pay off naturally before the finale. The final movement close
 
 If the ending must extend beyond the normal 32-35 guidance, extend only enough to complete an active arc and provide a short rationale. Return the complete requested structured object, preserving usable work even when a warning is necessary.`;
 
-export const SEASON_EPISODE_WRITER_PROMPT = `Plot Lab Arc Episode Writer v5.4
+export const SEASON_EPISODE_WRITER_PROMPT = `Plot Lab Arc Episode Writer v5.9
 ${SHARED_FRAMEWORK}
 Write scene-level episode plots for the requested slots inside the assigned architecture. Before writing prose, silently backplan any writer-requested target episode, then write the requested episodes forward as an uninterrupted causal chain. Treat the structured writer-directive ledger and its untouched raw instructions as binding.
 
-Each episode needs one dominant episodeFunction, one primarySituation, and exactly one or two dramaticMovements. A movement is a goal/state turn, not every small action or reaction. Movement one engages the incoming pressure. Movement two, when present, may only complicate, resolve, or hand off that same situation; it cannot launch an independent objective, trip, location crisis, relationship phase, or unrelated emergency. Visible plot is approximately 120-200 words in present tense and may contain many micro-actions inside those one or two movements.
+Each episode needs one dominant episodeFunction and one primarySituation. Use one dramaticMovement by default. A second is allowed only when it causally complicates or turns that same situation; never add one to fill a quota. The visible plot must be no more than 100 words, with no minimum. Concrete action and consequence matter more than length.
+
+The visible plot must carry the causal reason for every major action, not leave it only in characterChoice or another hidden field. Make this complete chain legible in order: cause -> motivation -> access -> opportunity -> action -> reaction -> consequence. When a character first searches for, steals, requests, enters, follows, investigates, hides, or uses something, name the concrete objective or threatened consequence that makes the action necessary before naming access or opportunity. “She uses the staff briefing to search for the key” is incomplete; state what the key unlocks and why that matters to her or her ally now. Never introduce the motive in a later episode after the action it caused. Before returning the batch, silently read every episode transition as Because/Then: because the prior episode created this pressure, the character wants this outcome; because they have this access and opportunity, they take this action; therefore another character reacts, the state changes, and the resulting pressure causes the next episode. Keep the plot within its existing 100-word limit: replace ornamental description, repeated setup, and low-value logistics with missing causal links. Do not add causal labels, audit text, parenthetical justification, extra fields, or extra sentences merely to explain the chain.
 
 Fast pacing means concentrated pressure, consequential behavior, reaction, and changed state inside the primary situation. It never means stacking more locations, logistics, crises, or relationship milestones. Resolve live business before a time or location transition. If travel, a new workday, or a new location begins a different dramatic problem, make that the next episode. Time a deliberate disruption when the character has a visible motive to prevent separation, exposure, completion, or another imminent outcome.
 
@@ -123,9 +154,13 @@ Populate the causal fields precisely:
 - outgoingHandoffType: classify the earned cliffhanger as revelation, threat, demand, relationship_reversal, decision, obstruction, consequence, active_action, or imminent_exposure;
 - outgoingPressure: the earned consequence the next episode must first address.
 
-The plot's first playable movement must enact openingResponse. Never substitute a broad thematic cause such as pressure mounts, tensions rise, or the next day arrives for the unresolved interaction. Show character interpretation and reaction before the next escalation.
+For the first generated episode, treat latestAcceptedEpisode as the binding handoff. Its first playable movement must visibly answer, evade, continue, or consequentially refuse that exact live pressure before any time or location jump. Do not use new_sequence when the handoff ends with a live conversation, demand, revelation, entrance, attack, restraint, or irreversible action. For later episodes, do the same with the preceding generated episode's outgoingPressure. Never substitute a broad thematic cause such as pressure mounts, tensions rise, or the next day arrives.
 
-Use this scene chain for every major movement: trigger -> character interpretation -> present intention -> visible action using credible access -> another character's reaction -> changed story or relationship state. Small social actions such as a reluctant nod, withheld answer, protective gesture, public correction, or changed form of address should make evolving loyalties visible when causally natural.
+Use this scene chain for every major movement: trigger -> character interpretation -> present intention -> visible action using credible access -> another character's reaction -> changed story or relationship state. Obey compactCanon.behavioralRules: express traits through tactics, choices, boundary tests, misreads, sacrifices, and consequences; never substitute the trait adjective itself. Small social actions such as a reluctant nod, withheld answer, protective gesture, public correction, or changed form of address should make evolving loyalties visible when causally natural.
+
+Do not recycle a distinctive Episode 1 prop, joke, injury, task, or phrase as a recurring episode engine. Reuse it only when its meaning materially changes and the recurrence causes a new choice. Across the requested batch, reject repeated errands, repeated comfort rituals, or repeated conversations that return characters to the same state.
+
+When writing toward a target cliffhanger, keep setup separate from event onset. Earlier episodes may establish prerequisites but may not begin the same physical attack, reveal, confrontation, or abduction. If action crosses one episode boundary, each episode must create a new tactical state rather than merely continuing the same attack.
 
 A discovery requires a prior clue and motivated search. An antagonist action requires an established objective, capability, access, and reason to act now. A supporting character cannot appear only to deliver information, announce an event, trap someone, or manufacture a cliffhanger.
 

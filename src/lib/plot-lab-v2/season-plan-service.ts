@@ -26,6 +26,7 @@ import {
   type PlotLabSeasonPlanDraft,
   type SeasonPhaseVersion,
   type SeasonEpisodeBatchId,
+  type SeasonOpeningBrief,
   type SeasonPlanPhase,
   type SeasonPlanConflict,
   type SeasonPlanCheckpoint,
@@ -464,6 +465,7 @@ function restoreCheckpoint(draft: PlotLabSeasonPlanDraft, checkpoint: SeasonPlan
     spine: checkpoint.step === "story_spine" ? [] : snapshot.spine,
     ideaPages: checkpoint.step === "episode_plan" ? snapshot.ideaPages : [],
     ideas: checkpoint.step === "episode_plan" ? snapshot.ideas : [],
+    openingBrief: checkpoint.step === "episode_plan" ? snapshot.openingBrief : undefined,
     phaseVersions: snapshot.phaseVersions,
     checkpoints,
     lockedDecisions: snapshot.lockedDecisions,
@@ -474,6 +476,34 @@ function restoreCheckpoint(draft: PlotLabSeasonPlanDraft, checkpoint: SeasonPlan
     version: draft.version + 1,
     updatedAt: now.toISOString(),
   };
+}
+
+function compactBriefSentence(value: string, maxWords = 26): string {
+  const words = value.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  const sentence = words.slice(0, maxWords).join(" ").replace(/[,:;\-]+$/, "");
+  if (!sentence) return "The opening pressure forces a choice that changes the story.";
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
+function approveOpeningBrief(draft: PlotLabSeasonPlanDraft, source: Awaited<ReturnType<typeof compileSeasonPlanSource>>, now: Date): SeasonOpeningBrief {
+  const targetEpisode = 8;
+  const openingMovement = draft.spine.find((movement) => movement.approximateStartEpisode <= targetEpisode && movement.approximateEndEpisode >= targetEpisode) ?? draft.spine[0];
+  if (!openingMovement) throw new SeasonPlanServiceError("INVALID_ACTION", "Approve a story spine before locking the opening brief.");
+  const selected = draft.ideas.filter((idea) => idea.preference === "up");
+  const brief = {
+    openingMovementId: openingMovement.id,
+    openingMovementVersion: openingMovement.artifactVersion,
+    centralMovement: compactBriefSentence(openingMovement.whatChanges || openingMovement.irreversibleTurn),
+    beatLines: selected.map((idea) => ({
+      ideaId: idea.id,
+      artifactVersion: idea.artifactVersion,
+      activationWindow: idea.activationWindow,
+      sentence: compactBriefSentence(idea.promise),
+    })),
+    latestAcceptedEpisode: source.latestAcceptedEpisode,
+    approvedAt: now.toISOString(),
+  };
+  return { ...brief, contentHash: createHash("sha256").update(JSON.stringify(brief), "utf8").digest("hex") };
 }
 
 function buildDecisionImpact(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, instruction: string, now: Date) {
@@ -745,6 +775,9 @@ export async function executeSeasonPlanAction(input: {
   const currentSource = await compileSeasonPlanSource(database, input.documentId);
   const now = new Date();
   let draft = session.seasonPlanDraft ? hydrateSeasonPlanDraft(session.seasonPlanDraft, now.toISOString()) : createEmptySeasonPlanDraft(envelope.action.kind === "begin_season_plan" || envelope.action.kind === "prepare_season_plan" ? envelope.action.mode : "guided", now.toISOString());
+  const invalidatesOpeningBrief = ["edit_established_spine_summary", "apply_spine_revision", "set_story_idea", "set_story_beat_timing", "replace_story_idea_selection", "add_story_idea", "resolve_idea_variant", "submit_phase_feedback"].includes(envelope.action.kind)
+    || (envelope.action.kind === "edit_phase_item" && ["story_spine", "story_beats"].includes(envelope.action.phase));
+  if (invalidatesOpeningBrief && draft.openingBrief) draft = { ...draft, openingBrief: undefined };
   const originalEpisodesByNumber = new Map(draft.episodes.map((episode) => [episode.number, episode]));
   let mode = jobMode(envelope.action, draft.failedStage);
   if (
@@ -853,7 +886,9 @@ export async function executeSeasonPlanAction(input: {
     const proposal = latestPhaseVersion(draft, "story_spine", "proposal");
     if (proposal) draft = approvePhaseVersion(draft, "story_spine", proposal.id);
     draft = lockSeasonPhaseDecisions(draft, "story_spine", now.toISOString());
-    draft = upsertSeasonCheckpoint({ ...draft, activePhase: "story_beats", updatedAt: now.toISOString() }, "story_beats", now.toISOString());
+    const hasPreGeneratedBeats = draft.ideas.length > 0 && draft.ideaPages.length > 0;
+    draft = upsertSeasonCheckpoint({ ...draft, activePhase: "story_beats", status: hasPreGeneratedBeats ? "ideas_ready" : draft.status, updatedAt: now.toISOString() }, "story_beats", now.toISOString());
+    if (hasPreGeneratedBeats) mode = null;
   } else if (envelope.action.kind === "submit_phase_feedback") {
     const action = envelope.action;
     const approved = latestPhaseVersion(draft, action.phase, "approved");
@@ -1056,6 +1091,7 @@ export async function executeSeasonPlanAction(input: {
     draft = { ...draft, guidance: [draft.guidance, envelope.action.text.trim()].filter(Boolean).join("\n"), writerDirectives: [...draft.writerDirectives, writerDirective({ instruction: envelope.action.text, sourcePhase: "chat", now, target: envelope.action.target })], updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "build_story_arcs") {
     if (envelope.action.instruction?.trim()) draft = { ...draft, guidance: [draft.guidance, envelope.action.instruction.trim()].filter(Boolean).join("\n"), writerDirectives: [...draft.writerDirectives, writerDirective({ instruction: envelope.action.instruction, sourcePhase: "story_beats", now, target: envelope.action.target })], updatedAt: now.toISOString() };
+    draft = { ...draft, openingBrief: approveOpeningBrief(draft, currentSource, now), updatedAt: now.toISOString() };
     draft = lockSeasonPhaseDecisions(draft, "story_beats", now.toISOString());
     draft = upsertSeasonCheckpoint(draft, "episode_plan", now.toISOString());
   } else if (envelope.action.kind === "set_episode_review_status") {

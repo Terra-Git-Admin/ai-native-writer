@@ -44,6 +44,7 @@ export interface SeasonStoryState {
   romanceLed: boolean; primaryRomanceCharacters: string[];
   openPromises: string[]; roleCapabilities: string[]; recentPressurePatterns: string[]; canonFacts: string[]; groundedInferences: string[];
   characterAnchors: SeasonCharacterAnchor[];
+  behavioralRules?: string[];
 }
 
 export interface SeasonSpineMovement {
@@ -134,8 +135,19 @@ export interface SeasonEpisodeGenerationIssue {
   episodeNumber: number; arcId: string; message: string; attempts: number;
 }
 
+export interface SeasonOpeningBrief {
+  openingMovementId: string;
+  openingMovementVersion: number;
+  centralMovement: string;
+  beatLines: Array<{ ideaId: string; artifactVersion: number; activationWindow: SeasonBeatActivationWindow; sentence: string }>;
+  latestAcceptedEpisode?: { number: number; text: string };
+  approvedAt: string;
+  contentHash: string;
+}
+
 export interface SeasonMonetizationPlan {
   targetEpisode: number;
+  eventOnsetEpisode?: number;
   paywallImage: string;
   desiredTurn: string;
   viewerInvestment: string;
@@ -208,6 +220,7 @@ export interface SeasonCheckpointSnapshot {
   spine: SeasonSpineMovement[];
   ideaPages: SeasonIdeaPage[];
   ideas: SeasonStoryIdea[];
+  openingBrief?: SeasonOpeningBrief;
   phaseVersions: SeasonPhaseVersion[];
   lockedDecisions: SeasonLockedDecision[];
 }
@@ -250,6 +263,7 @@ export interface PlotLabSeasonPlanDraft {
   schemaVersion: 8; mode: SeasonPlanMode; status: SeasonPlanStatus; guidance: string; storyState?: SeasonStoryState;
   spine: SeasonSpineMovement[]; ideaPages: SeasonIdeaPage[]; ideas: SeasonStoryIdea[]; arcs: SeasonArc[]; threadPlan: SeasonThreadPlan[]; characterThreads: SeasonCharacterThread[]; episodes: SeasonEpisodePlot[]; episodeGenerationIssues: SeasonEpisodeGenerationIssue[]; feedbackEvents: SeasonPlanFeedbackEvent[];
   writerDirectives: SeasonWriterDirective[]; monetizationPlan?: SeasonMonetizationPlan;
+  openingBrief?: SeasonOpeningBrief;
   sessionRating?: SeasonPlanRating; sessionFeedback?: string; startEpisode?: number; endingEpisode?: number; recommendedEndingEpisode?: number; endingExtensionRationale?: string; seasonPromise?: string;
   sourceReceipt?: SeasonPlanSourceReceipt; conflicts: SeasonPlanConflict[]; spineRevisionPreview?: SeasonSpineRevisionPreview; revisionPreview?: SeasonPlanRevisionPreview; warnings: string[]; failure?: SeasonPlanFailure;
   activePhase: SeasonPlanPhase; phaseVersions: SeasonPhaseVersion[]; checkpoints: SeasonPlanCheckpoint[]; lockedDecisions: SeasonLockedDecision[]; pendingDecisionImpact?: SeasonDecisionImpact; routeProjection: SeasonRouteProjection;
@@ -348,6 +362,7 @@ export function createSeasonCheckpoint(draft: PlotLabSeasonPlanDraft, step: Seas
       spine: draft.spine,
       ideaPages: step === "episode_plan" ? draft.ideaPages : [],
       ideas: step === "episode_plan" ? draft.ideas : [],
+      openingBrief: step === "episode_plan" ? draft.openingBrief : undefined,
       phaseVersions: draft.phaseVersions,
       lockedDecisions: draft.lockedDecisions,
     },
@@ -442,6 +457,7 @@ export function hydrateSeasonPlanDraft(value: unknown, now = new Date().toISOStr
       episodes: (draft.episodes ?? []).map(hydrateEpisodePlot),
       monetizationPlan: draft.monetizationPlan ? {
         ...draft.monetizationPlan,
+        eventOnsetEpisode: draft.monetizationPlan.eventOnsetEpisode ?? draft.monetizationPlan.targetEpisode,
         paywallImage: draft.monetizationPlan.paywallImage ?? draft.monetizationPlan.desiredTurn,
         viewerInvestment: draft.monetizationPlan.viewerInvestment ?? draft.monetizationPlan.desiredTurn,
         responsibleCharacters: draft.monetizationPlan.responsibleCharacters ?? [],

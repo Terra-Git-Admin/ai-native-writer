@@ -1181,13 +1181,13 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
               {thread.session
                 ? restartCheckpointId === "scratch"
-                  ? "The current route stays available as read-only history. Restarting from scratch clears the planning session and the current Microdrama Plots so Levi reads a genuinely clean source."
+                  ? "The current route stays available as read-only history. Restarting removes Plot Lab-generated sections while preserving writer-owned episodes, including Episode 1."
                   : "The current route stays available as read-only history. A checkpoint restart keeps earlier approved work and regenerates the selected step and everything after it. Document tabs are not changed."
                 : "This clears the current seed, references, and any unsent feedback so you can begin again with a clean Levi workspace."}
             </p>
             {thread.session && restartCheckpointId === "scratch" ? (
               <div className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm leading-6 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
-                <span className="font-semibold">Microdrama Plots will be cleared.</span> A version snapshot is saved first for recovery. Other document tabs are not changed.
+                <span className="font-semibold">Plot Lab output will be removed.</span> Writer-owned episodes stay in Microdrama Plots, and a version snapshot is saved first for recovery.
               </div>
             ) : null}
             {error ? (

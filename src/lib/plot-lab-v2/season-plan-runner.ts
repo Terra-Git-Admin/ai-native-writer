@@ -72,7 +72,7 @@ async function writeEpisodes(jobId: string, input: { source: SeasonPlanSourcePac
     const stageName = `season_episode_writing_${arc.id}_${firstNumber}_${lastNumber}`;
     let missing = [...numbers];
     try {
-      const written = await traced(jobId, stageName, input.model.modelId, { arcIds: [arc.id], requestedEpisodeNumbers: numbers, revisionInstruction: input.revisionInstruction, guidance, directiveIds: input.draft.writerDirectives.map((directive) => directive.id) }, () => writeSeasonArcEpisodes({ source: input.source, storyState: input.draft.storyState!, ideas: input.draft.ideas, arcs: [arc], allArcs: input.draft.arcs, guidance, writerDirectives: input.draft.writerDirectives, model: input.model, existingEpisodes: existingEpisodePlan, threadPlan: input.draft.threadPlan, monetizationPlan: input.draft.monetizationPlan, characterThreads: input.draft.characterThreads, revisionInstruction: input.revisionInstruction, requestedEpisodeNumbers: numbers }));
+      const written = await traced(jobId, stageName, input.model.modelId, { arcIds: [arc.id], requestedEpisodeNumbers: numbers, revisionInstruction: input.revisionInstruction, guidance, directiveIds: input.draft.writerDirectives.map((directive) => directive.id) }, () => writeSeasonArcEpisodes({ source: input.source, storyState: input.draft.storyState!, ideas: input.draft.ideas, arcs: [arc], allArcs: input.draft.arcs, guidance, writerDirectives: input.draft.writerDirectives, openingBrief: input.draft.openingBrief, model: input.model, existingEpisodes: existingEpisodePlan, threadPlan: input.draft.threadPlan, monetizationPlan: input.draft.monetizationPlan, characterThreads: input.draft.characterThreads, revisionInstruction: input.revisionInstruction, requestedEpisodeNumbers: numbers }));
       const replacements = written.episodes.map((episode) => {
         const previous = combined.find((candidate) => candidate.number === episode.number);
         return { ...episode, artifactVersion: previous ? previous.artifactVersion + 1 : episode.artifactVersion || 1 };
@@ -86,7 +86,7 @@ async function writeEpisodes(jobId: string, input: { source: SeasonPlanSourcePac
     }
     if (missing.length) {
       try {
-        const repaired = await traced(jobId, `season_episode_repair_${arc.id}_${missing[0]}_${missing.at(-1)}`, input.model.modelId, { arcIds: [arc.id], requestedEpisodeNumbers: missing, guidance, directiveIds: input.draft.writerDirectives.map((directive) => directive.id) }, () => writeSeasonArcEpisodes({ source: input.source, storyState: input.draft.storyState!, ideas: input.draft.ideas, arcs: [arc], allArcs: input.draft.arcs, guidance, writerDirectives: input.draft.writerDirectives, model: input.model, existingEpisodes: combined.filter((episode) => episode.number < missing[0]).slice(-2), threadPlan: input.draft.threadPlan, monetizationPlan: input.draft.monetizationPlan, characterThreads: input.draft.characterThreads, requestedEpisodeNumbers: missing, revisionInstruction: [input.revisionInstruction, "Generate only the missing episode slots. Preserve completed episodes and begin by engaging the nearest completed episode's exact outgoing pressure."].filter(Boolean).join("\n") }), 2);
+        const repaired = await traced(jobId, `season_episode_repair_${arc.id}_${missing[0]}_${missing.at(-1)}`, input.model.modelId, { arcIds: [arc.id], requestedEpisodeNumbers: missing, guidance, directiveIds: input.draft.writerDirectives.map((directive) => directive.id) }, () => writeSeasonArcEpisodes({ source: input.source, storyState: input.draft.storyState!, ideas: input.draft.ideas, arcs: [arc], allArcs: input.draft.arcs, guidance, writerDirectives: input.draft.writerDirectives, openingBrief: input.draft.openingBrief, model: input.model, existingEpisodes: combined.filter((episode) => episode.number < missing[0]).slice(-2), threadPlan: input.draft.threadPlan, monetizationPlan: input.draft.monetizationPlan, characterThreads: input.draft.characterThreads, requestedEpisodeNumbers: missing, revisionInstruction: [input.revisionInstruction, "Generate only the missing episode slots. Preserve completed episodes and begin by engaging the nearest completed episode's exact outgoing pressure."].filter(Boolean).join("\n") }), 2);
         const replacements = repaired.episodes.map((episode) => {
           const previous = combined.find((candidate) => candidate.number === episode.number);
           return { ...episode, artifactVersion: previous ? previous.artifactVersion + 1 : episode.artifactVersion || 1 };
@@ -355,10 +355,17 @@ async function run(jobId: string): Promise<void> {
     if (input.mode === "spine" || fullRunsSpine) {
       stage = "season_mapping"; setStage(jobId, stage, "generating_spine");
       const mapped = await traced(jobId, stage, model.modelId, { source: input.source, guidance: writerGuidance }, () => mapSeasonStory({ source: input.source, model, guidance: writerGuidance }));
-      draft = { ...draft, storyState: mapped.storyState, spine: mapped.spine, sourceReceipt: input.source.receipt, status: input.mode === "spine" ? "spine_ready" : "generating_ideas" };
+      const recommended = new Set(mapped.recommendedIdeaIds);
+      const ideas = input.mode === "full"
+        ? mapped.ideas.map((idea) => ({ ...idea, preference: recommended.has(idea.id) ? "up" as const : "neutral" as const, selected: recommended.has(idea.id) }))
+        : mapped.ideas;
+      const ideaPages = mapped.pages.map((page) => ({ ...page, ideas: page.ideas.map((idea) => ideas.find((item) => item.id === idea.id) ?? idea) }));
+      draft = { ...draft, storyState: mapped.storyState, spine: mapped.spine, ideaPages, ideas, sourceReceipt: input.source.receipt, warnings: [...new Set([...draft.warnings, ...mapped.warnings])], status: input.mode === "spine" ? "spine_ready" : "generating_arcs" };
       if (input.mode === "full") {
         draft = lockSeasonPhaseDecisions(draft, "story_spine");
         draft = upsertSeasonCheckpoint(draft, "story_beats");
+        draft = lockSeasonPhaseDecisions(draft, "story_beats");
+        draft = upsertSeasonCheckpoint(draft, "episode_plan");
       }
       checkpoint(jobId, draft);
       if (input.mode === "spine") return complete(jobId, input, draft);
@@ -371,10 +378,10 @@ async function run(jobId: string): Promise<void> {
       return complete(jobId, input, draft);
     }
 
-    if (input.mode === "ideas" || fullRunsIdeas) {
+    if (input.mode === "ideas" || (fullRunsIdeas && !draft.ideas.length)) {
       stage = "season_ideation"; setStage(jobId, stage, "generating_ideas");
       const storyState = draft.storyState!;
-      const portfolio = await traced(jobId, "season_idea_portfolio", model.modelId, { storyState, spine: draft.spine, guidance: writerGuidance }, () => generateSeasonIdeaPortfolio({ source: input.source, storyState, spine: draft.spine, guidance: writerGuidance, model }));
+      const portfolio = await traced(jobId, "season_idea_portfolio", model.modelId, { storyState, spine: draft.spine, guidance: writerGuidance }, () => generateSeasonIdeaPortfolio({ storyState, spine: draft.spine, guidance: writerGuidance, model }));
       const ideaPages = portfolio.pages;
       let ideas = ideaPages.flatMap((page) => page.ideas);
       if (input.mode === "full") {
@@ -393,7 +400,7 @@ async function run(jobId: string): Promise<void> {
 
     if (input.mode === "additional_page") {
       stage = "season_ideation"; setStage(jobId, stage, "generating_ideas");
-      const generated = await traced(jobId, "season_ideation_additional", model.modelId, { instruction: input.instruction, spine: draft.spine, priorIdeas: draft.ideas.map(({ title, promise }) => ({ title, promise })) }, () => generateSeasonIdeas({ source: input.source, storyState: draft.storyState!, spine: draft.spine, model, lane: "additional", instruction: input.instruction, priorIdeas: draft.ideas.map(({ title, promise }) => ({ title, promise })) }));
+      const generated = await traced(jobId, "season_ideation_additional", model.modelId, { instruction: input.instruction, spine: draft.spine, priorIdeas: draft.ideas.map(({ title, promise }) => ({ title, promise })) }, () => generateSeasonIdeas({ storyState: draft.storyState!, spine: draft.spine, model, lane: "additional", instruction: input.instruction, priorIdeas: draft.ideas.map(({ title, promise }) => ({ title, promise })) }));
       const pageNumber = draft.ideaPages.length + 1;
       const ideas = generated.map((idea, index) => ({ ...idea, id: `additional-${pageNumber}-${index + 1}` }));
       const page = { id: `idea-page-${pageNumber}`, title: input.instruction || "More ideas", lens: "additional" as const, instruction: input.instruction, ideas, generatedAt: new Date().toISOString() };
@@ -403,7 +410,7 @@ async function run(jobId: string): Promise<void> {
     if (input.mode === "variant") {
       stage = "season_ideation"; setStage(jobId, stage, "generating_ideas");
       const parent = draft.ideas.find((idea) => idea.id === input.targetIdeaId); if (!parent) throw new Error("The parent story idea no longer exists.");
-      const variant = await traced(jobId, "season_idea_variant", model.modelId, { parent, instruction: input.instruction, spine: draft.spine }, () => generateIdeaVariant({ parent, instruction: input.instruction ?? "Create a different take.", storyState: draft.storyState!, spine: draft.spine, source: input.source, model }));
+      const variant = await traced(jobId, "season_idea_variant", model.modelId, { parent, instruction: input.instruction, spine: draft.spine }, () => generateIdeaVariant({ parent, instruction: input.instruction ?? "Create a different take.", storyState: draft.storyState!, spine: draft.spine, model }));
       const pageIndex = draft.ideaPages.findIndex((page) => page.ideas.some((idea) => idea.id === parent.id));
       const pages = draft.ideaPages.map((page, index) => index === pageIndex ? { ...page, ideas: [...page.ideas, variant] } : page);
       draft = { ...draft, ideaPages: pages, ideas: [...draft.ideas, variant], status: "ideas_ready" }; return complete(jobId, input, draft);
@@ -414,7 +421,7 @@ async function run(jobId: string): Promise<void> {
       const selectedIdeaIds = draft.ideas.filter((idea) => idea.preference === "up").map((idea) => idea.id);
       let planned: Awaited<ReturnType<typeof planSeasonArcs>>;
       try {
-        planned = await traced(jobId, stage, model.modelId, { selectedIdeaIds, spine: draft.spine, guidance: writerGuidance, directiveIds: draft.writerDirectives.map((directive) => directive.id), target: input.target }, () => planSeasonArcs({ source: input.source, storyState: draft.storyState!, spine: draft.spine, ideas: draft.ideas, selectedIdeaIds, guidance: writerGuidance, writerDirectives: draft.writerDirectives, model }));
+        planned = await traced(jobId, stage, model.modelId, { selectedIdeaIds, spine: draft.spine, guidance: writerGuidance, directiveIds: draft.writerDirectives.map((directive) => directive.id), target: input.target }, () => planSeasonArcs({ source: input.source, storyState: draft.storyState!, spine: draft.spine, ideas: draft.ideas, selectedIdeaIds, guidance: writerGuidance, writerDirectives: draft.writerDirectives, openingBrief: draft.openingBrief, model }));
       } catch (error) {
         const info = errorInfo(error);
         if (info.code === "PROVIDER_CONFIGURATION" || info.code === "PROVIDER_TRANSIENT") throw error;

@@ -266,7 +266,6 @@ function CompactRow({
   editing = false,
   editor,
   reviewControls,
-  alwaysShowContent = false,
   collapsible = true,
   children,
 }: {
@@ -281,7 +280,6 @@ function CompactRow({
   editing?: boolean;
   editor?: ReactNode;
   reviewControls?: ReactNode;
-  alwaysShowContent?: boolean;
   collapsible?: boolean;
   children: ReactNode;
 }) {
@@ -352,7 +350,7 @@ function CompactRow({
         ) : null}
       </div>
       {reviewControls ? <div className="pb-3">{reviewControls}</div> : null}
-      {open || alwaysShowContent ? (
+      {open ? (
         <div id={`${id}-details`} className="pb-5 text-sm leading-6">
           {children}
         </div>
@@ -757,7 +755,11 @@ export default function SeasonPlanWorkspace({
     : [];
   const keptBatchEpisodes = activeBatchEpisodes.filter((episode) => ["kept", "source_locked"].includes(draft?.episodeReviews[String(episode.number)]?.status ?? "unreviewed"));
   const discardedBatchEpisodes = activeBatchEpisodes.filter((episode) => draft?.episodeReviews[String(episode.number)]?.status === "discarded");
-  const waitingToBegin = phase === "story_spine" && !draft?.spine.length && !isBusy;
+  const waitingToBegin =
+    phase === "story_spine" &&
+    !draft?.spine.length &&
+    !isBusy &&
+    draft?.status !== "recoverable_error";
   const episodeGroupsRef = useRef(episodeGroups);
   const changedIdsRef = useRef(changedIds);
   episodeGroupsRef.current = episodeGroups;
@@ -1520,6 +1522,26 @@ export default function SeasonPlanWorkspace({
           View {hiddenBeatCount} more
         </button>
       ) : null}
+      {selectionValid ? (() => {
+        const targetEpisode = 8;
+        const openingMovement = spine.find((movement) => movement.approximateStartEpisode <= targetEpisode && movement.approximateEndEpisode >= targetEpisode) ?? spine[0];
+        return openingMovement ? (
+          <section className="mt-5 rounded-xl border border-indigo-300/70 bg-indigo-50/50 p-4 dark:border-indigo-900 dark:bg-indigo-950/20" aria-labelledby="opening-brief-title">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 id="opening-brief-title" className="text-sm font-semibold">Opening lock · E1–8</h3>
+              <span className="text-xs text-muted-foreground">Approve this before episode planning</span>
+            </div>
+            <p className="mt-3 text-sm leading-6">{openingMovement.whatChanges || openingMovement.irreversibleTurn}</p>
+            <div className="mt-3 space-y-2 border-t border-indigo-200 pt-3 dark:border-indigo-900">
+              {selectedIdeas.map((idea) => (
+                <p key={idea.id} className="text-sm leading-6 text-muted-foreground">
+                  <span className="font-medium text-foreground">{idea.title}:</span> {idea.promise}
+                </p>
+              ))}
+            </div>
+          </section>
+        ) : null;
+      })() : null}
     </div>
   );
 
@@ -1567,18 +1589,8 @@ export default function SeasonPlanWorkspace({
                       {episodeReviewBadge(reviewStatus, regenerated)}
                       </>
                     }
-                    meta={
-                      episode.ideaIds
-                        .map(
-                          (id) =>
-                            draft.ideas.find((idea) => idea.id === id)?.title ??
-                            id,
-                        )
-                        .join(" · ") || "No selected Story beat"
-                    }
-                    subtitle={
-                      episode.changedState || episode.plot.slice(0, 180)
-                    }
+                    meta={null}
+                    subtitle={episode.openingResponse || episode.changedState}
                     editing={editing}
                     editor={
                       editing ? (
@@ -1615,10 +1627,8 @@ export default function SeasonPlanWorkspace({
                         </button>
                       </div>
                     ) : null}
-                    alwaysShowContent
-                    collapsible={false}
                   >
-                    <p className="text-muted-foreground">{episode.plot}</p>
+                    <p className="text-muted-foreground"><span className="font-medium text-foreground">Full summary:</span> {episode.plot}</p>
                   </CompactRow>
                   </div>
                 );
@@ -1808,7 +1818,7 @@ export default function SeasonPlanWorkspace({
           onClick={() => void sendAction({ kind: "build_story_arcs" })}
           className={`${buttonBase} bg-indigo-600 text-white`}
         >
-          Approve beats & generate episodes
+          Lock E1–8 brief & plan episodes
         </button>
       </div>
     ) : draft.warnings.length ? (

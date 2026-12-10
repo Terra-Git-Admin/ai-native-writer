@@ -23,6 +23,7 @@ import type {
   PlotLabSessionState,
   PlotLabSessionHistoryEntry,
 } from "./contracts";
+import { stripAllManagedSections } from "./season-plan-managed-content";
 import type {
   PlotLabActionRecord,
   PlotLabActionReplayResult,
@@ -1209,7 +1210,7 @@ export class DrizzlePlotLabRepository implements PlotLabRepository {
           createdBy: input.userId,
           createdAt: now,
         }).run();
-        tx.update(tabs).set({ content: JSON.stringify({ type: "doc", content: [] }), updatedAt: now }).where(eq(tabs.id, microdramaPlots.id)).run();
+        tx.update(tabs).set({ content: stripAllManagedSections(microdramaPlots.content), updatedAt: now }).where(eq(tabs.id, microdramaPlots.id)).run();
       }
 
       const replacement = createPlotLabIntakeSession({
