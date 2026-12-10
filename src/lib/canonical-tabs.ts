@@ -1,4 +1,4 @@
-// The fourteen fixed tabs every document carries. Seeded on doc create and
+// The fifteen fixed tabs every document carries. Seeded on doc create and
 // healed into place for legacy docs via the admin backfill route. Protected:
 // title and type cannot be edited, row cannot be deleted, order is locked.
 //
@@ -9,7 +9,7 @@ import { nanoid } from "nanoid";
 
 // Bump when CANONICAL_TABS gains or changes tabs. Each doc tops up once on its
 // next open when its stored canonical_tabs_version is below this, then goes quiet.
-export const CURRENT_CANONICAL_TABS_VERSION = 4;
+export const CURRENT_CANONICAL_TABS_VERSION = 5;
 import type { InferInsertModel } from "drizzle-orm";
 import { tabs } from "./db/schema";
 
@@ -22,6 +22,7 @@ export type CanonicalTabType =
   | "predefined_episodes"
   | "ads"
   | "workbook"
+  | "ai_studio"
   | "world_state"
   | "beat_sequence"
   | "episode_sketches"
@@ -128,11 +129,20 @@ export const CANONICAL_TABS: readonly CanonicalTabSpec[] = [
     content: null,
   },
   {
+    // AI Studio is the controlled conversation workspace that will absorb
+    // Workbook workflows as specialist agents reach capability parity.
+    // Its content lives in ai_chat_history rather than a Tiptap document.
+    type: "ai_studio",
+    title: "AI Studio",
+    position: 8,
+    content: null,
+  },
+  {
     // Multi-Step Episode Pipeline — Step 1 output. Writer locks post-pilot
     // character states + series-end destination here after Build World drafts.
     type: "world_state",
     title: "World State",
-    position: 8,
+    position: 9,
     content: doc([h1("World State")]),
   },
   {
@@ -140,7 +150,7 @@ export const CANONICAL_TABS: readonly CanonicalTabSpec[] = [
     // Suggest Beats and locks the chosen set here.
     type: "beat_sequence",
     title: "Beats",
-    position: 9,
+    position: 10,
     content: doc([h1("Beats")]),
   },
   {
@@ -148,13 +158,13 @@ export const CANONICAL_TABS: readonly CanonicalTabSpec[] = [
     // they are expanded into final Microdrama Plots.
     type: "episode_sketches",
     title: "Episode Sketches",
-    position: 10,
+    position: 11,
     content: doc([h1("Episode Sketches")]),
   },
   {
     type: "plot_lab_decisions",
     title: "Plot Lab Decisions",
-    position: 11,
+    position: 12,
     content: doc([h1("Plot Lab Decisions")]),
   },
   {
@@ -162,7 +172,7 @@ export const CANONICAL_TABS: readonly CanonicalTabSpec[] = [
     // chain + dramatic role tags from Connect the Story here.
     type: "story_logic",
     title: "Story Logic",
-    position: 12,
+    position: 13,
     content: doc([h1("Story Logic")]),
   },
   {
@@ -170,7 +180,7 @@ export const CANONICAL_TABS: readonly CanonicalTabSpec[] = [
     // plus Connect Story output. Content is PlaygroundData JSON, not Tiptap doc.
     type: "pipeline_playground",
     title: "Playground",
-    position: 13,
+    position: 14,
     content: JSON.stringify({ blocks: { world_state: null, beat_sequence: null, story_logic: null } }),
   },
 ];

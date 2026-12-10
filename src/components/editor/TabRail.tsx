@@ -12,6 +12,7 @@ export type TabType =
   | "predefined_episodes"
   | "ads"
   | "workbook"
+  | "ai_studio"
   // Multi-Step Episode Pipeline tabs (pipeline positions 7–9).
   | "world_state"
   | "beat_sequence"
@@ -63,6 +64,7 @@ const TYPE_BADGES: Record<TabType, { label: string; className: string }> = {
     className: "bg-pink-100 dark:bg-pink-900/40 text-pink-700 dark:text-pink-300",
   },
   workbook: { label: "Workbook", className: "bg-teal-100 dark:bg-teal-900/40 text-teal-700 dark:text-teal-300" },
+  ai_studio: { label: "Studio", className: "bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300" },
   world_state: { label: "World State", className: "bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300" },
   beat_sequence: { label: "Beats", className: "bg-orange-100 dark:bg-orange-900/40 text-orange-700 dark:text-orange-300" },
   episode_sketches: { label: "Episode Sketches", className: "bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300" },

@@ -95,3 +95,10 @@ Failed approaches and what worked instead. Check before trying similar approache
 - **What worked:** Keep approved IDs in server-owned state; validate and checkpoint episodes independently; continue parallel arc work; retry only missing episode numbers; show unresolved gaps without a workflow-level hard failure; expose Beat-to-spine and Beat-to-arc integration in the UI.
 - **Note for next time:** Model output should provide creative content, not authoritative workflow identity or completeness bookkeeping. Preserve partial structured output and distinguish “usable with gaps” from “unusable.”
 
+## 2026-12-10 - Clean ANW worktree was handed off before AI-provider readiness
+
+- **What failed:** Localhost was presented for AI Studio testing while AI Settings showed `ENCRYPTION_KEY must be at least 32 characters` and the Studio model endpoint returned no available models. The document could open, but the AI workflow was not usable.
+- **Root cause:** A clean Git worktree does not inherit ignored `.env.local` configuration or provider rows from another worktree's local SQLite database. The initial smoke checked HTTP/document availability but did not complete the required ANW provider-readiness gate.
+- **What worked:** Reuse the established same-project encryption configuration without emitting its value, save the provider key into the worktree-local database through the normal admin settings API, restart the server, then verify provider status, intended model availability, and `/docs` independently. This restored Google/Gemini availability without a paid generation.
+- **Note for next time:** Before handing over ANW localhost, verify the exact worktree and port: auth/bypass works, documents are visible, target feature flags are active, `ENCRYPTION_KEY` is valid, at least one provider is configured and decryptable, `/api/ai/models` contains the intended model, and errors are actionable. Never ask Vikas to rediscover this prerequisite from the UI.
+
