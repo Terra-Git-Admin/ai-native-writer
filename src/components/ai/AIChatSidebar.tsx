@@ -1160,7 +1160,7 @@ export default function AIChatSidebar({
               <div className="grid grid-cols-2 gap-1.5">
                 {[
                   ["Explore directions", "Propose three materially different future plot chains from the current approved plots. Compare what each chain does to the active story threads. Start with compact alternatives; do not write full episode plots yet."],
-                  ["Revise plots", "Revise these plots: [episodes or range]. Preserve these threads: [threads]. Change: [what the writer wants]. Show the affected threads and causal ripple before the apply-ready episode plots."],
+                  ["Revise plots", "Revise these episodes: [episodes or range].\n\nApply these instructions exactly:\n[paste episode-specific changes]\n\nPreserve everything not mentioned. Return only the complete revised episode blocks, ready to apply. Do not explain the impact or summarize the changes."],
                   ["Compress / extend", "I want to [compress or extend] the plot from [current range] to [target range]. Preserve: [threads]. First propose the thread strategy and new episode-block shape; do not generate the full chain until I confirm."],
                   ["Cliffhangers", "Give me micro and macro cliffhanger possibilities for Episode [number]. Retain these threads: [threads]. For each option show required setup, the final visible event, and the next-episode consequence."],
                 ].map(([label, prompt]) => (

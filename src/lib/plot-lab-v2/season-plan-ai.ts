@@ -450,36 +450,52 @@ export async function generateIdeaVariant(input: { parent: SeasonStoryIdea; inst
   return { ...withActivationRecommendation(withValidSpineJourney(result.idea, input.spine)), id: `variant-${Date.now().toString(36)}`, preference: "neutral", selected: false, parentIdeaId: input.parent.id, variantGroupId: input.parent.variantGroupId ?? input.parent.id, artifactVersion: 1 };
 }
 
-export function validateBeatActivationSchedule(input: { ideas: SeasonStoryIdea[]; selectedIdeaIds: string[]; arcs: SeasonArc[]; threadPlan: SeasonThreadPlan[]; characterThreads: SeasonCharacterThread[]; monetizationPlan: SeasonMonetizationPlan }): void {
+export function normalizeBeatActivationSchedule(input: { ideas: SeasonStoryIdea[]; selectedIdeaIds: string[]; arcs: SeasonArc[]; threadPlan: SeasonThreadPlan[]; characterThreads: SeasonCharacterThread[]; monetizationPlan: SeasonMonetizationPlan }): { arcs: SeasonArc[]; threadPlan: SeasonThreadPlan[]; characterThreads: SeasonCharacterThread[]; monetizationPlan: SeasonMonetizationPlan; warnings: string[] } {
   const { ideas, selectedIdeaIds, arcs, threadPlan, characterThreads, monetizationPlan } = input;
   const ideaById = new Map(ideas.map((idea) => [idea.id, idea]));
-  const threadByIdea = new Map(threadPlan.map((thread) => [thread.ideaId, thread]));
   const targetEpisode = monetizationPlan.targetEpisode;
   const postIdeaIds = new Set(selectedIdeaIds.filter((ideaId) => ideaById.get(ideaId)?.activationWindow === "post_monetization"));
-  if (monetizationPlan.convergingIdeaIds.some((ideaId) => postIdeaIds.has(ideaId))) {
-    throw new Error("A post-monetization Story beat cannot converge at the paywall.");
-  }
+  const warnings: string[] = [];
+  const normalizedMonetizationPlan = {
+    ...monetizationPlan,
+    convergingIdeaIds: monetizationPlan.convergingIdeaIds.filter((ideaId) => !postIdeaIds.has(ideaId)),
+  };
+  if (normalizedMonetizationPlan.convergingIdeaIds.length !== monetizationPlan.convergingIdeaIds.length) warnings.push("A post-monetization Story beat was removed from the paywall convergence and preserved for the later runway.");
+  let normalizedArcs = arcs.map((arc) => ({ ...arc, ideaIds: [...arc.ideaIds] }));
+  const normalizedThreads = threadPlan.map((thread) => ({ ...thread, setupEpisodeNumbers: [...(thread.setupEpisodeNumbers ?? [])] }));
+  let normalizedCharacterThreads = characterThreads.map((thread) => ({ ...thread, returnEpisodes: [...thread.returnEpisodes] }));
   for (const ideaId of selectedIdeaIds) {
     const idea = ideaById.get(ideaId);
-    const thread = threadByIdea.get(ideaId);
-    if (!idea || !thread?.activationEpisode) throw new Error(`Story beat ${ideaId} needs an activation episode.`);
+    const thread = normalizedThreads.find((candidate) => candidate.ideaId === ideaId);
+    if (!idea || !thread?.activationEpisode) {
+      warnings.push(`Selected Story beat ${ideaId} needs a clearer activation episode; the usable arc plan was preserved for review.`);
+      continue;
+    }
     if (idea.activationWindow === "pre_monetization" && thread.activationEpisode > targetEpisode) {
-      throw new Error(`Story beat ${ideaId} must activate on or before the paywall.`);
+      thread.activationEpisode = targetEpisode;
+      thread.setupEpisodeNumbers = thread.setupEpisodeNumbers.filter((episode) => episode <= targetEpisode);
+      warnings.push(`Story beat ${ideaId} was moved to the pre-monetization runway so it activates by Episode ${targetEpisode}.`);
     }
     if (idea.activationWindow !== "post_monetization") continue;
-    const scheduledEpisodes = [...(thread.setupEpisodeNumbers ?? []), thread.activationEpisode, thread.turnEpisode, thread.payoffEpisode].filter((episode): episode is number => Number.isInteger(episode));
-    if (scheduledEpisodes.some((episode) => episode <= targetEpisode)) {
-      throw new Error(`Story beat ${ideaId} must remain completely dormant until after the paywall.`);
-    }
-    if (arcs.some((arc) => arc.ideaIds.includes(ideaId) && arc.startEpisode <= targetEpisode)) {
-      throw new Error(`Story beat ${ideaId} cannot appear in an arc that starts before or at the paywall.`);
-    }
-    for (const characterThread of characterThreads.filter((candidate) => candidate.linkedIdeaId === ideaId)) {
-      if ([characterThread.introductionEpisode, ...characterThread.returnEpisodes].some((episode) => episode <= targetEpisode)) {
-        throw new Error(`A character thread linked to ${ideaId} appears before its post-monetization activation.`);
-      }
-    }
+    const firstEligibleEpisode = targetEpisode + 1;
+    const hadEarlySchedule = [thread.activationEpisode, thread.turnEpisode, thread.payoffEpisode, ...thread.setupEpisodeNumbers].some((episode) => typeof episode === "number" && Number.isInteger(episode) && episode <= targetEpisode);
+    thread.setupEpisodeNumbers = [...new Set(thread.setupEpisodeNumbers.filter((episode) => episode > targetEpisode))];
+    thread.activationEpisode = Math.max(thread.activationEpisode, firstEligibleEpisode);
+    thread.turnEpisode = Math.max(thread.turnEpisode ?? thread.activationEpisode, thread.activationEpisode);
+    thread.payoffEpisode = Math.max(thread.payoffEpisode ?? thread.turnEpisode, thread.turnEpisode);
+    const earlyArcCount = normalizedArcs.filter((arc) => arc.startEpisode <= targetEpisode && arc.ideaIds.includes(ideaId)).length;
+    normalizedArcs = normalizedArcs.map((arc) => arc.startEpisode <= targetEpisode ? { ...arc, ideaIds: arc.ideaIds.filter((candidate) => candidate !== ideaId) } : arc);
+    let adjustedCharacterThread = false;
+    normalizedCharacterThreads = normalizedCharacterThreads.map((characterThread) => {
+      if (characterThread.linkedIdeaId !== ideaId) return characterThread;
+      const introductionEpisode = Math.max(characterThread.introductionEpisode, firstEligibleEpisode);
+      const returnEpisodes = [...new Set(characterThread.returnEpisodes.filter((episode) => episode >= introductionEpisode))];
+      adjustedCharacterThread ||= introductionEpisode !== characterThread.introductionEpisode || returnEpisodes.length !== characterThread.returnEpisodes.length;
+      return { ...characterThread, introductionEpisode, returnEpisodes };
+    });
+    if (hadEarlySchedule || earlyArcCount || adjustedCharacterThread) warnings.push(`Story beat ${ideaId} was kept dormant through Episode ${targetEpisode}; premature setup was moved or removed without discarding the arc plan.`);
   }
+  return { arcs: normalizedArcs, threadPlan: normalizedThreads, characterThreads: normalizedCharacterThreads, monetizationPlan: normalizedMonetizationPlan, warnings: [...new Set(warnings)] };
 }
 
 export function normalizeArcPlan(input: { result: SeasonArcPlanResult; nextEpisode: number; ideas: SeasonStoryIdea[]; spine?: SeasonSpineMovement[] }): { result: SeasonArcPlanResult; warnings: string[] } {
@@ -550,9 +566,9 @@ export function normalizeArcPlan(input: { result: SeasonArcPlanResult; nextEpiso
     ...result.monetizationPlan,
     convergingIdeaIds: (result.monetizationPlan?.convergingIdeaIds ?? []).filter((id) => selectedIdeaIds.includes(id)),
   };
-  validateBeatActivationSchedule({ ideas, selectedIdeaIds, arcs, threadPlan, characterThreads, monetizationPlan });
-  const uniqueWarnings = [...new Set(warnings)];
-  return { result: { ...result, endingEpisode: normalizedEnding, selectedIdeaIds, arcs, threadPlan, characterThreads, monetizationPlan, warnings: uniqueWarnings }, warnings: uniqueWarnings };
+  const activation = normalizeBeatActivationSchedule({ ideas, selectedIdeaIds, arcs, threadPlan, characterThreads, monetizationPlan });
+  const uniqueWarnings = [...new Set([...warnings, ...activation.warnings])];
+  return { result: { ...result, endingEpisode: normalizedEnding, selectedIdeaIds, arcs: activation.arcs, threadPlan: activation.threadPlan, characterThreads: activation.characterThreads, monetizationPlan: activation.monetizationPlan, warnings: uniqueWarnings }, warnings: uniqueWarnings };
 }
 
 export async function planSeasonArcs(input: {

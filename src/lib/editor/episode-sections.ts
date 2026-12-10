@@ -84,3 +84,27 @@ export function extractEpisodeSections(contentJson: string | null): EpisodeSecti
   flush();
   return episodes;
 }
+
+export function removeEpisodeSections(contentJson: string | null, episodeNumbers: Iterable<number>): string {
+  if (!contentJson) return JSON.stringify({ type: "doc", content: [] });
+
+  let doc: TiptapNode;
+  try {
+    doc = JSON.parse(contentJson) as TiptapNode;
+  } catch {
+    return contentJson;
+  }
+
+  const targets = new Set(episodeNumbers);
+  const content: TiptapNode[] = [];
+  let removing = false;
+
+  for (const node of doc.content ?? []) {
+    const text = textOf(node).trim();
+    const episodeNumber = episodeHeadingNumber(node, text);
+    if (episodeNumber != null) removing = targets.has(episodeNumber);
+    if (!removing) content.push(node);
+  }
+
+  return JSON.stringify({ ...doc, type: "doc", content });
+}

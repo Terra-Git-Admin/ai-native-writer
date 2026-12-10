@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { buildBulkPreview, parseEpisodeSections } from "../src/lib/predefined-bulk/catalog.ts";
+import { buildFeedbackItemCopies, inferFeedbackTargets } from "../src/lib/predefined-bulk/feedback-targeting.ts";
 
 function text(value) {
   return { type: "text", text: value };
@@ -47,12 +48,32 @@ assert.match(duplicate.issues.join(" "), /Duplicate Microdrama Plot episode numb
 const malformed = buildBulkPreview(doc([paragraph("A plot without an episode heading.")]), null);
 assert.match(malformed.issues.join(" "), /no numbered episode headings/i);
 
+const stagedItems = [
+  { episodeNumber: 12, episodeTitle: "Episode 12: The Ledger", draftText: "Episode 12\n\nSeq 1 — Office\nMina opens the red ledger." },
+  { episodeNumber: 13, episodeTitle: "Episode 13: A Quiet Warning", draftText: "Episode 13\n\nSeq 1 — Hall\nJae warns Mina to leave." },
+  { episodeNumber: 14, episodeTitle: "Episode 14: The Answer", draftText: "Episode 14\n\nSeq 1 — Roof\nMina gives Jae her answer." },
+];
+assert.deepEqual(inferFeedbackTargets("Revise Episode 13.", stagedItems).episodeNumbers, [13]);
+assert.deepEqual(inferFeedbackTargets("Revise Episodes 12–14.", stagedItems).episodeNumbers, [12, 13, 14]);
+assert.deepEqual(inferFeedbackTargets("Tighten 12-13 without changing the ending.", stagedItems).episodeNumbers, [12, 13]);
+assert.deepEqual(inferFeedbackTargets("The Ledger needs a sharper ending.", stagedItems).episodeNumbers, [12]);
+assert.deepEqual(inferFeedbackTargets('Change the line "Jae warns Mina to leave".', stagedItems).episodeNumbers, [13]);
+assert.deepEqual(
+  inferFeedbackTargets("Make the whole batch less repetitive.", stagedItems),
+  { episodeNumbers: [12, 13, 14], defaultedToAll: true, reason: "entire_batch" },
+);
+const copied = buildFeedbackItemCopies(stagedItems, [13]);
+assert.equal(copied[0].draftText, stagedItems[0].draftText, "Unaffected drafts must be byte-identical.");
+assert.equal(copied[0].revisionStatus, "unchanged");
+assert.equal(copied[1].revisionStatus, null);
+
 const service = await readFile(new URL("../src/lib/predefined-bulk/service.ts", import.meta.url), "utf8");
 const workspace = await readFile(new URL("../src/components/labs/PredefinedBulkWorkspace.tsx", import.meta.url), "utf8");
 const stageWorkspace = await readFile(new URL("../src/components/labs/PredefinedLabStageWorkspace.tsx", import.meta.url), "utf8");
 const editRoute = await readFile(new URL("../src/app/api/ai/edit/route.ts", import.meta.url), "utf8");
 const migration = await readFile(new URL("../drizzle/0018_glorious_king_cobra.sql", import.meta.url), "utf8");
 const enhancementMigration = await readFile(new URL("../drizzle/0019_predefined_bulk_enhancement.sql", import.meta.url), "utf8");
+const workflowV2Migration = await readFile(new URL("../drizzle/0022_motionless_onslaught.sql", import.meta.url), "utf8");
 
 assert.match(service, /previousEpisodePolicy: "all_earlier"/);
 assert.match(service, /predef_lab_beats[\s\S]*predef_lab_dialogue_design[\s\S]*predef_lab_draft/);
@@ -61,6 +82,11 @@ assert.match(service, /capturePredefinedTiptapSnapshots/);
 assert.match(service, /SOURCE_CHANGED/);
 assert.match(service, /status: "paused"/);
 assert.match(service, /createPredefinedBulkEnhancementRun/);
+assert.match(service, /createPredefinedBulkFeedbackRun/);
+assert.match(service, /approvePredefinedBulkRun/);
+assert.match(service, /workflowVersion: 2/);
+assert.match(service, /revisionStatus: "feedback_failed"/);
+assert.match(service, /capturePredefinedTiptapSnapshots/);
 assert.match(service, /run\.runKind === "enhance"/);
 assert.match(service, /validateDialogueEnhancement/);
 assert.match(service, /validateVisualEnhancement/);
@@ -73,6 +99,10 @@ assert.match(workspace, /role="status" aria-atomic="true"/);
 assert.match(workspace, /Retry episode/);
 assert.match(workspace, /Stop bulk generation/);
 assert.match(workspace, /Enhance generated episodes/);
+assert.match(workspace, /Review feedback scope/);
+assert.match(workspace, /Approve &amp; move to Predefined Episodes/);
+assert.match(workspace, /Feedback failed — previous draft retained/);
+assert.match(workspace, /copied byte-for-byte/);
 assert.match(workspace, /Gemini 3\.1 Pro/);
 assert.match(service, /modelId: "gemini-3\.1-pro-preview"/);
 assert.match(service, /getAIModel\("gemini-3\.1-pro-preview", true\)/);
@@ -86,5 +116,12 @@ assert.doesNotMatch(migration, /ALTER TABLE `plot_lab_/);
 assert.match(enhancementMigration, /ALTER TABLE `predefined_bulk_runs` ADD `run_kind`/);
 assert.match(enhancementMigration, /ALTER TABLE `predefined_bulk_runs` ADD `source_run_id`/);
 assert.doesNotMatch(enhancementMigration, /ALTER TABLE `tabs`/);
+assert.match(workflowV2Migration, /ADD `workflow_version` integer DEFAULT 1 NOT NULL/);
+assert.match(workflowV2Migration, /ADD `feedback_text` text/);
+assert.match(workflowV2Migration, /ADD `confirmed_episode_targets` text/);
+assert.match(workflowV2Migration, /ADD `approved_by` text/);
+assert.match(workflowV2Migration, /ADD `approved_at` integer/);
+assert.match(workflowV2Migration, /ADD `approval_metadata` text/);
+assert.match(workflowV2Migration, /ADD `revision_status` text/);
 
 console.log("Predefined bulk generation regression checks passed.");

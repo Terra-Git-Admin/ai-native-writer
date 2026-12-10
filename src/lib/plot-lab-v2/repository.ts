@@ -1,14 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, lt } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "../db/schema";
 import {
   aiJobs,
+  documentVersions,
   documents,
   plotLabActions,
   plotLabMessages,
   plotLabOutputs,
   plotLabProposals,
   plotLabSessions,
+  tabs,
 } from "../db/schema";
 import type {
   PlotLabActionEnvelope,
@@ -1194,6 +1197,19 @@ export class DrizzlePlotLabRepository implements PlotLabRepository {
             )
           )
           .run();
+      }
+
+      const microdramaPlots = tx.select().from(tabs).where(and(eq(tabs.documentId, input.documentId), eq(tabs.type, "microdrama_plots"))).get();
+      if (microdramaPlots?.content) {
+        tx.insert(documentVersions).values({
+          id: randomUUID(),
+          documentId: input.documentId,
+          tabId: microdramaPlots.id,
+          content: microdramaPlots.content,
+          createdBy: input.userId,
+          createdAt: now,
+        }).run();
+        tx.update(tabs).set({ content: JSON.stringify({ type: "doc", content: [] }), updatedAt: now }).where(eq(tabs.id, microdramaPlots.id)).run();
       }
 
       const replacement = createPlotLabIntakeSession({

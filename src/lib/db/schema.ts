@@ -862,10 +862,13 @@ export const predefinedBulkRuns = sqliteTable(
   "predefined_bulk_runs",
   {
     id: text("id").primaryKey(),
-    runKind: text("run_kind", { enum: ["generate", "enhance"] })
+    runKind: text("run_kind", { enum: ["generate", "enhance", "feedback"] })
       .notNull()
       .default("generate"),
+    workflowVersion: integer("workflow_version").notNull().default(1),
     sourceRunId: text("source_run_id"),
+    feedbackText: text("feedback_text"),
+    confirmedEpisodeTargets: text("confirmed_episode_targets"),
     documentId: text("document_id")
       .notNull()
       .references(() => documents.id, { onDelete: "cascade" }),
@@ -876,7 +879,7 @@ export const predefinedBulkRuns = sqliteTable(
       .notNull()
       .references(() => tabs.id, { onDelete: "cascade" }),
     status: text("status", {
-      enum: ["pending", "running", "paused", "completed", "cancelled"],
+      enum: ["pending", "running", "paused", "completed", "cancelled", "approved"],
     })
       .notNull()
       .default("pending"),
@@ -888,6 +891,9 @@ export const predefinedBulkRuns = sqliteTable(
     skippedItems: integer("skipped_items").notNull().default(0),
     currentEpisode: integer("current_episode"),
     failureReason: text("failure_reason"),
+    approvedBy: text("approved_by").references(() => users.id, { onDelete: "set null" }),
+    approvedAt: integer("approved_at", { mode: "timestamp" }),
+    approvalMetadata: text("approval_metadata"),
     createdBy: text("created_by")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -935,6 +941,9 @@ export const predefinedBulkRunItems = sqliteTable(
     beatsOutput: text("beats_output"),
     dialogueOutput: text("dialogue_output"),
     draftOutput: text("draft_output"),
+    revisionStatus: text("revision_status", {
+      enum: ["revised", "unchanged", "feedback_failed"],
+    }),
     generationRunId: text("generation_run_id").references(() => generationRuns.id, { onDelete: "set null" }),
     savedSectionUid: text("saved_section_uid"),
     attemptCount: integer("attempt_count").notNull().default(0),

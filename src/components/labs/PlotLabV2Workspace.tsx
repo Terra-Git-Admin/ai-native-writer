@@ -183,6 +183,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   const [loading, setLoading] = useState(true);
   const [mutating, setMutating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastActionErrorCode, setLastActionErrorCode] = useState<string | null>(null);
   const [seed, setSeed] = useState("");
   const [referencesOpen, setReferencesOpen] = useState(false);
   const [references, setReferences] = useState<ReferenceDraft[]>([]);
@@ -315,6 +316,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
     if (mutating) return false;
     setMutating(true);
     setError(null);
+    setLastActionErrorCode(null);
     try {
       const response = await fetch(`/api/documents/${documentId}/plot-lab/actions`, {
         method: "POST",
@@ -328,6 +330,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
       const body = (await response.json().catch(() => ({}))) as ThreadResponse;
       if (!response.ok) {
         if (isThreadResponse(body.canonical)) setThread(body.canonical);
+        setLastActionErrorCode(body.code ?? null);
         throw new Error(body.error || `Plot Lab could not complete that action (${response.status}).`);
       }
       if (!isThreadResponse(body)) throw new Error("Plot Lab returned an incomplete response.");
@@ -629,6 +632,8 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
                 disabled={mutating}
                 onClick={() => {
                   setMenuOpen(false);
+                  setError(null);
+                  setLastActionErrorCode(null);
                   setRestartCheckpointId(thread.session?.seasonPlanDraft?.checkpoints.at(-1)?.id ?? "scratch");
                   setRestartOpen(true);
                 }}
@@ -1157,12 +1162,42 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
       {restartOpen ? (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm">
           <div role="dialog" aria-modal="true" aria-labelledby="plot-lab-restart-title" className="max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-card p-5 shadow-xl">
-            <h3 id="plot-lab-restart-title" className="text-base font-semibold text-foreground">Where should Levi restart?</h3>
+            <div className="flex items-start justify-between gap-3">
+              <h3 id="plot-lab-restart-title" className="text-base font-semibold text-foreground">Where should Levi restart?</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setRestartOpen(false);
+                  setError(null);
+                  setLastActionErrorCode(null);
+                }}
+                disabled={mutating}
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-50"
+                aria-label="Close restart dialog"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
               {thread.session
-                ? "The current route stays available as read-only history. A checkpoint restart keeps earlier approved work and regenerates the selected step and everything after it. Document tabs are not changed."
+                ? restartCheckpointId === "scratch"
+                  ? "The current route stays available as read-only history. Restarting from scratch clears the planning session and the current Microdrama Plots so Levi reads a genuinely clean source."
+                  : "The current route stays available as read-only history. A checkpoint restart keeps earlier approved work and regenerates the selected step and everything after it. Document tabs are not changed."
                 : "This clears the current seed, references, and any unsent feedback so you can begin again with a clean Levi workspace."}
             </p>
+            {thread.session && restartCheckpointId === "scratch" ? (
+              <div className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm leading-6 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
+                <span className="font-semibold">Microdrama Plots will be cleared.</span> A version snapshot is saved first for recovery. Other document tabs are not changed.
+              </div>
+            ) : null}
+            {error ? (
+              <div role="alert" className="mt-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm leading-6 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+                <p className="font-medium">{error}</p>
+                {lastActionErrorCode === "SOURCE_CONFLICT" ? (
+                  <p className="mt-1">Choose Restart from scratch to use the latest document content, or Cancel to keep this route unchanged.</p>
+                ) : null}
+              </div>
+            ) : null}
             {thread.session?.seasonPlanDraft?.checkpoints.length ? (
               <fieldset className="mt-4 space-y-2">
                 <legend className="text-sm font-semibold">Available checkpoints</legend>
@@ -1173,14 +1208,22 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
                   </label>
                 ))}
                 <label className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 ${restartCheckpointId === "scratch" ? "border-red-500 bg-red-50/60 dark:bg-red-950/20" : "border-border"}`}>
-                  <input type="radio" name="restart-checkpoint" value="scratch" checked={restartCheckpointId === "scratch"} onChange={() => setRestartCheckpointId("scratch")} className="mt-1 h-4 w-4" />
-                  <span><span className="block text-sm font-semibold">Restart from scratch</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">Clear scope, guidance, interviews, and all generated work.</span></span>
+                  <input type="radio" name="restart-checkpoint" value="scratch" checked={restartCheckpointId === "scratch"} onChange={() => {
+                    setRestartCheckpointId("scratch");
+                    setError(null);
+                    setLastActionErrorCode(null);
+                  }} className="mt-1 h-4 w-4" />
+                  <span><span className="block text-sm font-semibold">Restart from scratch</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">Clear scope, guidance, interviews, generated work, and Microdrama Plots.</span></span>
                 </label>
               </fieldset>
             ) : null}
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setRestartOpen(false)} disabled={mutating} className="min-h-10 rounded-md px-3 text-sm font-medium hover:bg-muted">Cancel</button>
-              <button type="button" onClick={() => void restartFromSelection()} disabled={mutating} className={`inline-flex min-h-10 items-center gap-2 rounded-md px-3 text-sm font-medium text-white disabled:opacity-50 ${restartCheckpointId === "scratch" ? "bg-red-600 hover:bg-red-500" : "bg-indigo-600 hover:bg-indigo-500"}`}>
+              <button type="button" onClick={() => {
+                setRestartOpen(false);
+                setError(null);
+                setLastActionErrorCode(null);
+              }} disabled={mutating} className="min-h-10 rounded-md px-3 text-sm font-medium hover:bg-muted">Cancel</button>
+              <button type="button" onClick={() => void restartFromSelection()} disabled={mutating || (lastActionErrorCode === "SOURCE_CONFLICT" && restartCheckpointId !== "scratch")} className={`inline-flex min-h-10 items-center gap-2 rounded-md px-3 text-sm font-medium text-white disabled:opacity-50 ${restartCheckpointId === "scratch" ? "bg-red-600 hover:bg-red-500" : "bg-indigo-600 hover:bg-indigo-500"}`}>
                 {mutating ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCcw className="h-4 w-4" aria-hidden="true" />}
                 {restartCheckpointId === "scratch" ? "Restart from scratch" : "Archive & restart"}
               </button>

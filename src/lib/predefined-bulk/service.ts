@@ -17,6 +17,7 @@ import {
   PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT,
   PREDEFINED_LAB_DIALOGUE_PASS_PROMPT,
   PREDEFINED_LAB_DRAFT_PROMPT,
+  PREDEFINED_LAB_ITERATE_PROMPT,
   PREDEFINED_LAB_VISUAL_PASS_PROMPT,
 } from "@/lib/ai/prompts";
 import {
@@ -41,17 +42,23 @@ import {
   validateDialogueEnhancement,
   validateVisualEnhancement,
 } from "@/lib/ai/predefined-lab-enhancement-validation";
+import {
+  buildFeedbackItemCopies,
+  inferFeedbackTargets,
+  type FeedbackTargetInference,
+} from "@/lib/predefined-bulk/feedback-targeting";
 
 type BulkRun = typeof predefinedBulkRuns.$inferSelect;
 type BulkItem = typeof predefinedBulkRunItems.$inferSelect;
 
-type GenerationMode = "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft";
+type GenerationMode = "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft" | "predef_lab_iterate";
 type EnhancementMode = "predef_lab_dialogue_pass" | "predef_lab_visual_pass";
 
 const FALLBACK_PROMPTS: Record<GenerationMode | EnhancementMode, string> = {
   predef_lab_beats: PREDEFINED_LAB_BEATS_PROMPT,
   predef_lab_dialogue_design: PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT,
   predef_lab_draft: PREDEFINED_LAB_DRAFT_PROMPT,
+  predef_lab_iterate: PREDEFINED_LAB_ITERATE_PROMPT,
   predef_lab_dialogue_pass: PREDEFINED_LAB_DIALOGUE_PASS_PROMPT,
   predef_lab_visual_pass: PREDEFINED_LAB_VISUAL_PASS_PROMPT,
 };
@@ -60,6 +67,23 @@ const workersGlobal = globalThis as unknown as {
   __predefinedBulkWorkers?: Map<string, AbortController>;
 };
 const activeWorkers = (workersGlobal.__predefinedBulkWorkers ??= new Map());
+type StageGeneratorInput = {
+  mode: GenerationMode;
+  modelId: string;
+  orientation: ReturnType<typeof parseDocumentOrientation>;
+  context: string;
+  signal: AbortSignal;
+};
+let testStageGenerator: ((input: StageGeneratorInput) => Promise<string>) | null = null;
+
+export function setPredefinedBulkStageGeneratorForTests(
+  generator: ((input: StageGeneratorInput) => Promise<string>) | null
+) {
+  if (process.env.NODE_ENV !== "test") {
+    throw new Error("The bulk stage generator override is available only in tests.");
+  }
+  testStageGenerator = generator;
+}
 
 export class PredefinedBulkError extends Error {
   constructor(public code: string, message: string, public status = 400) {
@@ -93,11 +117,26 @@ export async function getPredefinedBulkPreview(documentId: string): Promise<{
   };
 }
 
+function parseConfirmedTargets(value: string | null): number[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((episode): episode is number => typeof episode === "number" && Number.isInteger(episode))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 function publicRun(run: BulkRun, items: BulkItem[]) {
   return {
     id: run.id,
     runKind: run.runKind,
+    workflowVersion: run.workflowVersion,
     sourceRunId: run.sourceRunId,
+    feedbackText: run.feedbackText,
+    confirmedEpisodeTargets: parseConfirmedTargets(run.confirmedEpisodeTargets),
     documentId: run.documentId,
     status: run.status,
     modelId: run.modelId,
@@ -106,6 +145,7 @@ function publicRun(run: BulkRun, items: BulkItem[]) {
     skippedItems: run.skippedItems,
     currentEpisode: run.currentEpisode,
     failureReason: run.failureReason,
+    approvedAt: run.approvedAt,
     createdAt: run.createdAt,
     startedAt: run.startedAt,
     completedAt: run.completedAt,
@@ -120,6 +160,8 @@ function publicRun(run: BulkRun, items: BulkItem[]) {
       attemptCount: item.attemptCount,
       failureReason: item.failureReason,
       savedSectionUid: item.savedSectionUid,
+      draftText: item.draftOutput,
+      revisionStatus: item.revisionStatus,
       completedAt: item.completedAt,
     })),
   };
@@ -181,6 +223,7 @@ export async function createPredefinedBulkRun(input: {
     tx.insert(predefinedBulkRuns).values({
       id: runId,
       runKind: "generate",
+      workflowVersion: 2,
       sourceRunId: null,
       documentId: input.documentId,
       plotTabId: plotTab.id,
@@ -237,6 +280,149 @@ function normalizeDraftText(value: string): string {
     .join("\n");
 }
 
+function stagedDraftContext(item: Pick<BulkItem, "episodeTitle" | "draftOutput">) {
+  return {
+    content: `[H3] ${item.episodeTitle}\n${item.draftOutput?.trim() ?? ""}`.trim(),
+  };
+}
+
+async function loadCompletedStagedSource(documentId: string, sourceRunId: string) {
+  const sourceRun = await db.query.predefinedBulkRuns.findFirst({
+    where: and(
+      eq(predefinedBulkRuns.id, sourceRunId),
+      eq(predefinedBulkRuns.documentId, documentId)
+    ),
+  });
+  if (
+    !sourceRun ||
+    sourceRun.workflowVersion < 2 ||
+    !["generate", "feedback"].includes(sourceRun.runKind)
+  ) {
+    throw new PredefinedBulkError("SOURCE_RUN_NOT_FOUND", "The staged bulk batch is unavailable.", 404);
+  }
+  if (sourceRun.status !== "completed") {
+    throw new PredefinedBulkError("SOURCE_RUN_INCOMPLETE", "Finish the staged batch before continuing.", 409);
+  }
+  const sourceItems = await db.query.predefinedBulkRunItems.findMany({
+    where: eq(predefinedBulkRunItems.runId, sourceRun.id),
+    orderBy: [asc(predefinedBulkRunItems.positionIndex)],
+  });
+  if (!sourceItems.length || sourceItems.some((item) => item.status !== "completed" || !item.draftOutput)) {
+    throw new PredefinedBulkError("SOURCE_RUN_INCOMPLETE", "The staged batch is missing a completed draft.", 409);
+  }
+  return { sourceRun, sourceItems };
+}
+
+export async function inferPredefinedBulkFeedbackTargets(input: {
+  documentId: string;
+  userId: string;
+  sourceRunId: string;
+  feedback: string;
+}): Promise<FeedbackTargetInference> {
+  const doc = await db.query.documents.findFirst({ where: eq(documents.id, input.documentId) });
+  if (!doc || doc.ownerId !== input.userId) throw new PredefinedBulkError("FORBIDDEN", "Forbidden.", 403);
+  const { sourceItems } = await loadCompletedStagedSource(input.documentId, input.sourceRunId);
+  return inferFeedbackTargets(
+    input.feedback,
+    sourceItems.map((item) => ({
+      episodeNumber: item.episodeNumber,
+      episodeTitle: item.episodeTitle,
+      draftText: item.draftOutput ?? "",
+    }))
+  );
+}
+
+export async function createPredefinedBulkFeedbackRun(input: {
+  documentId: string;
+  userId: string;
+  sourceRunId: string;
+  feedback: string;
+  confirmedEpisodeNumbers: number[];
+}) {
+  const feedback = input.feedback.trim();
+  if (!feedback) throw new PredefinedBulkError("FEEDBACK_REQUIRED", "Feedback is required.", 400);
+  const { doc } = await loadDocumentTabs(input.documentId);
+  if (doc.ownerId !== input.userId) throw new PredefinedBulkError("FORBIDDEN", "Forbidden.", 403);
+  const { sourceRun, sourceItems } = await loadCompletedStagedSource(input.documentId, input.sourceRunId);
+  const available = new Set(sourceItems.map((item) => item.episodeNumber));
+  const confirmed = [...new Set(input.confirmedEpisodeNumbers)]
+    .filter((episode) => Number.isInteger(episode) && available.has(episode))
+    .sort((a, b) => a - b);
+  if (!confirmed.length) {
+    throw new PredefinedBulkError("TARGETS_REQUIRED", "Confirm at least one episode for feedback.", 400);
+  }
+
+  const [activeRun, activeJob] = await Promise.all([
+    db.query.predefinedBulkRuns.findFirst({
+      where: and(
+        eq(predefinedBulkRuns.documentId, input.documentId),
+        inArray(predefinedBulkRuns.status, ["pending", "running", "paused"])
+      ),
+    }),
+    db.query.aiJobs.findFirst({
+      where: and(eq(aiJobs.documentId, input.documentId), inArray(aiJobs.status, ["pending", "running"])),
+    }),
+  ]);
+  if (activeRun) throw new PredefinedBulkError("RUN_ACTIVE", "A bulk run is already active for this document.", 409);
+  if (activeJob) throw new PredefinedBulkError("AI_BUSY", "Another document generation is already running.", 409);
+
+  const copies = buildFeedbackItemCopies(
+    sourceItems.map((item) => ({ ...item, draftText: item.draftOutput ?? "" })),
+    confirmed
+  );
+  const runId = `pbulk_${nanoid(12)}`;
+  const now = new Date();
+  db.transaction((tx) => {
+    tx.insert(predefinedBulkRuns).values({
+      id: runId,
+      runKind: "feedback",
+      workflowVersion: 2,
+      sourceRunId: sourceRun.id,
+      feedbackText: feedback,
+      confirmedEpisodeTargets: JSON.stringify(confirmed),
+      documentId: input.documentId,
+      plotTabId: sourceRun.plotTabId,
+      predefinedTabId: sourceRun.predefinedTabId,
+      status: "pending",
+      modelId: sourceRun.modelId,
+      thinking: sourceRun.thinking,
+      planHash: `feedback:${sourceRun.id}:${confirmed.join(",")}:${nanoid(8)}`,
+      totalItems: copies.length,
+      completedItems: copies.filter((item) => !item.targeted).length,
+      skippedItems: 0,
+      createdBy: input.userId,
+      createdAt: now,
+      updatedAt: now,
+    }).run();
+    tx.insert(predefinedBulkRunItems).values(
+      copies.map((item) => ({
+        id: `pbi_${nanoid(12)}`,
+        runId,
+        episodeNumber: item.episodeNumber,
+        episodeTitle: item.episodeTitle,
+        positionIndex: item.positionIndex,
+        plotSectionUid: item.plotSectionUid,
+        plotText: item.plotText,
+        plotHash: item.plotHash,
+        promptText: item.promptText,
+        status: item.targeted ? "pending" as const : "completed" as const,
+        currentStage: item.targeted ? "pending" as const : "complete" as const,
+        beatsOutput: item.beatsOutput,
+        dialogueOutput: item.dialogueOutput,
+        draftOutput: item.draftText,
+        generationRunId: item.generationRunId,
+        attemptCount: 0,
+        revisionStatus: item.revisionStatus,
+        completedAt: item.targeted ? null : now,
+        createdAt: now,
+        updatedAt: now,
+      }))
+    ).run();
+  });
+  startPredefinedBulkRun(runId);
+  return getPredefinedBulkRun(input.documentId, runId);
+}
+
 export async function createPredefinedBulkEnhancementRun(input: {
   documentId: string;
   userId: string;
@@ -255,6 +441,13 @@ export async function createPredefinedBulkEnhancementRun(input: {
   }
   if (sourceRun.status !== "completed") {
     throw new PredefinedBulkError("SOURCE_RUN_INCOMPLETE", "Finish Bulk Generate before enhancing its episodes.", 409);
+  }
+  if (sourceRun.workflowVersion >= 2) {
+    throw new PredefinedBulkError(
+      "WORKFLOW_V2_STAGED",
+      "Workflow-v2 drafts stay in Bulk Predefined. Use batch feedback, then approve the complete batch.",
+      409
+    );
   }
   const sourceItems = await db.query.predefinedBulkRunItems.findMany({
     where: and(
@@ -299,6 +492,7 @@ export async function createPredefinedBulkEnhancementRun(input: {
     tx.insert(predefinedBulkRuns).values({
       id: runId,
       runKind: "enhance",
+      workflowVersion: 1,
       sourceRunId: sourceRun.id,
       documentId: input.documentId,
       plotTabId: sourceRun.plotTabId,
@@ -356,13 +550,8 @@ async function resolveSystemPrompt(mode: GenerationMode | EnhancementMode, orien
   return base;
 }
 
-async function generateStage(input: {
-  mode: GenerationMode;
-  modelId: string;
-  orientation: ReturnType<typeof parseDocumentOrientation>;
-  context: string;
-  signal: AbortSignal;
-}): Promise<string> {
+async function generateStage(input: StageGeneratorInput): Promise<string> {
+  if (testStageGenerator) return testStageGenerator(input);
   let context = input.context;
   if (input.mode === "predef_lab_dialogue_design") {
     const supplemental = `## Dialogue Quality Guide\n${await getActivePredefinedLabDialogueGuide()}\n\n## Dialogue Reference Pack\n${await getActivePredefinedLabDialogueReferencePack()}`;
@@ -553,6 +742,70 @@ async function checkpointVersion(documentId: string, tabId: string, content: str
   }
 }
 
+async function previousEpisodeContexts(run: BulkRun, episodeNumber: number) {
+  const target = await db.query.tabs.findFirst({ where: eq(tabs.id, run.predefinedTabId) });
+  const byEpisode = new Map<number, { content: string }>();
+  for (const episode of parseEpisodeSections(target?.content ?? null)) {
+    if (episode.episodeNumber < episodeNumber) byEpisode.set(episode.episodeNumber, episode);
+  }
+  if (run.workflowVersion >= 2) {
+    const staged = await db.query.predefinedBulkRunItems.findMany({
+      where: eq(predefinedBulkRunItems.runId, run.id),
+      orderBy: [asc(predefinedBulkRunItems.positionIndex)],
+    });
+    for (const earlier of staged) {
+      if (earlier.episodeNumber < episodeNumber && earlier.draftOutput) {
+        byEpisode.set(earlier.episodeNumber, stagedDraftContext(earlier));
+      }
+    }
+  }
+  return [...byEpisode.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([, episode]) => episode);
+}
+
+async function stageItem(run: BulkRun, item: BulkItem): Promise<void> {
+  const draft = item.draftOutput ?? "";
+  const validation = validateDraft(draft);
+  if (validation) throw new Error(validation);
+  const generated = await createOrReuseGenerationRun({
+    documentId: run.documentId,
+    createdBy: run.createdBy,
+    labRunId: item.id,
+    targetPlotText: item.plotText,
+    targetPlotSectionUid: item.plotSectionUid,
+    targetEpisodeNumber: item.episodeNumber,
+    targetTitle: item.episodeTitle,
+    selectedContext: { source: "predefined_bulk", runId: run.id, previousEpisodePolicy: "all_earlier" },
+    writerInstruction: run.runKind === "feedback" ? run.feedbackText ?? item.promptText : item.promptText,
+    modelId: run.modelId,
+    promptMode: run.runKind === "feedback" ? "predef_lab_iterate" : "predef_lab_draft",
+  });
+  await captureTextSnapshot({
+    documentId: run.documentId,
+    tabId: run.predefinedTabId,
+    artifactType: "predefined_episode",
+    sourceSurface: "predefined_lab",
+    snapshotKind: run.runKind === "feedback" ? "interim_generation" : "first_generation",
+    textRaw: draft,
+    episodeNumber: item.episodeNumber,
+    episodeTitle: item.episodeTitle,
+    labRunId: generated.generationRunId,
+    labTurnId: `${item.id}:${run.runKind === "feedback" ? "feedback" : "draft"}`,
+    generationRunId: generated.generationRunId,
+    spineId: generated.spineId,
+    spineRevisionId: generated.spineRevisionId,
+    matchConfidence: "high",
+    matchReason: run.runKind === "feedback" ? "predefined_bulk_feedback" : "predefined_bulk_staged_generation",
+    createdBy: run.createdBy,
+    metadata: { bulkRunId: run.id, bulkItemId: item.id, sourceRunId: run.sourceRunId },
+  });
+  await db.update(predefinedBulkRunItems).set({
+    generationRunId: generated.generationRunId,
+    updatedAt: new Date(),
+  }).where(eq(predefinedBulkRunItems.id, item.id));
+}
+
 async function saveItem(run: BulkRun, item: BulkItem): Promise<"saved" | "skipped"> {
   const target = await db.query.tabs.findFirst({ where: eq(tabs.id, run.predefinedTabId) });
   if (!target) throw new Error("Predefined Episodes tab is unavailable.");
@@ -629,10 +882,7 @@ async function processItem(run: BulkRun, item: BulkItem, signal: AbortSignal) {
   if (!livePlot || livePlot.hash !== item.plotHash) {
     throw new PredefinedBulkError("SOURCE_CHANGED", `Episode ${item.episodeNumber} plot changed after this run was confirmed.`, 409);
   }
-  const target = await db.query.tabs.findFirst({ where: eq(tabs.id, run.predefinedTabId) });
-  const previous = parseEpisodeSections(target?.content ?? null)
-    .filter((episode) => episode.episodeNumber < item.episodeNumber)
-    .sort((a, b) => a.episodeNumber - b.episodeNumber);
+  const previous = await previousEpisodeContexts(run, item.episodeNumber);
   const doc = await db.query.documents.findFirst({ where: eq(documents.id, run.documentId) });
   const orientation = parseDocumentOrientation(doc?.orientation);
   await db.update(predefinedBulkRunItems).set({
@@ -678,11 +928,64 @@ async function processItem(run: BulkRun, item: BulkItem, signal: AbortSignal) {
   const refreshed = await db.query.predefinedBulkRunItems.findFirst({ where: eq(predefinedBulkRunItems.id, item.id) });
   if (!refreshed) throw new Error("Bulk run item disappeared.");
   await db.update(predefinedBulkRunItems).set({ currentStage: "save", updatedAt: new Date() }).where(eq(predefinedBulkRunItems.id, item.id));
-  const result = await saveItem(run, { ...refreshed, beatsOutput: beats, dialogueOutput: dialogue, draftOutput: draft });
+  const completedItem = { ...refreshed, beatsOutput: beats, dialogueOutput: dialogue, draftOutput: draft };
+  const result = run.workflowVersion >= 2
+    ? (await stageItem(run, completedItem), "saved" as const)
+    : await saveItem(run, completedItem);
   const completedAt = new Date();
   await db.update(predefinedBulkRunItems).set({
     status: result === "saved" ? "completed" : "skipped",
     currentStage: "complete",
+    failureReason: null,
+    completedAt,
+    updatedAt: completedAt,
+  }).where(eq(predefinedBulkRunItems.id, item.id));
+}
+
+async function processFeedbackItem(run: BulkRun, item: BulkItem, signal: AbortSignal) {
+  if (!run.feedbackText?.trim()) throw new Error("Feedback text is unavailable.");
+  if (!item.draftOutput) throw new Error("The previous staged draft is unavailable.");
+  const previous = await previousEpisodeContexts(run, item.episodeNumber);
+  const doc = await db.query.documents.findFirst({ where: eq(documents.id, run.documentId) });
+  const orientation = parseDocumentOrientation(doc?.orientation);
+  await db.update(predefinedBulkRunItems).set({
+    status: "running",
+    currentStage: "draft",
+    attemptCount: item.attemptCount + 1,
+    failureReason: null,
+    updatedAt: new Date(),
+  }).where(eq(predefinedBulkRunItems.id, item.id));
+
+  const revisedDraft = await generateStage({
+    mode: "predef_lab_iterate",
+    modelId: run.modelId,
+    orientation,
+    signal,
+    context: buildPredefinedLabContext({
+      mode: "predef_lab_iterate",
+      selectedPredefs: previous,
+      promptText: item.promptText,
+      turnInstruction: run.feedbackText,
+      beatPlan: item.beatsOutput ?? "",
+      dialogueDesign: item.dialogueOutput ?? "",
+      draft: item.draftOutput,
+    }),
+  });
+  const validation = validateDraft(revisedDraft);
+  if (validation) throw new Error(validation);
+  const stagedItem = { ...item, draftOutput: revisedDraft };
+  await db.update(predefinedBulkRunItems).set({
+    draftOutput: revisedDraft,
+    currentStage: "save",
+    revisionStatus: "revised",
+    updatedAt: new Date(),
+  }).where(eq(predefinedBulkRunItems.id, item.id));
+  await stageItem(run, stagedItem);
+  const completedAt = new Date();
+  await db.update(predefinedBulkRunItems).set({
+    status: "completed",
+    currentStage: "complete",
+    revisionStatus: "revised",
     failureReason: null,
     completedAt,
     updatedAt: completedAt,
@@ -891,7 +1194,9 @@ async function runWorker(runId: string, controller: AbortController) {
     if (["completed", "skipped", "cancelled"].includes(item.status)) continue;
     await db.update(predefinedBulkRuns).set({ currentEpisode: item.episodeNumber, updatedAt: new Date() }).where(eq(predefinedBulkRuns.id, runId));
     try {
-      if (run.runKind === "enhance") {
+      if (run.runKind === "feedback") {
+        await processFeedbackItem(run, item, controller.signal);
+      } else if (run.runKind === "enhance") {
         await processEnhancementItem(run, item, controller.signal);
       } else {
         await processItem(run, item, controller.signal);
@@ -900,10 +1205,27 @@ async function runWorker(runId: string, controller: AbortController) {
       const liveRun = await db.query.predefinedBulkRuns.findFirst({ where: eq(predefinedBulkRuns.id, runId) });
       if (controller.signal.aborted || liveRun?.status === "cancelled") return;
       const reason = error instanceof Error ? error.message : "Bulk generation failed.";
+      if (run.runKind === "feedback") {
+        const completedAt = new Date();
+        await db.update(predefinedBulkRunItems).set({
+          status: "completed",
+          currentStage: "complete",
+          revisionStatus: "feedback_failed",
+          failureReason: reason,
+          completedAt,
+          updatedAt: completedAt,
+        }).where(eq(predefinedBulkRunItems.id, item.id));
+        warnTrace("predefined_bulk.feedback_retained", {
+          runId,
+          episodeNumber: item.episodeNumber,
+          reason,
+        });
+      } else {
       await db.update(predefinedBulkRunItems).set({ status: "failed", failureReason: reason, updatedAt: new Date() }).where(eq(predefinedBulkRunItems.id, item.id));
       await db.update(predefinedBulkRuns).set({ status: "paused", failureReason: reason, updatedAt: new Date() }).where(eq(predefinedBulkRuns.id, runId));
       warnTrace("predefined_bulk.paused", { runId, runKind: run.runKind, episodeNumber: item.episodeNumber, reason });
       return;
+      }
     }
     const finished = await db.query.predefinedBulkRunItems.findMany({ where: eq(predefinedBulkRunItems.runId, runId) });
     await db.update(predefinedBulkRuns).set({
@@ -924,6 +1246,129 @@ export function startPredefinedBulkRun(runId: string) {
   const controller = new AbortController();
   activeWorkers.set(runId, controller);
   void runWorker(runId, controller).finally(() => activeWorkers.delete(runId));
+}
+
+export async function approvePredefinedBulkRun(documentId: string, runId: string, userId: string) {
+  const run = await db.query.predefinedBulkRuns.findFirst({
+    where: and(eq(predefinedBulkRuns.id, runId), eq(predefinedBulkRuns.documentId, documentId)),
+  });
+  if (!run) throw new PredefinedBulkError("RUN_NOT_FOUND", "Bulk run not found.", 404);
+  if (run.createdBy !== userId) throw new PredefinedBulkError("FORBIDDEN", "Forbidden.", 403);
+  if (run.workflowVersion < 2 || !["generate", "feedback"].includes(run.runKind)) {
+    throw new PredefinedBulkError("LEGACY_RUN", "This historical run already used the legacy save workflow.", 409);
+  }
+  if (run.status === "approved") return getPredefinedBulkRun(documentId, runId);
+  if (run.status !== "completed") {
+    throw new PredefinedBulkError("RUN_INCOMPLETE", "Finish the complete staged batch before approval.", 409);
+  }
+  const items = await db.query.predefinedBulkRunItems.findMany({
+    where: eq(predefinedBulkRunItems.runId, run.id),
+    orderBy: [asc(predefinedBulkRunItems.positionIndex)],
+  });
+  if (!items.length || items.some((item) => item.status !== "completed" || !item.draftOutput || !item.generationRunId)) {
+    throw new PredefinedBulkError("RUN_INCOMPLETE", "Every staged episode must have a complete draft and lineage before approval.", 409);
+  }
+  const [target, plotTab] = await Promise.all([
+    db.query.tabs.findFirst({ where: eq(tabs.id, run.predefinedTabId) }),
+    db.query.tabs.findFirst({ where: eq(tabs.id, run.plotTabId) }),
+  ]);
+  if (!target || !plotTab) throw new PredefinedBulkError("CANONICAL_TAB_MISSING", "Canonical tabs are unavailable.", 409);
+  const existing = new Set(parseEpisodeSections(target.content).map((episode) => episode.episodeNumber));
+  const conflicts = items.filter((item) => existing.has(item.episodeNumber)).map((item) => item.episodeNumber);
+  if (conflicts.length) {
+    throw new PredefinedBulkError(
+      "SOURCE_CHANGED",
+      `Predefined Episodes now contains Episode${conflicts.length === 1 ? "" : "s"} ${conflicts.join(", ")}. Review before approving the staged batch.`,
+      409
+    );
+  }
+  const livePlots = new Map(parseEpisodeSections(plotTab.content).map((episode) => [episode.episodeNumber, episode.hash]));
+  const changedPlots = items
+    .filter((item) => livePlots.get(item.episodeNumber) !== item.plotHash)
+    .map((item) => item.episodeNumber);
+  if (changedPlots.length) {
+    throw new PredefinedBulkError(
+      "SOURCE_CHANGED",
+      `Microdrama Plot${changedPlots.length === 1 ? "" : "s"} ${changedPlots.join(", ")} changed after staging. Review before approval.`,
+      409
+    );
+  }
+
+  const sectionUids = new Map<number, string>();
+  let content = target.content ?? JSON.stringify({ type: "doc", content: [] });
+  for (const item of items) {
+    const sectionUid = `anwsec_${nanoid(12)}`;
+    sectionUids.set(item.episodeNumber, sectionUid);
+    content = appendDraftToTiptap({
+      contentJson: content,
+      title: item.episodeTitle,
+      draft: item.draftOutput ?? "",
+      sectionUid,
+      spineId: null,
+      generationRunId: item.generationRunId ?? "",
+    });
+  }
+  const approvedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+  const versionId = nanoid(12);
+  const approvalMetadata = JSON.stringify({
+    sourceRunId: run.sourceRunId,
+    approvedRunId: run.id,
+    versionId,
+    episodeNumbers: items.map((item) => item.episodeNumber),
+    feedbackRun: run.runKind === "feedback",
+  });
+  let applied = false;
+  db.transaction((tx) => {
+    const current = tx.select({ status: predefinedBulkRuns.status })
+      .from(predefinedBulkRuns)
+      .where(eq(predefinedBulkRuns.id, run.id))
+      .get();
+    if (current?.status !== "completed") return;
+    tx.update(tabs).set({ content, updatedAt: approvedAt }).where(eq(tabs.id, target.id)).run();
+    tx.update(documents).set({ updatedAt: approvedAt }).where(eq(documents.id, run.documentId)).run();
+    tx.insert(documentVersions).values({
+      id: versionId,
+      documentId: run.documentId,
+      tabId: target.id,
+      content,
+      createdBy: userId,
+      createdAt: approvedAt,
+    }).run();
+    for (const item of items) {
+      tx.update(predefinedBulkRunItems).set({
+        savedSectionUid: sectionUids.get(item.episodeNumber),
+        updatedAt: approvedAt,
+      }).where(eq(predefinedBulkRunItems.id, item.id)).run();
+    }
+    tx.update(predefinedBulkRuns).set({
+      status: "approved",
+      approvedBy: userId,
+      approvedAt,
+      approvalMetadata,
+      updatedAt: approvedAt,
+    }).where(eq(predefinedBulkRuns.id, run.id)).run();
+    applied = true;
+  });
+  if (!applied) {
+    const latest = await getPredefinedBulkRun(documentId, runId);
+    if (latest.status === "approved") return latest;
+    throw new PredefinedBulkError("RUN_INCOMPLETE", "The staged batch is no longer ready for approval.", 409);
+  }
+  await capturePredefinedTiptapSnapshots({
+    documentId: run.documentId,
+    tabId: target.id,
+    contentJson: content ?? "",
+    sourceSurface: "predefined_tab",
+    snapshotKind: "final_saved",
+    createdBy: userId,
+  });
+  logEvent("predefined_bulk.approved", {
+    runId: run.id,
+    documentId: run.documentId,
+    episodeNumbers: items.map((item) => item.episodeNumber),
+    versionId,
+  });
+  return getPredefinedBulkRun(documentId, runId);
 }
 
 export async function retryPredefinedBulkRun(documentId: string, runId: string, userId: string) {
@@ -951,7 +1396,7 @@ export async function cancelPredefinedBulkRun(documentId: string, runId: string,
   });
   if (!run) throw new PredefinedBulkError("RUN_NOT_FOUND", "Bulk run not found.", 404);
   if (run.createdBy !== userId) throw new PredefinedBulkError("FORBIDDEN", "Forbidden.", 403);
-  if (["completed", "cancelled"].includes(run.status)) return getPredefinedBulkRun(documentId, runId);
+  if (["completed", "cancelled", "approved"].includes(run.status)) return getPredefinedBulkRun(documentId, runId);
   activeWorkers.get(runId)?.abort();
   const now = new Date();
   await db.update(predefinedBulkRunItems).set({ status: "cancelled", completedAt: now, updatedAt: now }).where(
