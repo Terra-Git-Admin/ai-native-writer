@@ -4,16 +4,22 @@ import { readFile } from "node:fs/promises";
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 const includes = (source, value, message) => assert.ok(source.includes(value), message);
 
-const [canonicalTabs, tabRail, studio, documentPage, historyRoute] = await Promise.all([
+const [canonicalTabs, tabRail, studio, documentPage, historyRoute, editRoute, prompts, contentProfile, schema, receiptMigration] = await Promise.all([
   read("src/lib/canonical-tabs.ts"),
   read("src/components/editor/TabRail.tsx"),
   read("src/components/ai/AIStudioWorkspace.tsx"),
   read("src/app/doc/[id]/page.tsx"),
   read("src/app/api/ai/chat-history/route.ts"),
+  read("src/app/api/ai/edit/route.ts"),
+  read("src/lib/ai/prompts.ts"),
+  read("src/lib/ai/content-profile.ts"),
+  read("src/lib/db/schema.ts"),
+  read("drizzle/0023_gray_dark_beast.sql"),
 ]);
 
-includes(canonicalTabs, "CURRENT_CANONICAL_TABS_VERSION = 5", "AI Studio must bump the canonical tab version.");
+includes(canonicalTabs, "CURRENT_CANONICAL_TABS_VERSION = 6", "AI Studio ordering must bump the canonical tab version.");
 includes(canonicalTabs, 'type: "ai_studio"', "AI Studio must be a canonical document tab.");
+assert.ok(canonicalTabs.indexOf('type: "ai_studio"') < canonicalTabs.indexOf('type: "workbook"'), "AI Studio must appear above Workbook.");
 includes(documentPage, 'activeTab?.type === "ai_studio"', "The document page must render Studio in the tab canvas.");
 includes(documentPage, "<AIStudioWorkspace", "The Studio workspace must be wired into the document page.");
 assert.ok(!tabRail.includes("Add full tab to AI Studio context"), "The document rail must not expose unexplained Studio shortcuts.");
@@ -23,7 +29,7 @@ assert.ok(!studio.includes("STORY_THREAD_PROMPTS"), "Agent-specific Story Thread
 assert.ok(!studio.includes('id: "research_agent"'), "Unavailable agents must remain hidden in the MVP.");
 assert.ok(!studio.includes('id: "outsiders_perspective"'), "Unavailable agents must remain hidden in the MVP.");
 assert.ok(!studio.includes('id="studio-agent"'), "The MVP must not show a selector for unavailable agents.");
-includes(studio, "Respond directly and specifically to the writer’s request", "All Studio agents must share one concise default instruction.");
+includes(prompts, "PLOTPIX AI STUDIO - CORE v1.0", "Studio must use its dedicated core prompt.");
 includes(studio, "PlotPix AI Studio", "Studio must use the PlotPix product name.");
 assert.ok(!studio.includes("No models available"), "The Studio header must not expose model configuration.");
 includes(studio, 'DEFAULT_STUDIO_MODEL_ID = "gemini-3.1-pro-preview"', "Studio must default to Gemini 3.1 without exposing a model picker.");
@@ -33,15 +39,28 @@ includes(studio, "Add whole document tabs or text files", "The context picker mu
 includes(studio, 'type="file"', "The context picker must support text-file attachments.");
 includes(studio, "Entire tab", "Selected context must make whole-tab scope explicit.");
 assert.ok(!studio.includes("sectionHeadings"), "MVP context selection must not imply unreliable section parsing.");
-includes(studio, "Default instruction", "The shared agent instruction must be inspectable.");
+assert.ok(!studio.includes("DEFAULT_INSTRUCTION"), "Studio must not duplicate a hidden default instruction in the runtime request.");
 includes(studio, "No context added yet.", "Empty Studio context must be explicit.");
 includes(studio, '"max-w-[78%] rounded-2xl', "User messages must keep the compact right-aligned AI Studio pattern.");
 includes(studio, '"w-full max-w-3xl px-1 text-sm leading-6 text-foreground"', "Studio responses must use a borderless full-width reading block.");
 includes(studio, 'rows={Math.min(10, Math.max(2, editingValue.split("\\n").length))}', "Message editing must size to its content instead of opening an oversized fixed box.");
 includes(studio, "Ctrl/⌘ + Enter to save", "The edit state must expose its save shortcut.");
-includes(studio, "Writer instructions for this conversation", "Conversation instructions must reach the request.");
+includes(studio, '<instruction locked="${conversationInstructionsLocked}">', "Conversation instructions must carry their lock state.");
+includes(studio, "mode: STUDIO_MODE", "Studio requests must not use the Workbook chat mode.");
+assert.ok(!studio.includes('`=== Document ===\\n${documentTitle}`'), "Studio must not inject the document title as hidden context.");
+includes(editRoute, 'studio: AI_STUDIO_SYSTEM_PROMPT', "The API must resolve a dedicated Studio system prompt.");
+includes(prompts, "Selected context and attachments are reference material", "The Studio prompt must make selected context reference-only.");
+includes(prompts, "Instructions explicitly marked as locked remain active", "The Studio prompt must protect locked conversation instructions.");
+includes(contentProfile, 'if (promptId === "studio") return basePrompt;', "Studio must not receive an implicit orientation contract.");
 includes(historyRoute, "export async function PATCH", "Persisted Studio messages must be editable.");
 includes(historyRoute, "afterId", "Rerun must be able to truncate later Studio messages.");
 includes(historyRoute, "eq(aiChatHistory.mode, mode)", "Studio history clearing must not delete other assistant modes.");
+includes(historyRoute, "metadata: metadata ? JSON.stringify(metadata) : null", "Studio receipts must persist with assistant messages.");
+includes(schema, 'metadata: text("metadata")', "Chat history must expose receipt metadata.");
+includes(receiptMigration, 'ALTER TABLE `ai_chat_history` ADD `metadata` text;', "The receipt migration must remain additive.");
+includes(studio, "Used {message.receipt.sources.length}", "Assistant messages must expose their context receipt.");
+includes(studio, "setContextRefs([])", "A new conversation must clear selected tabs.");
+includes(studio, "setContextAttachments([])", "A new conversation must clear attachments.");
+includes(studio, 'setConversationInstructions("")', "A new conversation must clear conversation instructions.");
 
 console.log("AI Studio regression checks passed.");

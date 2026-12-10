@@ -27,6 +27,20 @@ type StudioMessage = {
   role: "user" | "assistant";
   content: string;
   createdAt: string;
+  receipt?: ContextReceipt;
+};
+
+type ContextReceiptSource = {
+  id: string;
+  title: string;
+  type: "document_tab" | "attachment";
+  contentVersion: string;
+};
+
+type ContextReceipt = {
+  conversationInstructionVersion: string | null;
+  conversationInstructionsLocked: boolean;
+  sources: ContextReceiptSource[];
 };
 
 type ContextRef = {
@@ -42,7 +56,6 @@ type ContextAttachment = {
 
 interface Props {
   documentId: string;
-  documentTitle: string;
   tabs: TabRow[];
   modelId: string;
   thinking: boolean;
@@ -55,7 +68,6 @@ const DEFAULT_STUDIO_MODEL_ID = "gemini-3.1-pro-preview";
 const MAX_ATTACHMENT_SIZE = 1024 * 1024;
 const MAX_ATTACHMENTS = 5;
 const ACCEPTED_ATTACHMENT_TYPES = ".txt,.md,.markdown,.csv,.tsv,.json,.srt,.vtt,text/plain,text/markdown,text/csv,application/json";
-const DEFAULT_INSTRUCTION = "Respond directly and specifically to the writer’s request; do not add filler, generic advice, or unrelated explanation.";
 const DEFAULT_STUDIO_AGENT = {
   label: "Default writer",
   description: "Uses your request with the context and instructions below.",
@@ -67,6 +79,10 @@ function contextStorageKey(documentId: string) {
 
 function instructionStorageKey(documentId: string) {
   return `ai-studio-instructions:${documentId}`;
+}
+
+function instructionLockStorageKey(documentId: string) {
+  return `ai-studio-instructions-locked:${documentId}`;
 }
 
 function contextRefKey(ref: ContextRef) {
@@ -86,9 +102,36 @@ function formatAttachmentSize(size: number) {
   return size < 1024 ? `${size} B` : `${Math.ceil(size / 1024)} KB`;
 }
 
+function cdata(value: string) {
+  return `<![CDATA[${value.replaceAll("]]>", "]]]]><![CDATA[>")}]]>`;
+}
+
+function xmlAttribute(value: string) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+async function sha256(value: string) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function parseReceipt(value: string | null | undefined): ContextReceipt | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed = JSON.parse(value) as ContextReceipt;
+    return Array.isArray(parsed.sources) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export default function AIStudioWorkspace({
   documentId,
-  documentTitle,
   tabs,
   modelId,
   thinking,
@@ -102,6 +145,7 @@ export default function AIStudioWorkspace({
   const [contextRefs, setContextRefs] = useState<ContextRef[]>([]);
   const [contextAttachments, setContextAttachments] = useState<ContextAttachment[]>([]);
   const [conversationInstructions, setConversationInstructions] = useState("");
+  const [conversationInstructionsLocked, setConversationInstructionsLocked] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
   const [panelOpen, setPanelOpen] = useState(false);
@@ -123,6 +167,7 @@ export default function AIStudioWorkspace({
       const saved = window.localStorage.getItem(contextStorageKey(documentId));
       if (saved) setContextRefs(JSON.parse(saved) as ContextRef[]);
       setConversationInstructions(window.localStorage.getItem(instructionStorageKey(documentId)) ?? "");
+      setConversationInstructionsLocked(window.localStorage.getItem(instructionLockStorageKey(documentId)) === "true");
     } catch {
       setContextRefs([]);
     }
@@ -137,9 +182,13 @@ export default function AIStudioWorkspace({
   }, [conversationInstructions, documentId]);
 
   useEffect(() => {
+    window.localStorage.setItem(instructionLockStorageKey(documentId), String(conversationInstructionsLocked));
+  }, [conversationInstructionsLocked, documentId]);
+
+  useEffect(() => {
     fetch(`/api/ai/chat-history?documentId=${documentId}&mode=${STUDIO_MODE}`)
       .then((response) => response.json())
-      .then((entries: Array<{ id: string; entryType: string; role: string | null; content: string | null; createdAt: string }>) => {
+      .then((entries: Array<{ id: string; entryType: string; role: string | null; content: string | null; metadata: string | null; createdAt: string }>) => {
         if (!Array.isArray(entries)) return;
         setMessages(
           entries
@@ -149,6 +198,7 @@ export default function AIStudioWorkspace({
               role: entry.role as "user" | "assistant",
               content: entry.content ?? "",
               createdAt: entry.createdAt,
+              receipt: entry.role === "assistant" ? parseReceipt(entry.metadata) : undefined,
             }))
         );
       })
@@ -171,7 +221,7 @@ export default function AIStudioWorkspace({
   }, [pickerOpen]);
 
   const persistMessage = useCallback(
-    async (role: "user" | "assistant", content: string): Promise<StudioMessage> => {
+    async (role: "user" | "assistant", content: string, receipt?: ContextReceipt): Promise<StudioMessage> => {
       const response = await fetch("/api/ai/chat-history", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -180,12 +230,13 @@ export default function AIStudioWorkspace({
           entryType: "message",
           role,
           content,
+          metadata: receipt,
           mode: STUDIO_MODE,
         }),
       });
       if (!response.ok) throw new Error("The message could not be saved.");
       const data = (await response.json()) as { id: string; createdAt?: string };
-      return { id: data.id, role, content, createdAt: data.createdAt ?? new Date().toISOString() };
+      return { id: data.id, role, content, createdAt: data.createdAt ?? new Date().toISOString(), receipt };
     },
     [documentId]
   );
@@ -238,53 +289,69 @@ export default function AIStudioWorkspace({
     if (attachmentInputRef.current) attachmentInputRef.current.value = "";
   }, [contextAttachments.length]);
 
-  const buildContextBlock = useCallback(() => {
+  const buildContextSnapshot = useCallback(async (): Promise<{ block: string; receipt: ContextReceipt }> => {
     const deduped = Array.from(new Map(contextRefs.map((ref) => [contextRefKey(ref), ref])).values());
-    const sources = deduped
-      .map((ref) => {
+    const sourceSnapshots = await Promise.all(deduped.map(async (ref) => {
         const tab = tabs.find((candidate) => candidate.id === ref.tabId);
-        if (!tab) return "";
+        if (!tab) return null;
         const content = tabText(tab);
-        if (!content) return "";
-        return `=== ${tab.title} ===\n${content}`;
-      })
-      .filter(Boolean)
-      .join("\n\n");
-    const attachments = contextAttachments
-      .map((attachment) => `=== Attachment: ${attachment.name} ===\n${attachment.content}`)
-      .join("\n\n");
-    return [
-      `=== AI Studio default instruction ===\n${DEFAULT_INSTRUCTION}`,
+        if (!content) return null;
+        const contentVersion = await sha256(content);
+        return {
+          rendered: `<source id="${xmlAttribute(tab.id)}" title="${xmlAttribute(tab.title)}" type="document_tab" version="${contentVersion}">\n${cdata(content)}\n</source>`,
+          receipt: { id: tab.id, title: tab.title, type: "document_tab" as const, contentVersion },
+        };
+      }));
+    const attachmentSnapshots = await Promise.all(contextAttachments.map(async (attachment) => {
+      const contentVersion = await sha256(attachment.content);
+      return {
+        rendered: `<source id="${xmlAttribute(attachment.id)}" title="${xmlAttribute(attachment.name)}" type="attachment" version="${contentVersion}">\n${cdata(attachment.content)}\n</source>`,
+        receipt: { id: attachment.id, title: attachment.name, type: "attachment" as const, contentVersion },
+      };
+    }));
+    const snapshots = [...sourceSnapshots.filter((value) => value !== null), ...attachmentSnapshots];
+    const trimmedInstructions = conversationInstructions.trim();
+    const instructionVersion = trimmedInstructions
+      ? await sha256(`${conversationInstructionsLocked}:${trimmedInstructions}`)
+      : null;
+    const block = [
       conversationInstructions.trim()
-        ? `=== Writer instructions for this conversation ===\n${conversationInstructions.trim()}`
+        ? `<conversation_instructions>\n<instruction locked="${conversationInstructionsLocked}">\n${cdata(trimmedInstructions)}\n</instruction>\n</conversation_instructions>`
         : "",
-      `=== Document ===\n${documentTitle}`,
-      sources ? `=== Document tabs ===\n${sources}` : "",
-      attachments ? `=== Attachments ===\n${attachments}` : "",
+      snapshots.length > 0 ? `<selected_context>\n${snapshots.map((snapshot) => snapshot.rendered).join("\n\n")}\n</selected_context>` : "",
     ]
       .filter(Boolean)
       .join("\n\n");
-  }, [contextAttachments, contextRefs, conversationInstructions, documentTitle, tabs]);
+    return {
+      block,
+      receipt: {
+        conversationInstructionVersion: instructionVersion,
+        conversationInstructionsLocked,
+        sources: snapshots.map((snapshot) => snapshot.receipt),
+      },
+    };
+  }, [contextAttachments, contextRefs, conversationInstructions, conversationInstructionsLocked, tabs]);
 
   const runRequest = useCallback(
     async (conversation: StudioMessage[], latestUserText: string) => {
       setIsStreaming(true);
       setStreamingText("");
       setError(null);
-      const requestMessages = conversation.map((message, index) => ({
-        role: message.role,
-        content:
-          index === conversation.length - 1 && message.role === "user"
-            ? `${buildContextBlock()}\n\n=== Writer message ===\n${latestUserText}`
-            : message.content,
-      }));
       try {
+        const contextSnapshot = await buildContextSnapshot();
+        const requestMessages = conversation.map((message, index) => ({
+          role: message.role,
+          content:
+            index === conversation.length - 1 && message.role === "user"
+              ? `${contextSnapshot.block ? `${contextSnapshot.block}\n\n` : ""}<writer_request>\n${cdata(latestUserText)}\n</writer_request>`
+              : message.content,
+        }));
         const response = await fetch("/api/ai/edit", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             messages: requestMessages,
-            mode: "chat",
+            mode: STUDIO_MODE,
             modelId: modelId || DEFAULT_STUDIO_MODEL_ID,
             thinking,
             documentId,
@@ -305,7 +372,7 @@ export default function AIStudioWorkspace({
         }
         const content = cleanStreamPrefix(accumulated).trim();
         if (content) {
-          const saved = await persistMessage("assistant", content);
+          const saved = await persistMessage("assistant", content, contextSnapshot.receipt);
           setMessages((current) => [...current, saved]);
         }
       } catch (requestError) {
@@ -315,7 +382,7 @@ export default function AIStudioWorkspace({
         setIsStreaming(false);
       }
     },
-    [buildContextBlock, documentId, modelId, persistMessage, thinking]
+    [buildContextSnapshot, documentId, modelId, persistMessage, thinking]
   );
 
   const handleSubmit = useCallback(async () => {
@@ -383,13 +450,20 @@ export default function AIStudioWorkspace({
   }, [isStreaming, messages, runRequest]);
 
   const startNewConversation = useCallback(async () => {
-    if (messages.length > 0 && !window.confirm("Start a new Studio conversation? The current Studio history will be cleared.")) return;
+    if (messages.length > 0 && !window.confirm("Start a new Studio conversation? The current history, context, attachments, and conversation instructions will be cleared.")) return;
     const response = await fetch(`/api/ai/chat-history?documentId=${documentId}&mode=${STUDIO_MODE}`, { method: "DELETE" });
     if (!response.ok) {
       setError("The conversation could not be cleared.");
       return;
     }
     setMessages([]);
+    setContextRefs([]);
+    setContextAttachments([]);
+    setConversationInstructions("");
+    setConversationInstructionsLocked(false);
+    window.localStorage.removeItem(contextStorageKey(documentId));
+    window.localStorage.removeItem(instructionStorageKey(documentId));
+    window.localStorage.removeItem(instructionLockStorageKey(documentId));
     setError(null);
   }, [documentId, messages.length]);
 
@@ -484,6 +558,27 @@ export default function AIStudioWorkspace({
                       <div className="whitespace-pre-wrap">{message.content}</div>
                     )}
                   </div>
+                  {!isUser && message.receipt && (
+                    <details className="mt-2 max-w-3xl rounded-md border border-border/70 bg-background px-3 py-2 text-[11px] text-muted-foreground">
+                      <summary className="cursor-pointer select-none font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                        Used {message.receipt.sources.length} {message.receipt.sources.length === 1 ? "source" : "sources"}
+                        {message.receipt.conversationInstructionVersion ? " · conversation instructions active" : ""}
+                      </summary>
+                      <div className="mt-2 space-y-1 border-t border-border/70 pt-2">
+                        {message.receipt.sources.length === 0 && <p>No document or attachment context was supplied.</p>}
+                        {message.receipt.sources.map((source) => (
+                          <p key={`${source.type}:${source.id}:${source.contentVersion}`} className="break-words">
+                            {source.title} · {source.type === "document_tab" ? "document tab" : "attachment"} · {source.contentVersion.slice(0, 10)}
+                          </p>
+                        ))}
+                        {message.receipt.conversationInstructionVersion && (
+                          <p>
+                            Conversation instructions · {message.receipt.conversationInstructionsLocked ? "locked" : "editable"} · {message.receipt.conversationInstructionVersion.slice(0, 10)}
+                          </p>
+                        )}
+                      </div>
+                    </details>
+                  )}
                   {!isEditing && (
                     <div className={`mt-1 flex items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 ${isUser ? "justify-end" : "justify-start"}`}>
                       <button type="button" onClick={() => { setEditingId(message.id); setEditingValue(message.content); }} aria-label="Edit message" title="Edit" className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><Pencil className="h-3.5 w-3.5" aria-hidden="true" /></button>
@@ -546,7 +641,7 @@ export default function AIStudioWorkspace({
         <div className="flex min-h-16 items-center justify-between border-b border-border px-4">
           <div>
             <h2 className="text-sm font-semibold text-foreground">Studio setup</h2>
-            <p className="text-[11px] text-muted-foreground">Applies to the next response</p>
+            <p className="text-[11px] text-muted-foreground">Persists for this conversation</p>
           </div>
           <button type="button" onClick={() => setPanelOpen(false)} aria-label="Close agent panel" className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted xl:hidden"><X className="h-4 w-4" /></button>
         </div>
@@ -565,7 +660,7 @@ export default function AIStudioWorkspace({
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Context</h3>
-                <p className="mt-1 text-xs text-muted-foreground">Whole tabs and attachments</p>
+                <p className="mt-1 text-xs text-muted-foreground">Reference-only tabs and attachments</p>
               </div>
               <button type="button" onClick={() => setPickerOpen(true)} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-foreground hover:bg-muted"><Plus className="h-3.5 w-3.5" /> Add</button>
             </div>
@@ -599,18 +694,22 @@ export default function AIStudioWorkspace({
 
           <section className="py-5">
             <button type="button" onClick={() => setInstructionsOpen((open) => !open)} aria-expanded={instructionsOpen} className="flex min-h-10 w-full items-center justify-between text-left">
-              <span><span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Instructions</span><span className="mt-1 block text-xs text-muted-foreground">One shared rule plus your instructions</span></span>
+              <span><span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Instructions</span><span className="mt-1 block text-xs text-muted-foreground">Your persistent conversation rules</span></span>
               <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${instructionsOpen ? "rotate-180" : ""}`} />
             </button>
             {instructionsOpen && (
               <div className="mt-3 space-y-4">
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium text-foreground">Default instruction</label>
-                  <div className="rounded-md border border-border bg-muted p-3 text-[11px] leading-5 text-muted-foreground">{DEFAULT_INSTRUCTION}</div>
-                </div>
-                <div>
                   <label htmlFor="studio-conversation-instructions" className="mb-1.5 block text-xs font-medium text-foreground">For this conversation</label>
-                  <textarea id="studio-conversation-instructions" value={conversationInstructions} onChange={(event) => setConversationInstructions(event.target.value)} rows={5} placeholder="Add constraints, tone, or output preferences…" className="w-full resize-y rounded-md border border-border bg-background p-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" />
+                  <textarea id="studio-conversation-instructions" aria-describedby="studio-conversation-instructions-help" value={conversationInstructions} onChange={(event) => setConversationInstructions(event.target.value)} rows={5} placeholder="Add constraints, tone, or output preferences…" className="w-full resize-y rounded-md border border-border bg-background p-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" />
+                  <p id="studio-conversation-instructions-help" className="mt-1.5 text-[11px] leading-4 text-muted-foreground">These instructions apply until you start a new conversation.</p>
+                  <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border bg-background px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-500">
+                    <input type="checkbox" checked={conversationInstructionsLocked} onChange={(event) => setConversationInstructionsLocked(event.target.checked)} disabled={!conversationInstructions.trim()} className="h-4 w-4 rounded border-border text-indigo-600 disabled:opacity-40" />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-medium text-foreground">Lock these instructions</span>
+                      <span className="block text-[10px] leading-4 text-muted-foreground">Studio asks before following a conflicting request.</span>
+                    </span>
+                  </label>
                 </div>
               </div>
             )}

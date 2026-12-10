@@ -9,7 +9,7 @@ import { nanoid } from "nanoid";
 
 // Bump when CANONICAL_TABS gains or changes tabs. Each doc tops up once on its
 // next open when its stored canonical_tabs_version is below this, then goes quiet.
-export const CURRENT_CANONICAL_TABS_VERSION = 5;
+export const CURRENT_CANONICAL_TABS_VERSION = 6;
 import type { InferInsertModel } from "drizzle-orm";
 import { tabs } from "./db/schema";
 
@@ -121,19 +121,18 @@ export const CANONICAL_TABS: readonly CanonicalTabSpec[] = [
     content: doc([h1("Ads")]),
   },
   {
-    // Workbook is blank until the writer triggers adaptation-state generation
-    // from the AI sidebar (wired in Phase D). Writers can also edit manually.
-    type: "workbook",
-    title: "Workbook",
+    // AI Studio is the controlled conversation workspace. It uses only the
+    // context and instructions the writer explicitly supplies.
+    // Its content lives in ai_chat_history rather than a Tiptap document.
+    type: "ai_studio",
+    title: "AI Studio",
     position: 7,
     content: null,
   },
   {
-    // AI Studio is the controlled conversation workspace that will absorb
-    // Workbook workflows as specialist agents reach capability parity.
-    // Its content lives in ai_chat_history rather than a Tiptap document.
-    type: "ai_studio",
-    title: "AI Studio",
+    // Workbook remains the editable planning surface below AI Studio.
+    type: "workbook",
+    title: "Workbook",
     position: 8,
     content: null,
   },
