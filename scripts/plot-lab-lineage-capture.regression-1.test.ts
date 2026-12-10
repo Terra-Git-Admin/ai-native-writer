@@ -1,0 +1,277 @@
+// Regression: ISSUE-001 - approved Plot Lab episodes must create non-blocking accepted-final lineage
+// Found by /qa on 2026-12-10
+// Report: .gstack/qa-reports/run-20261210T175053Z/qa-report-plot-lab-lineage-2026-12-10.md
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+
+const projectRoot = resolve(__dirname, "..");
+
+function seedDatabase(databasePath: string): void {
+  const sqlite = new Database(databasePath);
+  try {
+    migrate(drizzle(sqlite), { migrationsFolder: join(projectRoot, "drizzle") });
+    const now = Date.now();
+    sqlite.prepare("insert into users (id, email, role, active, plot_lab_access, created_at) values (?, ?, 'admin', 1, 1, ?)").run("lineage-user", "lineage@example.com", now);
+    for (const suffix of ["success", "capture-failure"]) {
+      const documentId = `lineage-doc-${suffix}`;
+      sqlite.prepare("insert into documents (id, title, orientation, owner_id, created_at, updated_at, canonical_tabs_version) values (?, ?, 'portrait', ?, ?, ?, 0)").run(documentId, `Lineage ${suffix}`, "lineage-user", now, now);
+      const insertTab = sqlite.prepare("insert into tabs (id, document_id, title, type, content, position, is_protected, created_at, updated_at) values (?, ?, ?, ?, ?, ?, 1, ?, ?)");
+      insertTab.run(`${documentId}-research`, documentId, "Original Research", "series_overview", JSON.stringify({ type: "doc", content: [] }), 0, now, now);
+      insertTab.run(`${documentId}-characters`, documentId, "Characters", "characters", JSON.stringify({ type: "doc", content: [] }), 1, now, now);
+      insertTab.run(`${documentId}-plots`, documentId, "Microdrama Plots", "microdrama_plots", JSON.stringify({ type: "doc", content: [] }), 2, now, now);
+      insertTab.run(`${documentId}-predefined`, documentId, "Predefined Episodes", "predefined_episodes", JSON.stringify({ type: "doc", content: [] }), 3, now, now);
+    }
+  } finally {
+    sqlite.close();
+  }
+}
+
+async function runChild(): Promise<void> {
+  const { and, eq, sql } = await import("drizzle-orm");
+  const { db } = await import("../src/lib/db/index");
+  const { contentTextSnapshots, generationRuns, plotLabActions, plotLabSessions } = await import("../src/lib/db/schema");
+  const { capturePredefinedTiptapSnapshots, captureTextSnapshot, createOrReuseGenerationRun } = await import("../src/lib/lineage/content-lineage");
+  const { DrizzlePlotLabRepository } = await import("../src/lib/plot-lab-v2/repository");
+  const { createEmptySeasonPlanDraft, syncSeasonEpisodeWorkflow } = await import("../src/lib/plot-lab-v2/season-plan-contracts");
+  const { executeSeasonPlanAction } = await import("../src/lib/plot-lab-v2/season-plan-service");
+
+  const makeDraft = (now: string) => {
+    const episode = {
+      number: 2,
+      arcId: "arc-1",
+      title: "Episode 2: The Choice",
+      plot: "Mira chooses the dangerous truth, exposing the person who protected her.",
+      ideaIds: ["idea-1"],
+      incomingCause: "The prior reveal forces a choice.",
+      episodeFunction: "Force an irreversible commitment.",
+      primarySituation: "Mira must choose secrecy or truth.",
+      dramaticMovements: ["She tests the evidence.", "She chooses disclosure."],
+      openingResponse: "Mira reacts to the prior reveal.",
+      continuityMode: "continuous" as const,
+      characterChoice: "Tell the truth.",
+      changedState: "Her protector is exposed.",
+      outgoingHandoffType: "consequence" as const,
+      outgoingPressure: "The exposed protector must respond.",
+      artifactVersion: 1,
+    };
+    const draft = syncSeasonEpisodeWorkflow({
+      ...createEmptySeasonPlanDraft("direct", now),
+      status: "review" as const,
+      activePhase: "episode_plan" as const,
+      startEpisode: 2,
+      endingEpisode: 2,
+      episodes: [episode],
+      updatedAt: now,
+    }, now);
+    draft.episodeReviews["2"] = { status: "kept", artifactVersion: 1, updatedAt: now };
+    return draft;
+  };
+
+  const prepareSession = async (documentId: string, sessionId: string) => {
+    const now = new Date().toISOString();
+    const repository = new DrizzlePlotLabRepository(db);
+    await repository.createIntakeSession({ documentId, userId: "lineage-user", isAdmin: true, sessionId, orientation: "portrait" });
+    const draft = makeDraft(now);
+    await db.update(plotLabSessions).set({ seasonPlanDraftJson: JSON.stringify(draft), revision: 1, phase: "complete", updatedAt: new Date() }).where(eq(plotLabSessions.id, sessionId));
+    return draft;
+  };
+
+  const successDocument = "lineage-doc-success";
+  const successSession = "lineage-session-success";
+  const successDraft = await prepareSession(successDocument, successSession);
+  const first = await captureTextSnapshot({
+    documentId: successDocument,
+    artifactType: "plot_lab_plot",
+    sourceSurface: "plot_lab",
+    snapshotKind: "first_generation",
+    createdBy: "lineage-user",
+    textRaw: successDraft.episodes[0].plot,
+    episodeNumber: 2,
+    episodeTitle: successDraft.episodes[0].title,
+    sectionUid: `${successSession}:episode:2`,
+    labRunId: `${successSession}:episode:2`,
+    labTurnId: "lineage-first-turn",
+    matchConfidence: "high",
+    matchReason: "plot_lab_first_generation",
+    metadata: { plotLabSessionId: successSession },
+  });
+  const approvalId = randomUUID();
+  await executeSeasonPlanAction({
+    database: db,
+    documentId: successDocument,
+    userId: "lineage-user",
+    isAdmin: true,
+    envelope: { actionId: approvalId, expectedRevision: 1, action: { kind: "approve_episode_batch", batchId: "first" } },
+  });
+  const accepted = await db.select().from(contentTextSnapshots).where(and(eq(contentTextSnapshots.documentId, successDocument), eq(contentTextSnapshots.snapshotKind, "final_saved")));
+  assert.equal(accepted.length, 1);
+  assert.equal(accepted[0].sourceId, approvalId);
+  assert.equal(accepted[0].parentSnapshotId, first.snapshotId);
+  assert.equal(accepted[0].matchReason, "plot_lab_writer_approved_batch");
+  assert.equal(JSON.parse(accepted[0].metadataJson ?? "{}").finalAcceptance, true);
+  assert.equal(JSON.parse(accepted[0].metadataJson ?? "{}").episodeReview.status, "kept");
+  const completedAction = await db.select().from(plotLabActions).where(eq(plotLabActions.actionId, approvalId));
+  assert.equal(completedAction[0].status, "completed");
+
+  const generated = await createOrReuseGenerationRun({
+    documentId: successDocument,
+    createdBy: "lineage-user",
+    labRunId: "predefined-lineage-run",
+    targetPlotText: successDraft.episodes[0].plot,
+    targetPlotSectionUid: `${successSession}:episode:2`,
+    targetEpisodeNumber: 2,
+    targetTitle: successDraft.episodes[0].title,
+    selectedContext: { source: "integration_fixture" },
+    writerInstruction: "Preserve the causal choice.",
+    modelId: "fixture-model",
+    promptMode: "predef_lab_draft",
+  });
+  assert.ok(generated.spineRevisionId);
+  const predefinedContent = JSON.stringify({
+    type: "doc",
+    content: [
+      {
+        type: "heading",
+        attrs: {
+          level: 3,
+          anwSectionUid: "predefined-episode-2",
+          anwSpineId: generated.spineId,
+          anwGenerationRunId: generated.generationRunId,
+        },
+        content: [{ type: "text", text: "Episode 2: The Choice" }],
+      },
+      { type: "paragraph", content: [{ type: "text", text: "Mira chooses the dangerous truth and exposes her protector." }] },
+    ],
+  });
+  const predefined = await capturePredefinedTiptapSnapshots({
+    documentId: successDocument,
+    tabId: `${successDocument}-predefined`,
+    contentJson: predefinedContent,
+    sourceSurface: "predefined_tab",
+    snapshotKind: "final_saved",
+    createdBy: "lineage-user",
+  });
+  assert.equal(predefined.length, 1);
+  assert.equal(predefined[0].generationRunId, generated.generationRunId);
+  assert.equal(predefined[0].spineId, generated.spineId);
+  assert.equal(predefined[0].spineRevisionId, generated.spineRevisionId, "the generation run must rehydrate the missing revision attribute");
+
+  const exactIncompleteRun = await createOrReuseGenerationRun({
+    documentId: successDocument,
+    createdBy: "lineage-user",
+    labRunId: "exact-incomplete-run",
+    targetPlotText: "An exact run whose legacy revision link is incomplete.",
+    targetPlotSectionUid: "exact-incomplete-plot",
+    targetEpisodeNumber: 3,
+    targetTitle: "Episode 3: Exact",
+    selectedContext: { source: "integration_fixture" },
+    modelId: "fixture-model",
+    promptMode: "predef_lab_draft",
+  });
+  const decoyRun = await createOrReuseGenerationRun({
+    documentId: successDocument,
+    createdBy: "lineage-user",
+    labRunId: "decoy-complete-run",
+    targetPlotText: "A different plot with a complete revision link.",
+    targetPlotSectionUid: "decoy-complete-plot",
+    targetEpisodeNumber: 3,
+    targetTitle: "Episode 3: Decoy",
+    selectedContext: { source: "integration_fixture" },
+    modelId: "fixture-model",
+    promptMode: "predef_lab_draft",
+  });
+  const identicalScript = "Mira repeats the same script text used by both candidate runs.";
+  await captureTextSnapshot({
+    documentId: successDocument,
+    tabId: `${successDocument}-predefined`,
+    artifactType: "predefined_episode",
+    sourceSurface: "predefined_lab",
+    snapshotKind: "first_generation",
+    createdBy: "lineage-user",
+    textRaw: identicalScript,
+    episodeNumber: 3,
+    episodeTitle: "Episode 3: Decoy",
+    sectionUid: "decoy-predefined-3",
+    spineId: decoyRun.spineId,
+    spineRevisionId: decoyRun.spineRevisionId,
+    generationRunId: decoyRun.generationRunId,
+    labRunId: decoyRun.generationRunId,
+    matchConfidence: "high",
+    matchReason: "fixture_decoy_generation",
+  });
+  await db.update(generationRuns).set({ spineRevisionId: null }).where(eq(generationRuns.id, exactIncompleteRun.generationRunId));
+  const exactIncompleteContent = JSON.stringify({
+    type: "doc",
+    content: [
+      {
+        type: "heading",
+        attrs: { level: 3, anwSectionUid: "exact-predefined-3", anwSpineId: exactIncompleteRun.spineId, anwGenerationRunId: exactIncompleteRun.generationRunId },
+        content: [{ type: "text", text: "Episode 3: Exact" }],
+      },
+      { type: "paragraph", content: [{ type: "text", text: identicalScript }] },
+    ],
+  });
+  const exactIncomplete = await capturePredefinedTiptapSnapshots({
+    documentId: successDocument,
+    tabId: `${successDocument}-predefined`,
+    contentJson: exactIncompleteContent,
+    sourceSurface: "predefined_tab",
+    snapshotKind: "final_saved",
+    createdBy: "lineage-user",
+  });
+  assert.equal(exactIncomplete[0].generationRunId, exactIncompleteRun.generationRunId, "an explicit incomplete run must never be replaced by a similarity match");
+  assert.equal(exactIncomplete[0].spineId, exactIncompleteRun.spineId);
+  assert.equal(exactIncomplete[0].spineRevisionId, null);
+
+  const failureDocument = "lineage-doc-capture-failure";
+  const failureSession = "lineage-session-capture-failure";
+  await prepareSession(failureDocument, failureSession);
+  await db.run(sql.raw("drop table content_text_snapshots"));
+  const nonBlockingApprovalId = randomUUID();
+  await executeSeasonPlanAction({
+    database: db,
+    documentId: failureDocument,
+    userId: "lineage-user",
+    isAdmin: true,
+    envelope: { actionId: nonBlockingApprovalId, expectedRevision: 1, action: { kind: "approve_episode_batch", batchId: "first" } },
+  });
+  const nonBlockingAction = await db.select().from(plotLabActions).where(eq(plotLabActions.actionId, nonBlockingApprovalId));
+  assert.equal(nonBlockingAction[0].status, "completed", "lineage storage failure must not fail approval");
+  const updatedSession = await db.select().from(plotLabSessions).where(eq(plotLabSessions.id, failureSession));
+  assert.equal(JSON.parse(updatedSession[0].seasonPlanDraftJson ?? "{}").episodeBatches[0].status, "approved");
+  console.log(JSON.stringify({ acceptedFinals: accepted.length, approvalStatus: completedAction[0].status, recoveredSpineRevision: predefined[0].spineRevisionId === generated.spineRevisionId, preservedExplicitIncompleteRun: exactIncomplete[0].generationRunId === exactIncompleteRun.generationRunId, captureFailureApprovalStatus: nonBlockingAction[0].status }));
+}
+
+async function main(): Promise<void> {
+  if (process.argv.includes("--child")) {
+    await runChild();
+    return;
+  }
+  const temporary = mkdtempSync(join(tmpdir(), "anw-plot-lab-lineage-integration-"));
+  try {
+    const databasePath = join(temporary, "writer.db");
+    seedDatabase(databasePath);
+    const result = spawnSync(process.execPath, [join(projectRoot, "node_modules", "tsx", "dist", "cli.mjs"), __filename, "--child"], {
+      cwd: projectRoot,
+      env: { ...process.env, DATABASE_PATH: databasePath, BYPASS_AUTH: "true", PLOT_LAB_REAL_AI_ENABLED: "false" },
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    if (result.status !== 0) throw new Error(`Child integration failed (${result.status}):\n${result.stdout}\n${result.stderr}`);
+    process.stdout.write(result.stdout);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+void main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
