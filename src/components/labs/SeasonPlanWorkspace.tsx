@@ -774,6 +774,11 @@ export default function SeasonPlanWorkspace({
   const activeBatchEpisodes = activeEpisodeBatch
     ? draft?.episodes.filter((episode) => episode.number >= activeEpisodeBatch.startEpisode && episode.number <= activeEpisodeBatch.endEpisode) ?? []
     : [];
+  const expectedBatchEpisodeCount = activeEpisodeBatch
+    ? activeEpisodeBatch.endEpisode - activeEpisodeBatch.startEpisode + 1
+    : 0;
+  const presentBatchEpisodeCount = new Set(activeBatchEpisodes.map((episode) => episode.number)).size;
+  const missingBatchEpisodeCount = Math.max(0, expectedBatchEpisodeCount - presentBatchEpisodeCount);
   const reviewCounts = activeBatchEpisodes.reduce((counts, episode) => {
     const status = draft?.episodeReviews[String(episode.number)]?.status ?? "unreviewed";
     counts[status] += 1;
@@ -1999,20 +2004,22 @@ export default function SeasonPlanWorkspace({
             <div className="min-w-0">
               <p className="font-semibold">Review the remaining episodes</p>
               <p className="mt-1 text-sm text-muted-foreground" aria-live="polite">
-                Episodes {activeEpisodeBatch.startEpisode}–{activeEpisodeBatch.endEpisode} · {reviewedCount} of {activeBatchEpisodes.length} reviewed · {reviewCounts.kept + reviewCounts.source_locked} kept · {reviewCounts.discarded} discarded
+                Episodes {activeEpisodeBatch.startEpisode}–{activeEpisodeBatch.endEpisode} · {reviewedCount} of {expectedBatchEpisodeCount} reviewed · {reviewCounts.kept + reviewCounts.source_locked} kept · {reviewCounts.discarded} discarded
               </p>
               {error ? <p role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-300">{error}</p> : null}
             </div>
             <button
               type="button"
-              disabled={mutating || isBusy || reviewCounts.unreviewed > 0 || activeBatchIssues.length > 0 || activeBatchEpisodes.length === 0}
+              disabled={mutating || isBusy || missingBatchEpisodeCount > 0 || reviewCounts.unreviewed > 0 || activeBatchIssues.length > 0 || activeBatchEpisodes.length === 0}
               onClick={() => {
                 if (reviewCounts.discarded > 0) setRegenerationReviewOpen(true);
                 else void sendAction({ kind: "approve_episode_batch", batchId: activeEpisodeBatch.id });
               }}
               className={`${buttonBase} min-w-52 shrink-0 bg-indigo-600 text-white disabled:bg-muted disabled:text-muted-foreground`}
             >
-              {reviewCounts.unreviewed > 0
+              {missingBatchEpisodeCount > 0
+                ? `${missingBatchEpisodeCount} episode${missingBatchEpisodeCount === 1 ? " is" : "s are"} missing`
+                : reviewCounts.unreviewed > 0
                 ? `Review ${reviewCounts.unreviewed} more episode${reviewCounts.unreviewed === 1 ? "" : "s"}`
                 : reviewCounts.discarded > 0
                   ? `Regenerate (${reviewCounts.discarded})`

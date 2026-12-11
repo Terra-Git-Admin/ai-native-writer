@@ -588,6 +588,8 @@ assert.match(presetSource, /No AI provider was called/);
 assert.match(runner, /presetStoryMap|presetIdeaPortfolio|presetArcPlan|presetEpisodes/);
 assert.match(service, /PRESET_MODEL_ID/);
 assert.match(workspace, /Preset test mode · no AI calls/);
+assert.match(workspace, /expectedBatchEpisodeCount/);
+assert.match(workspace, /missingBatchEpisodeCount > 0/);
 assert.match(workspace, /onFlushPendingSave/);
 assert.match(workspace, /\/plot-lab\/source/);
 assert.match(workspace, /All planned episodes already exist in Microdrama Plots/);
