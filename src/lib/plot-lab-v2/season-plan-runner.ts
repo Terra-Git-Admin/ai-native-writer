@@ -398,7 +398,7 @@ async function run(jobId: string): Promise<void> {
     if (input.refreshCanon) {
       stage = "season_mapping";
       setStage(jobId, stage, "generating_spine");
-      const mapped = await traced(jobId, "season_canon_refresh", model.modelId, { source: input.source, guidance: writerGuidance, preserveSpine: startAt !== "story_spine", preserveStoryBeats: startAt === "episode_plan" }, () => presetMode ? Promise.resolve(presetStoryMap(input.source)) : mapSeasonStory({ source: input.source, model, guidance: writerGuidance }));
+      const mapped = await traced(jobId, "season_canon_refresh", model.modelId, { source: input.source, guidance: writerGuidance, preserveSpine: startAt !== "story_spine", preserveStoryBeats: startAt === "episode_plan" }, () => presetMode ? Promise.resolve(presetStoryMap(input.source, draft.endingEpisode)) : mapSeasonStory({ source: input.source, model, guidance: writerGuidance }));
       draft = {
         ...draft,
         storyState: mapped.storyState,
@@ -413,7 +413,7 @@ async function run(jobId: string): Promise<void> {
 
     if (input.mode === "spine" || fullRunsSpine) {
       stage = "season_mapping"; setStage(jobId, stage, "generating_spine");
-      const mapped = await traced(jobId, stage, model.modelId, { source: input.source, guidance: writerGuidance }, () => presetMode ? Promise.resolve(presetStoryMap(input.source)) : mapSeasonStory({ source: input.source, model, guidance: writerGuidance }));
+      const mapped = await traced(jobId, stage, model.modelId, { source: input.source, guidance: writerGuidance }, () => presetMode ? Promise.resolve(presetStoryMap(input.source, draft.endingEpisode)) : mapSeasonStory({ source: input.source, model, guidance: writerGuidance }));
       const recommended = new Set(mapped.recommendedIdeaIds);
       const ideas = input.mode === "full"
         ? mapped.ideas.map((idea) => ({ ...idea, preference: recommended.has(idea.id) ? "up" as const : "neutral" as const, selected: recommended.has(idea.id) }))

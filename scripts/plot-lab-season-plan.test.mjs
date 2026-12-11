@@ -603,7 +603,8 @@ assert.match(await read("../src/components/labs/PlotLabV2Workspace.tsx"), /refre
 assert.match(await read("../src/lib/plot-lab-v2/season-plan-runner.ts"), /if \(input\.mode === "episodes"\)/);
 assert.match(presetSource, /NODE_ENV !== "production"/);
 assert.match(presetSource, /No AI provider was called/);
-assert.match(presetSource, /Math\.max\(boundary, 33\)/);
+assert.match(presetSource, /PLOT_LAB_PRESET_ENDING_EPISODE/);
+assert.doesNotMatch(presetSource, /Math\.max\(boundary, 33\)/);
 assert.match(runner, /presetStoryMap|presetIdeaPortfolio|presetArcPlan|presetEpisodes/);
 assert.match(runner, /spine: presetMode \? mapped\.spine : draft\.spine/);
 assert.match(service, /PRESET_MODEL_ID/);

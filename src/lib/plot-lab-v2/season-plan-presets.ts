@@ -18,8 +18,19 @@ export function isSeasonPlanPresetEnabled(): boolean {
   return process.env.NODE_ENV !== "production" && process.env.PLOT_LAB_PRESET_GENERATION_ENABLED === "true";
 }
 
-function presetSpine(boundary: number): SeasonSpineMovement[] {
-  const endingEpisode = Math.max(boundary, 33);
+function presetEndingEpisode(source: SeasonPlanSourcePacket, approvedEndingEpisode?: number): number {
+  const configuredEndingEpisode = Number(process.env.PLOT_LAB_PRESET_ENDING_EPISODE);
+  const endingEpisode = Number.isInteger(approvedEndingEpisode) && approvedEndingEpisode
+    ? approvedEndingEpisode
+    : configuredEndingEpisode;
+  const highestCanonicalEpisode = Math.max(...source.canonicalEpisodes.map((episode) => episode.number), 1);
+  if (!Number.isInteger(endingEpisode) || endingEpisode < highestCanonicalEpisode) {
+    throw new Error("Preset test mode requires PLOT_LAB_PRESET_ENDING_EPISODE at or after the highest canonical episode.");
+  }
+  return endingEpisode;
+}
+
+function presetSpine(boundary: number, endingEpisode: number): SeasonSpineMovement[] {
   const futureEpisodeCount = endingEpisode - boundary;
   const movementSize = Math.max(1, Math.ceil(futureEpisodeCount / 3));
   const futureRanges: Array<[number, number]> = [];
@@ -92,9 +103,9 @@ function presetPages(ideas: SeasonStoryIdea[]): SeasonIdeaPage[] {
   }));
 }
 
-export function presetStoryMap(source: SeasonPlanSourcePacket) {
+export function presetStoryMap(source: SeasonPlanSourcePacket, approvedEndingEpisode?: number) {
   const boundary = source.continuationAnchorEpisode || 1;
-  const spine = presetSpine(boundary);
+  const spine = presetSpine(boundary, presetEndingEpisode(source, approvedEndingEpisode));
   const ideas = presetIdeas(spine);
   const storyState: SeasonStoryState = {
     audiencePromise: "A fast deterministic continuation used to test the Plot Lab workflow.",
