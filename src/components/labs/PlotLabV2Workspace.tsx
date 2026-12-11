@@ -39,6 +39,7 @@ import SeasonPlanWorkspace from "@/components/labs/SeasonPlanWorkspace";
 
 interface PlotLabV2WorkspaceProps {
   documentId: string;
+  onFlushPendingSave?: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -90,7 +91,9 @@ function phaseLabel(session: PlotLabSessionState | null): string {
   }
   if (session.phase === "purpose_review") return "Review the episode purposes";
   if (["queued", "orchestrating", "creative", "reviewing", "connecting"].includes(session.phase)) {
-    return "Creating your first batch";
+    return session.seasonPlanDraft?.status === "generating_episodes"
+      ? "Generating the remaining episodes"
+      : "Planning the remaining story";
   }
   if (session.phase === "complete") return "Your latest story route";
   return "Needs attention";
@@ -176,7 +179,7 @@ function validateReferences(drafts: ReferenceDraft[]): ReferenceDraft[] {
   });
 }
 
-export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2WorkspaceProps) {
+export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onClose }: PlotLabV2WorkspaceProps) {
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const widthRef = useRef(DEFAULT_WIDTH);
   const [thread, setThread] = useState<ThreadResponse>({ session: null, messages: [] });
@@ -198,6 +201,8 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   const [archivedThread, setArchivedThread] = useState<ThreadResponse | null>(null);
   const [restartOpen, setRestartOpen] = useState(false);
   const [restartCheckpointId, setRestartCheckpointId] = useState<string>("scratch");
+  const [restartCanonBoundary, setRestartCanonBoundary] = useState<number | null>(null);
+  const [restartPreflighting, setRestartPreflighting] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(1440);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [questionFeedback, setQuestionFeedback] = useState<Record<string, QuestionFeedback>>({});
@@ -318,6 +323,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
     setError(null);
     setLastActionErrorCode(null);
     try {
+      await onFlushPendingSave?.();
       const response = await fetch(`/api/documents/${documentId}/plot-lab/actions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -343,7 +349,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
     } finally {
       setMutating(false);
     }
-  }, [documentId, mutating, thread.session?.revision]);
+  }, [documentId, mutating, onFlushPendingSave, thread.session?.revision]);
 
   const startSession = useCallback(async () => {
     if (!seed.trim()) {
@@ -438,6 +444,35 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
     }
   }, [documentId]);
 
+  const refreshRestartCanon = useCallback(async (): Promise<number> => {
+    setRestartPreflighting(true);
+    try {
+      await onFlushPendingSave?.();
+      const response = await fetch(`/api/documents/${documentId}/plot-lab/source`, { cache: "no-store" });
+      const body = await response.json() as { canonicalBoundary?: number; canonicalPlotIssues?: string[]; error?: string };
+      if (!response.ok) throw new Error(body.error || "Could not read the latest Microdrama Plots canon.");
+      const boundary = body.canonicalBoundary ?? 0;
+      setRestartCanonBoundary(boundary);
+      if (body.canonicalPlotIssues?.length) throw new Error(body.canonicalPlotIssues.join(" "));
+      return boundary;
+    } finally {
+      setRestartPreflighting(false);
+    }
+  }, [documentId, onFlushPendingSave]);
+
+  const openRestartDialog = useCallback(async () => {
+    setMenuOpen(false);
+    setError(null);
+    setLastActionErrorCode(null);
+    setRestartCheckpointId(thread.session?.seasonPlanDraft?.checkpoints.at(-1)?.id ?? "scratch");
+    try {
+      await refreshRestartCanon();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not sync the latest Microdrama Plots canon.");
+    }
+    setRestartOpen(true);
+  }, [refreshRestartCanon, thread.session?.seasonPlanDraft?.checkpoints]);
+
   const restart = useCallback(async () => {
     if (!thread.session) {
       setThread({ session: null, messages: [] });
@@ -458,6 +493,13 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
   }, [sendAction, thread.session]);
 
   const restartFromSelection = useCallback(async () => {
+    try {
+      setError(null);
+      await refreshRestartCanon();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not sync the latest Microdrama Plots canon.");
+      return;
+    }
     if (restartCheckpointId === "scratch") {
       await restart();
       return;
@@ -467,7 +509,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
       setRestartOpen(false);
       setComposer("");
     }
-  }, [restart, restartCheckpointId, sendAction]);
+  }, [refreshRestartCanon, restart, restartCheckpointId, sendAction]);
 
   const retryFailedGeneration = useCallback(async () => {
     const jobId = thread.session?.activeJobId;
@@ -629,14 +671,8 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
               </button>
               <button
                 type="button"
-                disabled={mutating}
-                onClick={() => {
-                  setMenuOpen(false);
-                  setError(null);
-                  setLastActionErrorCode(null);
-                  setRestartCheckpointId(thread.session?.seasonPlanDraft?.checkpoints.at(-1)?.id ?? "scratch");
-                  setRestartOpen(true);
-                }}
+                disabled={mutating || restartPreflighting}
+                onClick={() => void openRestartDialog()}
                 className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
@@ -701,6 +737,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
           mutating={mutating}
           error={error}
           readOnly={Boolean(archivedThread) || visibleThread.session?.seasonRoute?.disposition === "master"}
+          onFlushPendingSave={onFlushPendingSave}
           sendAction={sendAction}
         />
       ) : !visibleThread.session?.seed ? (
@@ -1181,13 +1218,20 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
               {thread.session
                 ? restartCheckpointId === "scratch"
-                  ? "The current route stays available as read-only history. Restarting removes Plot Lab-generated sections while preserving writer-owned episodes, including Episode 1."
-                  : "The current route stays available as read-only history. A checkpoint restart keeps earlier approved work and regenerates the selected step and everything after it. Document tabs are not changed."
+                  ? "Restart from scratch removes Episodes 2 onward from Microdrama Plots. Episode 1 remains, and the full current tab is saved as a recoverable version first."
+                  : "The current route stays available as read-only history. Current Microdrama Plots remain unchanged and become locked canon; the selected step and everything after it are rebuilt."
                 : "This clears the current seed, references, and any unsent feedback so you can begin again with a clean Levi workspace."}
             </p>
+            {thread.session && restartCheckpointId !== "scratch" && restartCanonBoundary !== null ? (
+              <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm leading-6 text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-100">
+                <p className="font-semibold">Locked canon: Episodes 1–{restartCanonBoundary}</p>
+                <p>Remaining: Episodes {restartCanonBoundary + 1}–{thread.session.seasonPlanDraft?.endingEpisode ?? "endpoint pending"}</p>
+                <p className="mt-1 text-xs text-indigo-700 dark:text-indigo-300">The selected checkpoint rebuilds planning only. No remaining episode will be generated until the final confirmation.</p>
+              </div>
+            ) : null}
             {thread.session && restartCheckpointId === "scratch" ? (
               <div className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm leading-6 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
-                <span className="font-semibold">Plot Lab output will be removed.</span> Writer-owned episodes stay in Microdrama Plots, and a version snapshot is saved first for recovery.
+                <span className="font-semibold">Episodes 2 onward will be removed.</span> Episode 1 remains and a full version snapshot is saved first for recovery.{thread.session.activeJobId ? " The active generation job will be cancelled; provider cost may already have been incurred." : ""}
               </div>
             ) : null}
             {error ? (
@@ -1204,7 +1248,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
                 {[...thread.session.seasonPlanDraft.checkpoints].sort((a, b) => ["story_spine", "story_beats", "episode_plan"].indexOf(a.step) - ["story_spine", "story_beats", "episode_plan"].indexOf(b.step)).map((checkpoint) => (
                   <label key={checkpoint.id} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 ${restartCheckpointId === checkpoint.id ? "border-indigo-500 bg-indigo-50/60 dark:bg-indigo-950/25" : "border-border"}`}>
                     <input type="radio" name="restart-checkpoint" value={checkpoint.id} checked={restartCheckpointId === checkpoint.id} onChange={() => setRestartCheckpointId(checkpoint.id)} className="mt-1 h-4 w-4" />
-                    <span><span className="block text-sm font-semibold">Restart {checkpoint.label}</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{checkpoint.step === "story_spine" ? "Keep source scope and guidance; rebuild the full plan." : checkpoint.step === "story_beats" ? "Keep the approved Story spine; regenerate beats and episodes." : "Keep the spine and selected beats; regenerate the episode plan."}</span></span>
+                    <span><span className="block text-sm font-semibold">Restart {checkpoint.label}</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{checkpoint.step === "story_spine" ? "Keep current canon and guidance; rebuild all three planning steps." : checkpoint.step === "story_beats" ? "Keep the approved Story spine; rebuild beats and the remaining-story plan." : "Keep the spine and selected beats; rebuild the remaining-story plan."} No episodes are generated by this restart.</span></span>
                   </label>
                 ))}
                 <label className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 ${restartCheckpointId === "scratch" ? "border-red-500 bg-red-50/60 dark:bg-red-950/20" : "border-border"}`}>
@@ -1213,7 +1257,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
                     setError(null);
                     setLastActionErrorCode(null);
                   }} className="mt-1 h-4 w-4" />
-                  <span><span className="block text-sm font-semibold">Restart from scratch</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">Clear scope, guidance, interviews, generated work, and Microdrama Plots.</span></span>
+                  <span><span className="block text-sm font-semibold">Restart from scratch</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">Archive this route, save a recovery version, remove Episodes 2 onward, and keep Episode 1.</span></span>
                 </label>
               </fieldset>
             ) : null}
@@ -1223,7 +1267,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
                 setError(null);
                 setLastActionErrorCode(null);
               }} disabled={mutating} className="min-h-10 rounded-md px-3 text-sm font-medium hover:bg-muted">Cancel</button>
-              <button type="button" onClick={() => void restartFromSelection()} disabled={mutating || (lastActionErrorCode === "SOURCE_CONFLICT" && restartCheckpointId !== "scratch")} className={`inline-flex min-h-10 items-center gap-2 rounded-md px-3 text-sm font-medium text-white disabled:opacity-50 ${restartCheckpointId === "scratch" ? "bg-red-600 hover:bg-red-500" : "bg-indigo-600 hover:bg-indigo-500"}`}>
+              <button type="button" onClick={() => void restartFromSelection()} disabled={mutating || restartPreflighting || Boolean(error) || (lastActionErrorCode === "SOURCE_CONFLICT" && restartCheckpointId !== "scratch")} className={`inline-flex min-h-10 items-center gap-2 rounded-md px-3 text-sm font-medium text-white disabled:opacity-50 ${restartCheckpointId === "scratch" ? "bg-red-600 hover:bg-red-500" : "bg-indigo-600 hover:bg-indigo-500"}`}>
                 {mutating ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCcw className="h-4 w-4" aria-hidden="true" />}
                 {restartCheckpointId === "scratch" ? "Restart from scratch" : "Archive & restart"}
               </button>

@@ -23,7 +23,7 @@ import type {
   PlotLabSessionState,
   PlotLabSessionHistoryEntry,
 } from "./contracts";
-import { stripAllManagedSections } from "./season-plan-managed-content";
+import { retainEpisodeOne } from "./season-plan-managed-content";
 import type {
   PlotLabActionRecord,
   PlotLabActionReplayResult,
@@ -53,6 +53,7 @@ export class PlotLabRepositoryError extends Error {
     | "ACTION_SCOPE_MISMATCH"
     | "ACTION_REQUEST_MISMATCH"
     | "ACTION_NOT_RESERVED"
+    | "INVALID_ACTION"
     | "SESSION_NOT_FOUND"
     | "SESSION_STALE";
 
@@ -1201,7 +1202,16 @@ export class DrizzlePlotLabRepository implements PlotLabRepository {
       }
 
       const microdramaPlots = tx.select().from(tabs).where(and(eq(tabs.documentId, input.documentId), eq(tabs.type, "microdrama_plots"))).get();
-      if (microdramaPlots?.content) {
+      if (!microdramaPlots?.content) {
+        throw new PlotLabRepositoryError("INVALID_ACTION", "Microdrama Plots must contain Episode 1 before restarting from scratch.");
+      }
+      if (microdramaPlots.content) {
+        let episodeOneContent: string;
+        try {
+          episodeOneContent = retainEpisodeOne(microdramaPlots.content);
+        } catch (error) {
+          throw new PlotLabRepositoryError("INVALID_ACTION", error instanceof Error ? error.message : "Episode 1 could not be preserved.");
+        }
         tx.insert(documentVersions).values({
           id: randomUUID(),
           documentId: input.documentId,
@@ -1210,7 +1220,7 @@ export class DrizzlePlotLabRepository implements PlotLabRepository {
           createdBy: input.userId,
           createdAt: now,
         }).run();
-        tx.update(tabs).set({ content: stripAllManagedSections(microdramaPlots.content), updatedAt: now }).where(eq(tabs.id, microdramaPlots.id)).run();
+        tx.update(tabs).set({ content: episodeOneContent, updatedAt: now }).where(eq(tabs.id, microdramaPlots.id)).run();
       }
 
       const replacement = createPlotLabIntakeSession({

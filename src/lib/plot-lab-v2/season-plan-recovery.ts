@@ -11,6 +11,31 @@ import type {
 export const ARC_RECOVERY_WARNING =
   "Levi could not finish the detailed major-arc map. Plot Lab kept the approved spine and Story-beat timing, built a safe fallback map, and continued to episode review. Review the amber notes before approving.";
 
+export function reconcilePlanWithCanon<T extends {
+  arcs: SeasonArc[];
+  spine: SeasonSpineMovement[];
+}>(plan: T, canonicalEpisodeNumbers: Iterable<number>): T {
+  const canonical = new Set(canonicalEpisodeNumbers);
+  const rangeIsCanonical = (start: number, end: number) => Array.from({ length: Math.max(0, end - start + 1) }, (_, index) => start + index).every((number) => canonical.has(number));
+  const rangeHasCanon = (start: number, end: number) => Array.from({ length: Math.max(0, end - start + 1) }, (_, index) => start + index).some((number) => canonical.has(number));
+  return {
+    ...plan,
+    spine: plan.spine.map((movement) => ({
+      ...movement,
+      establishedByExistingEpisodes: rangeIsCanonical(movement.approximateStartEpisode, movement.approximateEndEpisode),
+    })),
+    arcs: plan.arcs.map((arc) => ({
+      ...arc,
+      status:
+        rangeIsCanonical(arc.startEpisode, arc.endEpisode)
+          ? "completed"
+          : rangeHasCanon(arc.startEpisode, arc.endEpisode)
+            ? "current"
+            : "planned",
+    })),
+  };
+}
+
 function eligibleMovements(
   spine: SeasonSpineMovement[],
   idea: SeasonStoryIdea,

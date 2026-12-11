@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { ARC_RECOVERY_WARNING, buildRecoveredArcPlan } from "../src/lib/plot-lab-v2/season-plan-recovery";
+import { ARC_RECOVERY_WARNING, buildRecoveredArcPlan, reconcilePlanWithCanon } from "../src/lib/plot-lab-v2/season-plan-recovery";
 import { validateSeasonIdeaPortfolio } from "../src/lib/plot-lab-v2/season-plan-ai";
 import { isSeasonPlanAction, type SeasonSpineMovement, type SeasonStoryIdea, type SeasonStoryState } from "../src/lib/plot-lab-v2/season-plan-contracts";
 
@@ -26,5 +26,10 @@ assert.deepEqual(recovered.warnings, [ARC_RECOVERY_WARNING]);
 assert.equal(isSeasonPlanAction({ kind: "continue_with_approved_spine" }), true);
 assert.doesNotThrow(() => validateSeasonIdeaPortfolio(ideas, storyState));
 assert.ok(validateSeasonIdeaPortfolio(ideas, storyState).length > 0);
+
+const reconciled = reconcilePlanWithCanon({ arcs: recovered.arcs, spine }, [1, 2, 3, 4, 5]);
+assert.equal(reconciled.spine[0].establishedByExistingEpisodes, false);
+assert.equal(reconciled.arcs[0].status, "current");
+assert.equal(reconciled.arcs[1].status, "planned");
 
 console.log("Plot Lab arc recovery checks passed");
