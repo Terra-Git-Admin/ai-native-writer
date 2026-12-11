@@ -478,12 +478,12 @@ async function run(jobId: string): Promise<void> {
       }
       const result = planned.result; const firstPlanned = result.arcs.find((arc) => arc.status !== "completed");
       const firstEpisodeToWrite = firstPlanned?.status === "current" ? (input.source.latestPlottedEpisode ?? 1) + 1 : firstPlanned?.startEpisode;
-      draft = syncSeasonEpisodeWorkflow({ ...draft, arcs: result.arcs, threadPlan: result.threadPlan, characterThreads: result.characterThreads, monetizationPlan: result.monetizationPlan, seasonPromise: result.seasonPromise, startEpisode: firstEpisodeToWrite, endingEpisode: result.endingEpisode, recommendedEndingEpisode: result.endingEpisode, endingExtensionRationale: result.endingExtensionRationale || undefined, warnings: [...new Set([...draft.warnings, ...planned.warnings])], status: "generating_episodes" });
+      draft = syncSeasonEpisodeWorkflow({ ...draft, arcs: result.arcs, threadPlan: result.threadPlan, characterThreads: result.characterThreads, monetizationPlan: result.monetizationPlan, seasonPromise: result.seasonPromise, startEpisode: firstEpisodeToWrite, endingEpisode: result.endingEpisode, recommendedEndingEpisode: result.endingEpisode, endingExtensionRationale: result.endingExtensionRationale || undefined, warnings: [...new Set([...draft.warnings, ...planned.warnings])], status: "arcs_ready" });
       draft = lockSeasonPhaseDecisions(draft, "enriched_spine");
       checkpoint(jobId, draft);
     }
 
-    if (input.mode === "arcs" || input.mode === "episodes" || input.mode === "full") {
+    if (input.mode === "episodes") {
       stage = "season_episode_writing"; setStage(jobId, stage, "generating_episodes");
       const firstBatch = episodeBatchById(draft, "first");
       const targetEpisodeNumbers = input.targetEpisodeNumbers ?? (firstBatch ? episodeNumbersForBatch(firstBatch) : undefined);

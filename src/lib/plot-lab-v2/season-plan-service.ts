@@ -417,8 +417,6 @@ function jobMode(action: PlotLabSeasonPlanAction, failedStage?: string): "spine"
   if (action.kind === "approve_story_spine") return "ideas";
   if (action.kind === "preview_spine_revision") return "spine_revision";
   if (action.kind === "build_story_arcs") return "arcs";
-  if (action.kind === "approve_story_arcs") return "episodes";
-  if (action.kind === "continue_with_approved_spine") return "episodes";
   if (action.kind === "retry_missing_episodes") return "episodes";
   if (action.kind === "regenerate_discarded_episodes" || action.kind === "generate_remaining_episodes") return "episodes";
   if (action.kind === "apply_season_revision") return "revision";
@@ -471,6 +469,9 @@ function restoreCheckpoint(draft: PlotLabSeasonPlanDraft, checkpoint: SeasonPlan
     lockedDecisions: snapshot.lockedDecisions,
     sourceReceipt: draft.sourceReceipt,
     sourceBaseline: draft.sourceBaseline,
+    endingEpisode: draft.endingEpisode,
+    recommendedEndingEpisode: draft.recommendedEndingEpisode,
+    endingExtensionRationale: draft.endingExtensionRationale,
     activePhase: checkpoint.step,
     routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} },
     version: draft.version + 1,
@@ -486,7 +487,7 @@ function compactBriefSentence(value: string, maxWords = 26): string {
 }
 
 function approveOpeningBrief(draft: PlotLabSeasonPlanDraft, source: Awaited<ReturnType<typeof compileSeasonPlanSource>>, now: Date): SeasonOpeningBrief {
-  const targetEpisode = 8;
+  const targetEpisode = source.latestPlottedEpisode ?? 1;
   const openingMovement = draft.spine.find((movement) => movement.approximateStartEpisode <= targetEpisode && movement.approximateEndEpisode >= targetEpisode) ?? draft.spine[0];
   if (!openingMovement) throw new SeasonPlanServiceError("INVALID_ACTION", "Approve a story spine before locking the opening brief.");
   const selected = draft.ideas.filter((idea) => idea.preference === "up");
@@ -507,6 +508,9 @@ function approveOpeningBrief(draft: PlotLabSeasonPlanDraft, source: Awaited<Retu
 }
 
 function assertUsableCanonicalSource(source: SeasonPlanSourcePacket): void {
+  if (!source.canonicalEpisodes.some((episode) => episode.number === 1)) {
+    throw new SeasonPlanServiceError("INVALID_ACTION", "Microdrama Plots must contain Episode 1 before planning the remaining story.");
+  }
   if (source.canonicalPlotIssues.length) {
     throw new SeasonPlanServiceError("INVALID_ACTION", source.canonicalPlotIssues.join(" "));
   }
@@ -913,6 +917,7 @@ export async function executeSeasonPlanAction(input: {
   }
 
   if (envelope.action.kind === "prepare_season_plan") {
+    assertUsableCanonicalSource(currentSource);
     const guidance = envelope.action.guidance.trim();
     draft = upsertSeasonCheckpoint({
       ...createEmptySeasonPlanDraft(envelope.action.mode, now.toISOString()), guidance,
@@ -920,6 +925,7 @@ export async function executeSeasonPlanAction(input: {
       sourceReceipt: currentSource.receipt, sourceBaseline: currentSource,
     }, "story_spine", now.toISOString());
   } else if (envelope.action.kind === "begin_season_plan") {
+    assertUsableCanonicalSource(currentSource);
     if (draft.sourceReceipt?.sourceHash && draft.sourceReceipt.sourceHash !== currentSource.receipt.sourceHash) {
       throw new SeasonPlanServiceError("SOURCE_CONFLICT", "The story changed after scope confirmation. Review the updated locked episodes before generating.", 409);
     }
@@ -1121,6 +1127,7 @@ export async function executeSeasonPlanAction(input: {
       warnings: [...new Set([...draft.warnings.filter((warning) => !warning.includes("complete major-arc map")), ...recovered.warnings])],
       failure: undefined,
       failedStage: undefined,
+      status: "arcs_ready",
       activePhase: "episode_plan",
       updatedAt: now.toISOString(),
     });
@@ -1200,22 +1207,26 @@ export async function executeSeasonPlanAction(input: {
     if (!["approved", "published"].includes(batch.status)) throw new SeasonPlanServiceError("INVALID_ACTION", "Approve every episode in this batch before moving it to Microdrama Plots.");
     publishBatchId = batch.id;
   } else if (envelope.action.kind === "generate_remaining_episodes") {
-    const firstBatch = episodeBatchOrThrow(draft, "first");
-    if (firstBatch.status !== "published") throw new SeasonPlanServiceError("INVALID_ACTION", "Finalize and save Episodes 2–8 to Microdrama Plots before generating the remaining episodes.");
+    if (!draft.arcs.length || !draft.endingEpisode) throw new SeasonPlanServiceError("INVALID_ACTION", "Finish the three planning steps before generating the remaining episodes.");
     assertUsableCanonicalSource(currentSource);
-    draft = adoptCurrentCanon(draft, currentSource, now);
-    const remaining = episodeBatchOrThrow(draft, "remaining");
-    if (["generating", "review", "approved", "published"].includes(remaining.status)) throw new SeasonPlanServiceError("INVALID_ACTION", "The remaining episode batch has already been started.");
     const latestLockedEpisode = currentSource.latestPlottedEpisode ?? 0;
-    targetEpisodeNumbers = episodeNumbersForBatch(remaining).filter((number) => number > latestLockedEpisode);
-    jobBatchId = "remaining";
-    if (!targetEpisodeNumbers.length) {
-      draft = { ...draft, episodeBatches: draft.episodeBatches.map((candidate) => candidate.id === "remaining" ? { ...candidate, status: "approved" as const, approvedAt: now.toISOString() } : candidate), updatedAt: now.toISOString() };
+    if (latestLockedEpisode >= draft.endingEpisode) {
+      draft = { ...adoptCurrentCanon(draft, currentSource, now), startEpisode: latestLockedEpisode + 1, episodeBatches: [], status: "review", updatedAt: now.toISOString() };
       mode = null;
     } else {
-      mode = "arcs";
-      startAt = "episode_plan";
-      draft = { ...draft, episodeBatches: draft.episodeBatches.map((candidate) => candidate.id === "remaining" ? { ...candidate, status: "generating" as const } : candidate), updatedAt: now.toISOString() };
+      draft = syncSeasonEpisodeWorkflow(adoptCurrentCanon({ ...draft, startEpisode: Math.max(2, latestLockedEpisode + 1) }, currentSource, now), now.toISOString());
+      const remaining = episodeBatchOrThrow(draft, "first");
+      if (["generating", "review", "approved", "published"].includes(remaining.status)) throw new SeasonPlanServiceError("INVALID_ACTION", "The remaining episodes have already been started.");
+      targetEpisodeNumbers = episodeNumbersForBatch(remaining).filter((number) => number > latestLockedEpisode);
+      jobBatchId = "first";
+      if (!targetEpisodeNumbers.length) {
+        draft = { ...draft, episodeBatches: draft.episodeBatches.map((candidate) => candidate.id === "first" ? { ...candidate, status: "approved" as const, approvedAt: now.toISOString() } : candidate), updatedAt: now.toISOString() };
+        mode = null;
+      } else {
+        mode = "episodes";
+        startAt = "episode_plan";
+        draft = { ...draft, episodeBatches: draft.episodeBatches.map((candidate) => candidate.id === "first" ? { ...candidate, status: "generating" as const } : candidate), updatedAt: now.toISOString() };
+      }
     }
   } else if (envelope.action.kind === "edit_episode_plot") {
     const { episodeNumber, plot } = envelope.action;
@@ -1255,7 +1266,7 @@ export async function executeSeasonPlanAction(input: {
 
   if (envelope.action.kind === "build_story_arcs") {
     const selected = selectedStoryBeatIds(draft).length;
-    if (selected < MIN_SELECTED_STORY_BEATS || selected > MAX_SELECTED_STORY_BEATS) throw new SeasonPlanServiceError("INVALID_ACTION", `Shortlist ${MIN_SELECTED_STORY_BEATS}–${MAX_SELECTED_STORY_BEATS} Story beats before generating episodes.`);
+    if (selected < MIN_SELECTED_STORY_BEATS || selected > MAX_SELECTED_STORY_BEATS) throw new SeasonPlanServiceError("INVALID_ACTION", `Shortlist ${MIN_SELECTED_STORY_BEATS}–${MAX_SELECTED_STORY_BEATS} Story beats before finishing the remaining-story plan.`);
   }
   if (envelope.action.kind === "approve_story_spine" && !draft.spine.length) throw new SeasonPlanServiceError("INVALID_ACTION", "Build the story spine before exploring Story beats.");
   if (envelope.action.kind === "retry_missing_episodes" && !draft.episodeGenerationIssues.length) throw new SeasonPlanServiceError("INVALID_ACTION", "There are no missing episodes to retry.");

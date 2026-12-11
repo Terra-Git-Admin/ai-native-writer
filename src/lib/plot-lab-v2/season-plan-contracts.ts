@@ -318,10 +318,8 @@ export function syncSeasonEpisodeWorkflow(
   if (!Number.isInteger(startEpisode) || !Number.isInteger(endingEpisode) || !startEpisode || !endingEpisode || endingEpisode < startEpisode) {
     return { ...draft, episodeBatches: draft.episodeBatches ?? [], episodeReviews: draft.episodeReviews ?? {} };
   }
-  const monetizationEpisode = Math.max(startEpisode, Math.min(endingEpisode, draft.monetizationPlan?.targetEpisode ?? 8));
   const ranges: Array<Pick<SeasonEpisodeBatch, "id" | "startEpisode" | "endEpisode">> = [
-    { id: "first", startEpisode, endEpisode: monetizationEpisode },
-    ...(monetizationEpisode < endingEpisode ? [{ id: "remaining" as const, startEpisode: monetizationEpisode + 1, endEpisode: endingEpisode }] : []),
+    { id: "first", startEpisode, endEpisode: endingEpisode },
   ];
   const previousBatches = new Map((draft.episodeBatches ?? []).map((batch) => [batch.id, batch]));
   const existingNumbers = new Set(draft.episodes.map((episode) => episode.number));

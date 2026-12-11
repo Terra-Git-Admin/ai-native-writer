@@ -180,11 +180,21 @@ const batchDraft = syncSeasonEpisodeWorkflow({
   episodes: Array.from({ length: 7 }, (_, index) => ({ number: index + 2, arcId: "arc", plot: `Plot ${index + 2}`, ideaIds: [], incomingCause: "Cause", episodeFunction: "Function", primarySituation: "Situation", dramaticMovements: ["Move"], openingResponse: "Response", continuityMode: "continuous", characterChoice: "Choice", changedState: "State", outgoingHandoffType: "consequence", outgoingPressure: "Pressure", artifactVersion: 1 })),
 });
 assert.deepEqual(batchDraft.episodeBatches.map(({ id, startEpisode, endEpisode }) => ({ id, startEpisode, endEpisode })), [
-  { id: "first", startEpisode: 2, endEpisode: 8 },
-  { id: "remaining", startEpisode: 9, endEpisode: 37 },
+  { id: "first", startEpisode: 2, endEpisode: 37 },
 ]);
-assert.deepEqual(episodeNumbersForBatch(batchDraft.episodeBatches[0]), [2, 3, 4, 5, 6, 7, 8]);
+assert.deepEqual(episodeNumbersForBatch(batchDraft.episodeBatches[0]), Array.from({ length: 36 }, (_, index) => index + 2));
 assert.equal(batchDraft.episodeReviews["2"].status, "unreviewed");
+const continuedDraft = syncSeasonEpisodeWorkflow({
+  ...draft,
+  startEpisode: 9,
+  endingEpisode: 35,
+  monetizationPlan: { targetEpisode: 8, paywallImage: "Image", desiredTurn: "Turn", viewerInvestment: "Investment", responsibleCharacters: [], motiveAccessOpportunity: "Access", setupSteps: [], episode7Trigger: "Trigger", setupDependencies: [], convergingIdeaIds: [], nextEpisodeConsequence: "Consequence", paidStoryPromise: "Promise" },
+});
+assert.deepEqual(
+  continuedDraft.episodeBatches.map(({ id, startEpisode, endEpisode, status }) => ({ id, startEpisode, endEpisode, status })),
+  [{ id: "first", startEpisode: 9, endEpisode: 35, status: "not_started" }],
+  "canon through Episode 8 must produce one complete remaining-season batch, not a one-episode opening batch",
+);
 const checkpointDraft = upsertSeasonCheckpoint({ ...draft, guidance: "Keep the romance slow.", sourceReceipt: { sourceHash: "source-1" } }, "story_spine", "2026-12-09T00:00:00.000Z");
 assert.equal(checkpointDraft.checkpoints.length, 1);
 assert.equal(checkpointDraft.checkpoints[0].step, "story_spine");
@@ -373,12 +383,12 @@ for (const label of [
   "Episode plan",
   "Copy Episodes",
   "Discard",
-  "Finalize the opening batch",
+  "Review the remaining episodes",
   "Regenerate (",
   "Generate remaining episodes",
   "Move Episodes",
   "Approve spine & explore Story beats",
-  "Lock E1–8 brief & plan episodes",
+  "Lock canon & finish the remaining-story plan",
   "Generate 4 beats",
   "New beats ready",
   "Four Story beats are already selected",
@@ -419,8 +429,8 @@ assert.match(workspace, /Archive & regenerate/);
 assert.match(workspace, /aria-pressed=\{reviewStatus === "kept"\}/);
 assert.doesNotMatch(workspace, /alwaysShowContent/);
 assert.doesNotMatch(workspace, /collapsible=\{false\}/);
-assert.match(workspace, /Opening lock · E1–8/);
-assert.match(workspace, /Lock E1–8 brief & plan episodes/);
+assert.match(workspace, /Canon handoff · E1–\{latestLockedEpisode\}/);
+assert.match(workspace, /Lock canon & finish the remaining-story plan/);
 assert.match(workspace, /subtitle=\{episode\.openingResponse \|\| episode\.changedState\}/);
 assert.match(workspace, /Full summary:/);
 assert.match(workspace, /sticky bottom-0/);
@@ -437,7 +447,7 @@ assert.match(workspace, /regenerate_discarded_episodes/);
 assert.match(workspace, /approve_episode_batch/);
 assert.match(workspace, /publish_episode_batch_to_plots/);
 assert.match(workspace, /generate_remaining_episodes/);
-assert.match(service, /Finalize and save Episodes 2–8 to Microdrama Plots before generating the remaining episodes/);
+assert.match(service, /Finish the three planning steps before generating the remaining episodes/);
 assert.match(service, /removeEpisodeSections/);
 assert.match(workspace, /I understand this changes already accepted story facts\./);
 assert.match(workspace, /cancel_locked_decision_change/);
@@ -563,8 +573,14 @@ assert.match(managedContent, /stripAllManagedSections/);
 assert.match(managedContent, /unwrapAllManagedSections/);
 assert.match(managedContent, /retainEpisodeOne/);
 assert.doesNotMatch(service, /Levi master Episode/);
-assert.match(workspace, /draft\?\.sourceReceipt\?\.latestScriptedEpisode/);
-assert.match(workspace, /openingBatchFinalized && remainingEpisodeBatch/);
+assert.match(workspace, /draft\?\.sourceReceipt\?\.latestPlottedEpisode/);
+assert.doesNotMatch(workspace, /Math\.max\([\s\S]{0,160}latestScriptedEpisode/);
+assert.match(workspace, /const generationBatch = firstEpisodeBatch\?\.status === "not_started"/);
+assert.match(workspace, /Locked canon: Episodes 1–\{latestLockedEpisode\}/);
+assert.match(workspace, /Planning only · no new episodes generated yet/);
+assert.match(await read("../src/components/labs/PlotLabV2Workspace.tsx"), /await onFlushPendingSave\?\.\(\)/);
+assert.match(await read("../src/components/labs/PlotLabV2Workspace.tsx"), /refreshRestartCanon/);
+assert.match(await read("../src/lib/plot-lab-v2/season-plan-runner.ts"), /if \(input\.mode === "episodes"\)/);
 assert.match(workspace, /onFlushPendingSave/);
 assert.match(workspace, /\/plot-lab\/source/);
 assert.match(workspace, /All planned episodes already exist in Microdrama Plots/);
