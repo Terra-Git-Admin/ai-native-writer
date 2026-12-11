@@ -54,6 +54,7 @@ const [
   writerExport,
   repository,
   sourceRoute,
+  presetSource,
 ] = await Promise.all([
   read("../src/lib/plot-lab-v2/season-plan-ai.ts"),
   read("../src/lib/plot-lab-v2/season-plan-contracts.ts"),
@@ -76,6 +77,7 @@ const [
   read("../src/lib/export/writer-export.ts"),
   read("../src/lib/plot-lab-v2/repository.ts"),
   read("../src/app/api/documents/[id]/plot-lab/source/route.ts"),
+  read("../src/lib/plot-lab-v2/season-plan-presets.ts"),
 ]);
 
 const draft = createEmptySeasonPlanDraft("guided", "2026-11-30T00:00:00.000Z");
@@ -581,6 +583,11 @@ assert.match(workspace, /Planning only · no new episodes generated yet/);
 assert.match(await read("../src/components/labs/PlotLabV2Workspace.tsx"), /await onFlushPendingSave\?\.\(\)/);
 assert.match(await read("../src/components/labs/PlotLabV2Workspace.tsx"), /refreshRestartCanon/);
 assert.match(await read("../src/lib/plot-lab-v2/season-plan-runner.ts"), /if \(input\.mode === "episodes"\)/);
+assert.match(presetSource, /NODE_ENV !== "production"/);
+assert.match(presetSource, /No AI provider was called/);
+assert.match(runner, /presetStoryMap|presetIdeaPortfolio|presetArcPlan|presetEpisodes/);
+assert.match(service, /PRESET_MODEL_ID/);
+assert.match(workspace, /Preset test mode · no AI calls/);
 assert.match(workspace, /onFlushPendingSave/);
 assert.match(workspace, /\/plot-lab\/source/);
 assert.match(workspace, /All planned episodes already exist in Microdrama Plots/);

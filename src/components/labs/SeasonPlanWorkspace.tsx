@@ -125,6 +125,7 @@ const PLANNING_TEMPLATE_STORAGE_KEY = "plot-lab-planning-instruction-templates-v
 const PLANNING_INSTRUCTION_TEMPLATES: PlanningInstructionTemplate[] = [
   { id: "plotpix-default", label: "PlotPix default", instruction: PLOTPIX_DEFAULT_INSTRUCTION },
 ];
+const PRESET_TEST_MODE = process.env.NEXT_PUBLIC_PLOT_LAB_PRESET_GENERATION_ENABLED === "true";
 
 function episodeReviewBadge(status: SeasonEpisodeReviewStatus, regenerated = false) {
   const tone = status === "kept" || status === "source_locked"
@@ -1925,6 +1926,7 @@ export default function SeasonPlanWorkspace({
       </header>
       <div className="border-b border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-sm text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-100" role="status">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-3 gap-y-1">
+          {PRESET_TEST_MODE ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">Preset test mode · no AI calls</span> : null}
           <span className="font-semibold">Locked canon: Episodes 1–{latestLockedEpisode}</span>
           <span>Remaining: Episodes {latestLockedEpisode + 1}–{plannedEndingEpisode ?? "endpoint pending"}</span>
           <span className="text-xs text-indigo-700 dark:text-indigo-300">{planningOnly ? "Planning only · no new episodes generated yet" : "Existing canon remains unchanged"}</span>

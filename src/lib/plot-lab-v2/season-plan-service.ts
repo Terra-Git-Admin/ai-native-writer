@@ -47,6 +47,7 @@ import {
 } from "@/lib/plot-lab-v2/season-plan-managed-content";
 import { SEASON_PLAN_PROMPT_VERSION } from "@/lib/plot-lab-v2/season-plan-prompts";
 import { buildRecoveredArcPlan } from "@/lib/plot-lab-v2/season-plan-recovery";
+import { isSeasonPlanPresetEnabled, PRESET_MODEL_ID } from "@/lib/plot-lab-v2/season-plan-presets";
 
 type Database = BetterSQLite3Database<typeof schema>;
 
@@ -69,6 +70,7 @@ export class SeasonPlanServiceError extends Error {
 }
 
 async function resolveSeasonPlanModel() {
+  if (isSeasonPlanPresetEnabled()) return { modelId: PRESET_MODEL_ID, model: null as never };
   try {
     return await resolveSeasonPlanGemini();
   } catch (error) {
