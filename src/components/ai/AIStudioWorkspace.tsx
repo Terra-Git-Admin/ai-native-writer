@@ -16,11 +16,16 @@ import {
   RefreshCw,
   Search,
   Send,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
 import type { TabRow } from "@/components/editor/TabRail";
 import { tiptapJsonToTagged } from "@/lib/ai/context-engine";
+import {
+  DEFAULT_STUDIO_PROMPT_TEMPLATES,
+  type StudioPromptTemplate,
+} from "@/lib/ai/studio-prompt-templates";
 
 type StudioMessage = {
   id: string;
@@ -41,6 +46,19 @@ type ContextReceipt = {
   conversationInstructionVersion: string | null;
   conversationInstructionsLocked: boolean;
   sources: ContextReceiptSource[];
+  studioTurn?: {
+    conversationId: string;
+    turnIndex: number;
+    userMessageId: string;
+    modelId: string;
+    promptTemplateId: string | null;
+    promptTemplateHash: string | null;
+    generationStatus: "completed" | "stopped";
+  };
+  studioLineage?: {
+    linked: Array<{ episodeNumber: number; lineageId: string; snapshotId: string | null }>;
+    unlinkedEpisodeNumbers: number[];
+  };
 };
 
 type ContextRef = {
@@ -72,6 +90,9 @@ const DEFAULT_STUDIO_AGENT = {
   label: "Default writer",
   description: "Uses your request with the context and instructions below.",
 };
+const CUSTOM_TEMPLATES_STORAGE_KEY = "ai-studio-prompt-templates-v1";
+const SELECTED_TEMPLATE_STORAGE_KEY = "ai-studio-selected-prompt-template-v1";
+const TEMPLATE_TEXT_STORAGE_KEY = "ai-studio-selected-prompt-text-v1";
 
 function contextStorageKey(documentId: string) {
   return `ai-studio-context-v2:${documentId}`;
@@ -83,6 +104,10 @@ function instructionStorageKey(documentId: string) {
 
 function instructionLockStorageKey(documentId: string) {
   return `ai-studio-instructions-locked:${documentId}`;
+}
+
+function conversationStorageKey(documentId: string) {
+  return `ai-studio-conversation-id:${documentId}`;
 }
 
 function contextRefKey(ref: ContextRef) {
@@ -150,18 +175,86 @@ export default function AIStudioWorkspace({
   const [pickerSearch, setPickerSearch] = useState("");
   const [panelOpen, setPanelOpen] = useState(false);
   const [instructionsOpen, setInstructionsOpen] = useState(true);
+  const [customTemplates, setCustomTemplates] = useState<StudioPromptTemplate[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState(DEFAULT_STUDIO_PROMPT_TEMPLATES[0].id);
+  const [templateText, setTemplateText] = useState(DEFAULT_STUDIO_PROMPT_TEMPLATES[0].content);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+  const [studioConversationId, setStudioConversationId] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputPanelHeightRef = useRef(160);
+  const [inputPanelHeight, setInputPanelHeight] = useState(160);
+  const requestControllerRef = useRef<AbortController | null>(null);
+  const discardStoppedResponseRef = useRef(false);
 
   const studioTab = tabs.find((tab) => tab.type === "ai_studio");
+  const promptTemplates = useMemo(
+    () => [...DEFAULT_STUDIO_PROMPT_TEMPLATES, ...customTemplates],
+    [customTemplates]
+  );
+  const selectedTemplate = promptTemplates.find((template) => template.id === selectedTemplateId) ?? null;
+  const templateHasChanges = Boolean(templateText.trim()) && templateText.trim() !== selectedTemplate?.content.trim();
   const availableTabs = useMemo(
     () => tabs.filter((tab) => tab.id !== studioTab?.id && tab.type !== "pipeline_playground"),
     [studioTab?.id, tabs]
   );
+  const handleResizeStart = useCallback((event: React.MouseEvent) => {
+    event.preventDefault();
+    const startY = event.clientY;
+    const startHeight = inputPanelHeightRef.current;
+    const onMove = (moveEvent: MouseEvent) => {
+      const delta = startY - moveEvent.clientY;
+      const containerHeight = containerRef.current?.getBoundingClientRect().height ?? 600;
+      const nextHeight = Math.min(containerHeight * 0.5, Math.max(120, startHeight + delta));
+      inputPanelHeightRef.current = nextHeight;
+      setInputPanelHeight(nextHeight);
+    };
+    const onUp = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }, []);
+  useEffect(() => {
+    try {
+      const savedCustom = JSON.parse(window.localStorage.getItem(CUSTOM_TEMPLATES_STORAGE_KEY) ?? "[]") as StudioPromptTemplate[];
+      const validCustom = Array.isArray(savedCustom)
+        ? savedCustom.filter((template) => template?.id && template?.name && template?.content).map((template) => ({ ...template, builtIn: false }))
+        : [];
+      const available = [...DEFAULT_STUDIO_PROMPT_TEMPLATES, ...validCustom];
+      const savedId = window.localStorage.getItem(SELECTED_TEMPLATE_STORAGE_KEY);
+      const selected = available.find((template) => template.id === savedId) ?? available[0];
+      setCustomTemplates(validCustom);
+      setSelectedTemplateId(selected.id);
+      setTemplateText(window.localStorage.getItem(TEMPLATE_TEXT_STORAGE_KEY) ?? selected.content);
+    } catch {
+      setCustomTemplates([]);
+    } finally {
+      setTemplatesLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem(conversationStorageKey(documentId));
+    const conversationId = saved || crypto.randomUUID();
+    setStudioConversationId(conversationId);
+    if (!saved) window.localStorage.setItem(conversationStorageKey(documentId), conversationId);
+  }, [documentId]);
+
+  useEffect(() => {
+    if (!templatesLoaded) return;
+    window.localStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(customTemplates));
+    window.localStorage.setItem(SELECTED_TEMPLATE_STORAGE_KEY, selectedTemplateId);
+    window.localStorage.setItem(TEMPLATE_TEXT_STORAGE_KEY, templateText);
+  }, [customTemplates, selectedTemplateId, templateText, templatesLoaded]);
+
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(contextStorageKey(documentId));
@@ -235,8 +328,14 @@ export default function AIStudioWorkspace({
         }),
       });
       if (!response.ok) throw new Error("The message could not be saved.");
-      const data = (await response.json()) as { id: string; createdAt?: string };
-      return { id: data.id, role, content, createdAt: data.createdAt ?? new Date().toISOString(), receipt };
+      const data = (await response.json()) as { id: string; createdAt?: string; metadata?: ContextReceipt };
+      return {
+        id: data.id,
+        role,
+        content,
+        createdAt: data.createdAt ?? new Date().toISOString(),
+        receipt: role === "assistant" ? data.metadata ?? receipt : undefined,
+      };
     },
     [documentId]
   );
@@ -334,16 +433,38 @@ export default function AIStudioWorkspace({
 
   const runRequest = useCallback(
     async (conversation: StudioMessage[], latestUserText: string) => {
+      const controller = new AbortController();
+      requestControllerRef.current?.abort();
+      requestControllerRef.current = controller;
+      discardStoppedResponseRef.current = false;
       setIsStreaming(true);
       setStreamingText("");
       setError(null);
+      let accumulated = "";
+      let contextSnapshot: Awaited<ReturnType<typeof buildContextSnapshot>> | null = null;
       try {
-        const contextSnapshot = await buildContextSnapshot();
+        const snapshot = await buildContextSnapshot();
+        contextSnapshot = snapshot;
+        const userMessage = [...conversation].reverse().find((message) => message.role === "user");
+        const turnIndex = conversation.filter((message) => message.role === "user").length;
+        const promptTemplateHash = templateText.trim() ? await sha256(templateText.trim()) : null;
+        const receiptFor = (generationStatus: "completed" | "stopped"): ContextReceipt => ({
+          ...snapshot.receipt,
+          studioTurn: {
+            conversationId: studioConversationId,
+            turnIndex,
+            userMessageId: userMessage?.id ?? "",
+            modelId: modelId || DEFAULT_STUDIO_MODEL_ID,
+            promptTemplateId: selectedTemplateId || null,
+            promptTemplateHash,
+            generationStatus,
+          },
+        });
         const requestMessages = conversation.map((message, index) => ({
           role: message.role,
           content:
             index === conversation.length - 1 && message.role === "user"
-              ? `${contextSnapshot.block ? `${contextSnapshot.block}\n\n` : ""}<writer_request>\n${cdata(latestUserText)}\n</writer_request>`
+              ? `${snapshot.block ? `${snapshot.block}\n\n` : ""}<writer_request>\n${cdata(latestUserText)}\n</writer_request>`
               : message.content,
         }));
         const response = await fetch("/api/ai/edit", {
@@ -356,6 +477,7 @@ export default function AIStudioWorkspace({
             thinking,
             documentId,
           }),
+          signal: controller.signal,
         });
         if (!response.ok) {
           const data = (await response.json().catch(() => ({}))) as { error?: string };
@@ -363,27 +485,63 @@ export default function AIStudioWorkspace({
         }
         const reader = response.body?.getReader();
         const decoder = new TextDecoder();
-        let accumulated = "";
         while (reader) {
           const { done, value } = await reader.read();
           if (done) break;
           accumulated += decoder.decode(value, { stream: true });
           setStreamingText(cleanStreamPrefix(accumulated));
         }
+        if (controller.signal.aborted) {
+          throw new DOMException("Studio generation stopped.", "AbortError");
+        }
         const content = cleanStreamPrefix(accumulated).trim();
         if (content) {
-          const saved = await persistMessage("assistant", content, contextSnapshot.receipt);
+          const saved = await persistMessage("assistant", content, receiptFor("completed"));
           setMessages((current) => [...current, saved]);
         }
       } catch (requestError) {
-        setError(requestError instanceof Error ? requestError.message : "Studio request failed.");
+        if (controller.signal.aborted) {
+          const partialContent = cleanStreamPrefix(accumulated).trim();
+          if (partialContent && contextSnapshot && !discardStoppedResponseRef.current) {
+            const userMessage = [...conversation].reverse().find((message) => message.role === "user");
+            const turnIndex = conversation.filter((message) => message.role === "user").length;
+            const promptTemplateHash = templateText.trim() ? await sha256(templateText.trim()) : null;
+            const saved = await persistMessage("assistant", partialContent, {
+              ...contextSnapshot.receipt,
+              studioTurn: {
+                conversationId: studioConversationId,
+                turnIndex,
+                userMessageId: userMessage?.id ?? "",
+                modelId: modelId || DEFAULT_STUDIO_MODEL_ID,
+                promptTemplateId: selectedTemplateId || null,
+                promptTemplateHash,
+                generationStatus: "stopped",
+              },
+            });
+            setMessages((current) => [...current, saved]);
+          }
+        } else {
+          setError(requestError instanceof Error ? requestError.message : "Studio request failed.");
+        }
       } finally {
+        if (requestControllerRef.current === controller) requestControllerRef.current = null;
+        discardStoppedResponseRef.current = false;
         setStreamingText("");
         setIsStreaming(false);
       }
     },
-    [buildContextSnapshot, documentId, modelId, persistMessage, thinking]
+    [buildContextSnapshot, documentId, modelId, persistMessage, selectedTemplateId, studioConversationId, templateText, thinking]
   );
+
+  const stopGeneration = useCallback(() => {
+    discardStoppedResponseRef.current = false;
+    requestControllerRef.current?.abort();
+  }, []);
+
+  useEffect(() => () => {
+    discardStoppedResponseRef.current = true;
+    requestControllerRef.current?.abort();
+  }, []);
 
   const handleSubmit = useCallback(async () => {
     const content = input.trim();
@@ -421,7 +579,12 @@ export default function AIStudioWorkspace({
       setError("The edit could not be saved.");
       return;
     }
-    setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, content } : item)));
+    const data = (await response.json()) as { metadata?: ContextReceipt };
+    setMessages((current) => current.map((item) => (
+      item.id === message.id
+        ? { ...item, content, receipt: item.role === "assistant" ? data.metadata ?? item.receipt : item.receipt }
+        : item
+    )));
     setEditingId(null);
   }, [editingValue]);
 
@@ -434,6 +597,44 @@ export default function AIStudioWorkspace({
       setError("The message could not be copied.");
     }
   }, []);
+
+  const copyTemplateText = useCallback(async (content = templateText) => {
+    if (!content.trim()) return;
+    try {
+      await navigator.clipboard.writeText(content);
+      setTemplateNotice("Copied to clipboard");
+    } catch {
+      setTemplateNotice("Copy failed. Select the text and copy it manually.");
+    }
+    window.setTimeout(() => setTemplateNotice(null), 1800);
+  }, [templateText]);
+
+  const selectPromptTemplate = useCallback((templateId: string) => {
+    const template = promptTemplates.find((candidate) => candidate.id === templateId);
+    if (!template) return;
+    setSelectedTemplateId(template.id);
+    setTemplateText(template.content);
+    void copyTemplateText(template.content);
+  }, [copyTemplateText, promptTemplates]);
+
+  const addEditedTemplate = useCallback(() => {
+    const content = templateText.trim();
+    if (!content) return;
+    const requestedName = window.prompt("Name this prompt template", selectedTemplate ? `${selectedTemplate.name} copy` : "My Studio prompt");
+    const name = requestedName?.trim();
+    if (!name) return;
+    const template: StudioPromptTemplate = {
+      id: `custom-${crypto.randomUUID()}`,
+      name: name.slice(0, 80),
+      content,
+      builtIn: false,
+    };
+    setCustomTemplates((current) => [...current, template]);
+    setSelectedTemplateId(template.id);
+    setTemplateText(template.content);
+    setTemplateNotice("Added to templates");
+    window.setTimeout(() => setTemplateNotice(null), 1800);
+  }, [selectedTemplate, templateText]);
 
   const rerunFrom = useCallback(async (message: StudioMessage) => {
     if (message.role !== "user" || isStreaming) return;
@@ -451,6 +652,8 @@ export default function AIStudioWorkspace({
 
   const startNewConversation = useCallback(async () => {
     if (messages.length > 0 && !window.confirm("Start a new Studio conversation? The current history, context, attachments, and conversation instructions will be cleared.")) return;
+    discardStoppedResponseRef.current = true;
+    requestControllerRef.current?.abort();
     const response = await fetch(`/api/ai/chat-history?documentId=${documentId}&mode=${STUDIO_MODE}`, { method: "DELETE" });
     if (!response.ok) {
       setError("The conversation could not be cleared.");
@@ -464,6 +667,9 @@ export default function AIStudioWorkspace({
     window.localStorage.removeItem(contextStorageKey(documentId));
     window.localStorage.removeItem(instructionStorageKey(documentId));
     window.localStorage.removeItem(instructionLockStorageKey(documentId));
+    const nextConversationId = crypto.randomUUID();
+    setStudioConversationId(nextConversationId);
+    window.localStorage.setItem(conversationStorageKey(documentId), nextConversationId);
     setError(null);
   }, [documentId, messages.length]);
 
@@ -477,7 +683,7 @@ export default function AIStudioWorkspace({
 
   return (
     <section className="relative flex min-h-0 min-w-0 flex-1 bg-background" aria-label="AI Studio">
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div ref={containerRef} className="flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-3">
           <div className="flex min-w-0 items-center gap-2">
             <Bot className="h-5 w-5 text-indigo-600" aria-hidden="true" />
@@ -514,7 +720,10 @@ export default function AIStudioWorkspace({
               return (
                 <article key={message.id} className={`group flex w-full flex-col ${isUser ? "items-end" : "items-start"}`}>
                   <div className="mb-1.5 flex items-center gap-2 px-1 text-[11px] text-muted-foreground">
-                    <span>{isUser ? "You" : "Studio"}</span>
+                    <span>
+                      {isUser ? "You" : "Studio"}
+                      {!isUser && message.receipt?.studioTurn?.generationStatus === "stopped" ? " - Stopped" : ""}
+                    </span>
                     <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
                   </div>
                   <div
@@ -576,6 +785,11 @@ export default function AIStudioWorkspace({
                             Conversation instructions · {message.receipt.conversationInstructionsLocked ? "locked" : "editable"} · {message.receipt.conversationInstructionVersion.slice(0, 10)}
                           </p>
                         )}
+                        {message.receipt.studioLineage?.linked.length ? (
+                          <p>
+                            Plot lineage Â· Episode {message.receipt.studioLineage.linked.map((item) => item.episodeNumber).join(", ")} captured
+                          </p>
+                        ) : null}
                       </div>
                     </details>
                   )}
@@ -603,8 +817,17 @@ export default function AIStudioWorkspace({
           </div>
         </div>
 
-        <footer className="shrink-0 border-t border-border bg-background px-4 py-4 sm:px-6">
-          <div className="mx-auto max-w-4xl rounded-xl border border-border bg-card shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100 dark:focus-within:ring-indigo-950">
+        <div
+          onMouseDown={handleResizeStart}
+          className="group flex h-2.5 shrink-0 cursor-ns-resize select-none items-center justify-center bg-muted transition-colors hover:bg-indigo-100 dark:hover:bg-indigo-900/40"
+          title="Drag to resize"
+          aria-label="Resize Studio message box"
+        >
+          <div className="h-0.5 w-8 rounded-full bg-border transition-colors group-hover:bg-indigo-400" />
+        </div>
+
+        <footer style={{ height: inputPanelHeight }} className="shrink-0 border-t border-border bg-background px-4 py-3 sm:px-6">
+          <div className="mx-auto flex h-full max-w-4xl flex-col rounded-xl border border-border bg-card shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100 dark:focus-within:ring-indigo-950">
             <textarea
               ref={inputRef}
               value={input}
@@ -618,9 +841,8 @@ export default function AIStudioWorkspace({
                   void handleSubmit();
                 }
               }}
-              rows={3}
               placeholder="Ask Studio to review, plan, compare, or rewrite…"
-              className="block w-full resize-none rounded-t-xl bg-transparent px-4 pt-4 text-sm text-foreground outline-none placeholder:text-muted-foreground"
+              className="block min-h-0 w-full flex-1 resize-none rounded-t-xl bg-transparent px-4 pt-4 text-sm text-foreground outline-none placeholder:text-muted-foreground"
             />
             <div className="flex items-center justify-between gap-3 px-3 pb-3">
               <button type="button" onClick={() => setPickerOpen(true)} className="inline-flex min-h-10 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -628,6 +850,11 @@ export default function AIStudioWorkspace({
               </button>
               <div className="flex items-center gap-3">
                 <span className="hidden text-[11px] text-muted-foreground sm:inline">Ctrl/⌘ + Enter</span>
+                {isStreaming && (
+                  <button type="button" onClick={stopGeneration} aria-label="Stop generating" title="Stop generating" className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                    <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  </button>
+                )}
                 <button type="button" onClick={() => void handleSubmit()} disabled={!input.trim() || isStreaming} aria-label="Send message" className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40">
                   <Send className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -690,6 +917,43 @@ export default function AIStudioWorkspace({
                 </div>
               ))}
             </div>
+          </section>
+
+          <section className="border-b border-border py-5">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Prompt templates</h3>
+              <p className="mt-1 text-xs text-muted-foreground">Selecting one displays and copies it.</p>
+            </div>
+            <label htmlFor="studio-prompt-template" className="mt-4 block text-xs font-medium text-foreground">Template</label>
+            <select
+              id="studio-prompt-template"
+              value={selectedTemplateId}
+              onChange={(event) => selectPromptTemplate(event.target.value)}
+              className="mt-1.5 min-h-11 w-full rounded-md border border-border bg-background px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            >
+              {promptTemplates.map((template) => (
+                <option key={template.id} value={template.id}>{template.name}</option>
+              ))}
+            </select>
+            <label htmlFor="studio-prompt-template-text" className="mt-3 block text-xs font-medium text-foreground">Prompt text</label>
+            <textarea
+              id="studio-prompt-template-text"
+              value={templateText}
+              onChange={(event) => setTemplateText(event.target.value)}
+              rows={7}
+              className="mt-1.5 w-full resize-y rounded-md border border-border bg-background p-3 text-xs leading-5 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            />
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" onClick={() => void copyTemplateText()} disabled={!templateText.trim()} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40">
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" /> Copy
+              </button>
+              <button type="button" onClick={addEditedTemplate} disabled={!templateHasChanges} className="inline-flex min-h-9 items-center gap-1.5 rounded-md bg-indigo-600 px-2.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40">
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add to templates
+              </button>
+            </div>
+            <p className="mt-2 min-h-4 text-[11px] text-muted-foreground" aria-live="polite">
+              {templateNotice ?? (templateHasChanges ? "Edited text can be saved as a new template." : "The last selected template stays visible here.")}
+            </p>
           </section>
 
           <section className="py-5">

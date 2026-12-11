@@ -344,6 +344,7 @@ export async function POST(req: Request) {
 
     const streamOptions: Parameters<typeof streamText>[0] = {
       model,
+      abortSignal: req.signal,
       system: systemPrompt,
       messages: preparedMessages.map((m) => ({
         role: m.role as "user" | "assistant",

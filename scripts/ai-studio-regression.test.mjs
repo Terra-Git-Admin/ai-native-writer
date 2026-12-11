@@ -4,10 +4,11 @@ import { readFile } from "node:fs/promises";
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 const includes = (source, value, message) => assert.ok(source.includes(value), message);
 
-const [canonicalTabs, tabRail, studio, documentPage, historyRoute, editRoute, prompts, contentProfile, schema, receiptMigration] = await Promise.all([
+const [canonicalTabs, tabRail, studio, studioTemplates, documentPage, historyRoute, editRoute, prompts, contentProfile, schema, receiptMigration, lineage, tabContentRoute] = await Promise.all([
   read("src/lib/canonical-tabs.ts"),
   read("src/components/editor/TabRail.tsx"),
   read("src/components/ai/AIStudioWorkspace.tsx"),
+  read("src/lib/ai/studio-prompt-templates.ts"),
   read("src/app/doc/[id]/page.tsx"),
   read("src/app/api/ai/chat-history/route.ts"),
   read("src/app/api/ai/edit/route.ts"),
@@ -15,6 +16,8 @@ const [canonicalTabs, tabRail, studio, documentPage, historyRoute, editRoute, pr
   read("src/lib/ai/content-profile.ts"),
   read("src/lib/db/schema.ts"),
   read("drizzle/0023_gray_dark_beast.sql"),
+  read("src/lib/lineage/content-lineage.ts"),
+  read("src/app/api/documents/[id]/tabs/[tabId]/content/route.ts"),
 ]);
 
 includes(canonicalTabs, "CURRENT_CANONICAL_TABS_VERSION = 6", "AI Studio ordering must bump the canonical tab version.");
@@ -55,12 +58,31 @@ includes(contentProfile, 'if (promptId === "studio") return basePrompt;', "Studi
 includes(historyRoute, "export async function PATCH", "Persisted Studio messages must be editable.");
 includes(historyRoute, "afterId", "Rerun must be able to truncate later Studio messages.");
 includes(historyRoute, "eq(aiChatHistory.mode, mode)", "Studio history clearing must not delete other assistant modes.");
-includes(historyRoute, "metadata: metadata ? JSON.stringify(metadata) : null", "Studio receipts must persist with assistant messages.");
+includes(historyRoute, "metadata: Object.keys(storedMetadata).length ? JSON.stringify(storedMetadata) : null", "Studio receipts must persist with assistant messages.");
 includes(schema, 'metadata: text("metadata")', "Chat history must expose receipt metadata.");
 includes(receiptMigration, 'ALTER TABLE `ai_chat_history` ADD `metadata` text;', "The receipt migration must remain additive.");
 includes(studio, "Used {message.receipt.sources.length}", "Assistant messages must expose their context receipt.");
 includes(studio, "setContextRefs([])", "A new conversation must clear selected tabs.");
 includes(studio, "setContextAttachments([])", "A new conversation must clear attachments.");
 includes(studio, 'setConversationInstructions("")', "A new conversation must clear conversation instructions.");
+includes(studio, "Prompt templates", "Studio setup must expose prompt templates.");
+includes(studio, "Selecting one displays and copies it.", "Template selection must explain its copy behavior.");
+includes(studio, "navigator.clipboard.writeText", "Selecting or copying a template must write its text to the clipboard.");
+includes(studio, "Add to templates", "Edited prompt text must be addable as a template.");
+includes(studio, "The last selected template stays visible here.", "The selected template text must remain visible.");
+includes(studio, "new AbortController()", "Studio generation must be cancellable from the composer.");
+includes(studio, 'aria-label="Stop generating"', "Studio must expose a compact Stop control while generating.");
+includes(studio, '<Square className="h-3.5 w-3.5 fill-current"', "The Stop control must remain a small square icon beside Send.");
+includes(studio, "onMouseDown={handleResizeStart}", "Studio must reuse the existing AI sidebar drag-to-resize interaction.");
+includes(studio, "Math.min(containerHeight * 0.5, Math.max(120", "Studio composer resizing must use the existing sidebar bounds.");
+includes(studio, 'generationStatus: "stopped"', "Stopped partial responses must retain an explicit incomplete status.");
+includes(studioTemplates, 'STUDIO_PROMPT_TEMPLATE_VERSION = "v1.0"', "Default Studio templates must carry a version.");
+includes(historyRoute, "captureStudioPlotSnapshots", "Assistant messages must capture Studio plot lineage.");
+includes(historyRoute, 'turn.generationStatus !== "stopped"', "Stopped partial responses must not enter Studio lineage.");
+includes(editRoute, "abortSignal: req.signal", "Client cancellation must propagate to the provider stream.");
+includes(historyRoute, 'snapshotStatus: status', "Discarded Studio messages must be excluded from active training lineage.");
+includes(schema, '"ai_studio", "microdrama_plots"', "Lineage source surfaces must distinguish Studio and Microdrama Plot saves.");
+includes(lineage, 'matchReason: "ai_studio_episode_identity"', "Studio revisions must link by stable document and episode identity.");
+includes(tabContentRoute, "captureFinalSnapshots: true", "Microdrama Plot saves must close the Studio revision chain.");
 
 console.log("AI Studio regression checks passed.");

@@ -35,6 +35,10 @@ function createFixture(filename) {
         id text primary key, plot_lab_session_id text, created_at integer,
         started_at integer, completed_at integer
       );
+      create table ai_chat_history (
+        id text primary key, document_id text, entry_type text, role text,
+        content text, mode text, metadata text, created_at integer
+      );
       create table plot_lab_actions (
         id text primary key, session_id text, action_kind text, status text,
         request_json text, response_json text, created_at integer, completed_at integer
@@ -71,6 +75,8 @@ function createFixture(filename) {
     db.prepare("insert into plot_lab_messages values (?, ?, ?, ?, ?, ?, ?, null)").run("question-valid", "valid", 2, "levi", "interview_question", "What does she risk?", 106);
     db.prepare("insert into plot_lab_feedback values (?, ?, ?, ?, ?, ?, ?, ?)").run("feedback-valid", "valid", "question-valid", 1, "up", "Useful question", 107, 107);
     db.prepare("insert into plot_lab_actions values (?, ?, ?, ?, ?, ?, ?, ?)").run("feedback-action-valid", "valid", "submit_phase_feedback", "completed", JSON.stringify({ action: { kind: "submit_phase_feedback", instruction: "Make the reveal causal." } }), JSON.stringify({ seasonPlan: true }), 108, 109);
+    db.prepare("insert into ai_chat_history values (?, ?, 'message', ?, ?, 'studio', ?, ?)").run("studio-user-valid", "doc-valid", "user", "Make this choice more costly.", null, 115);
+    db.prepare("insert into ai_chat_history values (?, ?, 'message', ?, ?, 'studio', ?, ?)").run("studio-assistant-valid", "doc-valid", "assistant", "Episode 1: Mira destroys the proof.", JSON.stringify({ studioLineage: { linked: [{ episodeNumber: 1 }] } }), 120);
 
     const lineage = db.prepare("insert into content_lineages values (?, ?, 'plot_lab_plot', ?, ?, null)");
     const run = db.prepare("insert into generation_runs values (?, ?, ?, ?, 'predefined_lab', ?)");
@@ -91,9 +97,9 @@ function createFixture(filename) {
       lineage.run(line, doc, section, spine);
       if (!options.omitRun) run.run(runId, doc, spine, rev, 1);
       revision.run(rev, doc, spine, 1, plotHash);
-      const metadata = JSON.stringify({ plotLabSessionId: name, messageIds: name === "valid" ? ["writer-valid"] : [], writerDirectives: name === "valid" ? [{ id: "directive-1", instruction: "Make the reveal causal." }] : [], finalAcceptance: true });
+      const metadata = JSON.stringify({ plotLabSessionId: name, messageIds: name === "valid" ? ["writer-valid"] : [], studioUserMessageId: name === "valid" ? "studio-user-valid" : null, studioAssistantMessageId: name === "valid" ? "studio-assistant-valid" : null, writerDirectives: name === "valid" ? [{ id: "directive-1", instruction: "Make the reveal causal." }] : [], finalAcceptance: true });
       snapshot.run(`first-${name}`, line, doc, "plot_lab_plot", "plot_lab", "first_generation", options.abandoned ? "abandoned_by_reset" : "active", `job-${name}`, section, `job-${name}`, null, 1, section, null, null, null, "high", "plot_lab_first_generation", "First plot", `first-hash-${name}`, metadata, 100);
-      snapshot.run(`interim-${name}`, line, doc, "plot_lab_plot", "plot_lab", "interim_generation", "active", `action-${name}`, section, `action-${name}`, `first-${name}`, 1, section, null, null, null, "high", "plot_lab_revision", "Better plot", `interim-hash-${name}`, metadata, 120);
+      snapshot.run(`interim-${name}`, line, doc, "plot_lab_plot", name === "valid" ? "ai_studio" : "plot_lab", "interim_generation", "active", `action-${name}`, section, `action-${name}`, `first-${name}`, 1, section, null, null, null, "high", name === "valid" ? "ai_studio_episode_identity" : "plot_lab_revision", "Better plot", `interim-hash-${name}`, metadata, 120);
       snapshot.run(`saved-${name}`, line, doc, "plot_lab_plot", "plot_lab", "final_saved", "active", `save-${name}`, section, `save-${name}`, `interim-${name}`, 1, section, spine, rev, null, "high", "plot_lab_workbook_spine_revision", "Final plot", plotHash, metadata, 130);
       return { doc, line, section, spine, rev, runId, plotHash };
     }
@@ -143,6 +149,8 @@ try {
   assert.equal(validChain.plot.finalAccepted.id, "saved-valid");
   assert.equal(validChain.feedback.revisionDirectives.length, 1);
   assert.deepEqual(validChain.feedback.attributedMessages.map((row) => row.id), ["writer-valid"]);
+  assert.deepEqual(validChain.feedback.studioTurns.map((row) => row.id), ["studio-user-valid", "studio-assistant-valid"]);
+  assert.deepEqual(validChain.feedback.studioTurns[1].metadata.studioLineage.linked[0].episodeNumber, 1);
   assert.deepEqual(validChain.feedback.individualActions.map((row) => row.id), ["feedback-action-valid"]);
   assert.equal(validChain.feedback.interviewQuestionFeedback.length, 1);
   assert.equal(result.coverage.downstreamExclusionReasons.missing_exact_generation_run, 1);

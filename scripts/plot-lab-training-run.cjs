@@ -181,6 +181,10 @@ function collectTrainingRun({ dbPath, from, to, outDir, repoRoot = path.resolve(
     const feedback = db.prepare("select * from plot_lab_feedback order by created_at, id").all();
     const jobs = db.prepare("select * from ai_jobs where plot_lab_session_id is not null order by created_at, id").all();
     const actions = db.prepare("select * from plot_lab_actions order by created_at, id").all();
+    const hasStudioMessages = Boolean(db.prepare("select 1 from sqlite_master where type = 'table' and name = 'ai_chat_history'").get());
+    const studioMessages = hasStudioMessages
+      ? db.prepare("select * from ai_chat_history where mode = 'studio' order by created_at, id").all()
+      : [];
     const plotSnapshots = db.prepare("select * from content_text_snapshots where artifact_type = 'plot_lab_plot' order by created_at, id").all();
     const allSnapshots = db.prepare("select * from content_text_snapshots order by created_at, id").all();
     const exportEvents = db.prepare("select * from content_export_events order by created_at, id").all();
@@ -274,15 +278,20 @@ function collectTrainingRun({ dbPath, from, to, outDir, repoRoot = path.resolve(
 
         const interim = pathSnapshots.filter((row) => row.snapshot_kind === "interim_generation").reverse();
         const messageIds = new Set();
+        const studioMessageIds = new Set();
         const directives = new Map();
         for (const snapshot of [first, ...interim, saved]) {
           const metadata = safeJson(snapshot.metadata_json, {});
           for (const id of Array.isArray(metadata.messageIds) ? metadata.messageIds : []) if (typeof id === "string") messageIds.add(id);
+          for (const id of [metadata.studioUserMessageId, metadata.studioAssistantMessageId]) if (typeof id === "string") studioMessageIds.add(id);
           for (const directive of Array.isArray(metadata.writerDirectives) ? metadata.writerDirectives : []) {
             if (directive && typeof directive.id === "string" && typeof directive.instruction === "string") directives.set(directive.id, directive);
           }
         }
         const linkedMessages = messages.filter((row) => row.session_id === session.id && messageIds.has(row.id));
+        const linkedStudioMessages = studioMessages
+          .filter((row) => row.document_id === session.document_id && studioMessageIds.has(row.id))
+          .map((row) => ({ ...row, metadata: safeJson(row.metadata, null) }));
         const decisionActions = actions
           .filter((row) => row.session_id === session.id && row.created_at >= first.created_at && row.created_at <= saved.created_at)
           .map((row) => ({
@@ -308,6 +317,7 @@ function collectTrainingRun({ dbPath, from, to, outDir, repoRoot = path.resolve(
           feedback: {
             revisionDirectives: [...directives.values()],
             attributedMessages: linkedMessages,
+            studioTurns: linkedStudioMessages,
             individualActions: decisionActions,
             sessionPlotOutputFeedback: outputFeedback,
             interviewQuestionFeedback: interviewFeedback,

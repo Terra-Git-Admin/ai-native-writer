@@ -979,7 +979,7 @@ export const contentTextSnapshots = sqliteTable(
       enum: ["predefined_episode", "plot_lab_plot"],
     }).notNull(),
     sourceSurface: text("source_surface", {
-      enum: ["predefined_lab", "predefined_tab", "handoff_export", "plot_lab"],
+      enum: ["predefined_lab", "predefined_tab", "handoff_export", "plot_lab", "ai_studio", "microdrama_plots"],
     }).notNull(),
     snapshotKind: text("snapshot_kind", {
       enum: ["first_generation", "final_saved", "final_export", "interim_generation", "tombstone"],

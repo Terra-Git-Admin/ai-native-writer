@@ -1,4 +1,4 @@
-import { and, desc, eq, notInArray } from "drizzle-orm";
+import { and, desc, eq, notInArray, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db";
 import {
@@ -13,7 +13,13 @@ import { contentHash, logEvent } from "@/lib/saveTrace";
 import { parseEpisodeHeading } from "@/lib/export/tiptap-parser";
 
 export type ArtifactType = "predefined_episode" | "plot_lab_plot";
-export type SourceSurface = "predefined_lab" | "predefined_tab" | "handoff_export" | "plot_lab";
+export type SourceSurface =
+  | "predefined_lab"
+  | "predefined_tab"
+  | "handoff_export"
+  | "plot_lab"
+  | "ai_studio"
+  | "microdrama_plots";
 export type SnapshotKind =
   | "first_generation"
   | "final_saved"
@@ -47,6 +53,7 @@ interface ExtractedSection {
 }
 
 export interface TextSnapshotInput {
+  lineageId?: string | null;
   documentId: string;
   tabId?: string | null;
   artifactType: ArtifactType;
@@ -89,6 +96,18 @@ export interface LineageContentResult {
   changed: boolean;
 }
 
+export interface StudioPlotLineageReceipt {
+  conversationId: string;
+  turnIndex: number;
+  linked: Array<{
+    episodeNumber: number;
+    lineageId: string;
+    snapshotId: string | null;
+    parentSnapshotId: string | null;
+  }>;
+  unlinkedEpisodeNumbers: number[];
+}
+
 function readAttr(node: TiptapNode, key: string): string | null {
   const value = node.attrs?.[key];
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -102,6 +121,22 @@ function setAttr(node: TiptapNode, key: string, value: string | null): void {
 
 function newSectionUid(): string {
   return `anwsec_${nanoid(12)}`;
+}
+
+function recordFromJson(value: string | null | undefined): Record<string, unknown> {
+  if (!value) return {};
+  try {
+    const parsed = JSON.parse(value) as Record<string, unknown>;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function plotLabSessionIdFrom(lineageRunId: string | null | undefined, metadata: Record<string, unknown>): string | null {
+  if (typeof metadata.plotLabSessionId === "string" && metadata.plotLabSessionId.trim()) return metadata.plotLabSessionId;
+  const match = lineageRunId?.match(/^(.+):episode:\d+$/);
+  return match?.[1] ?? null;
 }
 
 function parseDoc(contentJson: string | null): ParsedDoc | null {
@@ -421,6 +456,8 @@ export async function captureMicrodramaPlotSpines(input: {
   contentJson: string | null;
   createdBy: string;
   revisionMetadata?: Record<string, unknown>;
+  captureFinalSnapshots?: boolean;
+  sourceId?: string | null;
 }): Promise<LineageContentResult & { sectionsSeen: number; revisionsCreatedOrMatched: number }> {
   const ensured = ensureEpisodeSectionUids(input.contentJson);
   const doc = parseDoc(ensured.contentJson);
@@ -454,7 +491,7 @@ export async function captureMicrodramaPlotSpines(input: {
       changed = true;
     }
     seenSpines.push(spineId);
-    await ensureSpineRevision({
+    const spineRevisionId = await ensureSpineRevision({
       spineId,
       documentId: input.documentId,
       tabId: input.tabId,
@@ -467,6 +504,70 @@ export async function captureMicrodramaPlotSpines(input: {
       createdBy: input.createdBy,
       metadata: { source: "microdrama_plots_save", ...(input.revisionMetadata ?? {}) },
     });
+    if (readAttr(currentHeading, "anwSpineRevisionId") !== spineRevisionId) {
+      setAttr(currentHeading, "anwSpineRevisionId", spineRevisionId);
+      changed = true;
+    }
+    if (input.captureFinalSnapshots) {
+      const existingLineages = currentNumber == null
+        ? []
+        : await db
+            .select({ id: contentLineages.id })
+            .from(contentLineages)
+            .where(
+              and(
+                eq(contentLineages.documentId, input.documentId),
+                eq(contentLineages.artifactType, "plot_lab_plot"),
+                eq(contentLineages.currentNumber, currentNumber),
+                eq(contentLineages.status, "active")
+              )
+            )
+            .orderBy(desc(contentLineages.updatedAt), sql`rowid desc`);
+      const lineageId = existingLineages[0]?.id ?? null;
+      const parent = lineageId
+        ? await db
+            .select({
+              id: contentTextSnapshots.id,
+              labRunId: contentTextSnapshots.labRunId,
+              metadataJson: contentTextSnapshots.metadataJson,
+            })
+            .from(contentTextSnapshots)
+            .where(eq(contentTextSnapshots.lineageId, lineageId))
+            .orderBy(desc(contentTextSnapshots.createdAt), sql`rowid desc`)
+            .limit(1)
+        : [];
+      const parentMetadata = recordFromJson(parent[0]?.metadataJson);
+      const plotLabSessionId = plotLabSessionIdFrom(parent[0]?.labRunId, parentMetadata);
+      await captureTextSnapshot({
+        lineageId,
+        documentId: input.documentId,
+        tabId: input.tabId,
+        artifactType: "plot_lab_plot",
+        sourceSurface: "microdrama_plots",
+        snapshotKind: "final_saved",
+        createdBy: input.createdBy,
+        textRaw,
+        episodeNumber: currentNumber,
+        episodeTitle: currentTitle,
+        sectionUid,
+        spineId,
+        spineRevisionId,
+        positionIndex,
+        sourceId: `${input.sourceId ?? "microdrama_plots"}:${spineRevisionId}`,
+        labRunId: parent[0]?.labRunId ?? null,
+        parentSnapshotId: parent[0]?.id ?? null,
+        matchConfidence: lineageId ? "high" : "medium",
+        matchReason: lineageId ? "microdrama_plot_episode_identity" : "microdrama_plot_spine_identity",
+        metadata: {
+          source: "microdrama_plots_save",
+          finalAcceptance: true,
+          plotLabSessionId,
+          studioConversationId: typeof parentMetadata.studioConversationId === "string" ? parentMetadata.studioConversationId : null,
+          studioAssistantMessageId: typeof parentMetadata.studioAssistantMessageId === "string" ? parentMetadata.studioAssistantMessageId : null,
+          ...(input.revisionMetadata ?? {}),
+        },
+      });
+    }
     revisionsCreatedOrMatched += 1;
   };
 
@@ -514,6 +615,7 @@ export async function captureMicrodramaPlotSpines(input: {
 }
 
 async function findOrCreateLineage(input: {
+  lineageId?: string | null;
   documentId: string;
   tabId?: string | null;
   artifactType: ArtifactType;
@@ -525,6 +627,42 @@ async function findOrCreateLineage(input: {
 }): Promise<string> {
   const now = new Date();
   const numberValue = input.episodeNumber ?? null;
+
+  if (input.lineageId) {
+    const exact = await db
+      .select({
+        id: contentLineages.id,
+        sectionUid: contentLineages.sectionUid,
+        spineId: contentLineages.spineId,
+        generationRunId: contentLineages.generationRunId,
+      })
+      .from(contentLineages)
+      .where(
+        and(
+          eq(contentLineages.id, input.lineageId),
+          eq(contentLineages.documentId, input.documentId),
+          eq(contentLineages.artifactType, input.artifactType),
+          eq(contentLineages.status, "active")
+        )
+      )
+      .limit(1);
+    if (exact[0]) {
+      await db
+        .update(contentLineages)
+        .set({
+          tabId: input.tabId ?? null,
+          currentNumber: numberValue,
+          currentTitle: input.episodeTitle ?? null,
+          sectionUid: input.sectionUid ?? exact[0].sectionUid ?? null,
+          spineId: input.spineId ?? exact[0].spineId ?? null,
+          generationRunId: input.generationRunId ?? exact[0].generationRunId ?? null,
+          updatedAt: now,
+          lastSeenAt: now,
+        })
+        .where(eq(contentLineages.id, exact[0].id));
+      return exact[0].id;
+    }
+  }
 
   const candidates = [];
   if (input.generationRunId) {
@@ -775,10 +913,154 @@ async function resolveGeneratedLineageByContent(input: TextSnapshotInput, textRa
   };
 }
 
+function studioEpisodeSections(content: string): Array<{
+  episodeNumber: number;
+  episodeTitle: string;
+  textRaw: string;
+  positionIndex: number;
+}> {
+  const sections: Array<{ episodeNumber: number; episodeTitle: string; textRaw: string; positionIndex: number }> = [];
+  let current: { episodeNumber: number; episodeTitle: string; lines: string[] } | null = null;
+  const flush = () => {
+    if (!current) return;
+    const textRaw = stripStructuralTags(current.lines.join("\n"));
+    if (textRaw) {
+      sections.push({
+        episodeNumber: current.episodeNumber,
+        episodeTitle: current.episodeTitle,
+        textRaw,
+        positionIndex: sections.length,
+      });
+    }
+    current = null;
+  };
+  for (const rawLine of content.replaceAll("\r\n", "\n").split("\n")) {
+    const line = rawLine.trim();
+    const heading = line.match(/^(?:\[H3\]\s*|###\s*)?Episode\s+(\d+)\s*(?::|-)?\s*(.*)$/i);
+    if (heading) {
+      flush();
+      current = {
+        episodeNumber: Number(heading[1]),
+        episodeTitle: heading[2]?.trim() || `Episode ${heading[1]}`,
+        lines: [line],
+      };
+    } else if (current) {
+      current.lines.push(line);
+    }
+  }
+  flush();
+  return sections;
+}
+
+export async function captureStudioPlotSnapshots(input: {
+  documentId: string;
+  createdBy: string;
+  assistantMessageId: string;
+  userMessageId: string;
+  conversationId: string;
+  turnIndex: number;
+  textRaw: string;
+  modelId?: string | null;
+  promptTemplateId?: string | null;
+  promptTemplateHash?: string | null;
+  contextReceipt?: unknown;
+}): Promise<StudioPlotLineageReceipt> {
+  const receipt: StudioPlotLineageReceipt = {
+    conversationId: input.conversationId,
+    turnIndex: input.turnIndex,
+    linked: [],
+    unlinkedEpisodeNumbers: [],
+  };
+  for (const section of studioEpisodeSections(input.textRaw)) {
+    const lineages = await db
+      .select({
+        id: contentLineages.id,
+        tabId: contentLineages.tabId,
+        sectionUid: contentLineages.sectionUid,
+        spineId: contentLineages.spineId,
+        generationRunId: contentLineages.generationRunId,
+      })
+      .from(contentLineages)
+      .where(
+        and(
+          eq(contentLineages.documentId, input.documentId),
+          eq(contentLineages.artifactType, "plot_lab_plot"),
+          eq(contentLineages.currentNumber, section.episodeNumber),
+          eq(contentLineages.status, "active")
+        )
+      )
+      .orderBy(desc(contentLineages.updatedAt), sql`rowid desc`);
+    const lineage = lineages[0];
+    if (!lineage) {
+      receipt.unlinkedEpisodeNumbers.push(section.episodeNumber);
+      continue;
+    }
+    const parent = await db
+      .select({
+        id: contentTextSnapshots.id,
+        labRunId: contentTextSnapshots.labRunId,
+        metadataJson: contentTextSnapshots.metadataJson,
+      })
+      .from(contentTextSnapshots)
+      .where(eq(contentTextSnapshots.lineageId, lineage.id))
+      .orderBy(desc(contentTextSnapshots.createdAt), sql`rowid desc`)
+      .limit(1);
+    const parentMetadata = recordFromJson(parent[0]?.metadataJson);
+    const lineageRunId = parent[0]?.labRunId ?? input.conversationId;
+    const plotLabSessionId = plotLabSessionIdFrom(lineageRunId, parentMetadata);
+    const captured = await captureTextSnapshot({
+      lineageId: lineage.id,
+      documentId: input.documentId,
+      tabId: lineage.tabId,
+      artifactType: "plot_lab_plot",
+      sourceSurface: "ai_studio",
+      snapshotKind: "interim_generation",
+      createdBy: input.createdBy,
+      textRaw: section.textRaw,
+      episodeNumber: section.episodeNumber,
+      episodeTitle: section.episodeTitle,
+      sectionUid: lineage.sectionUid,
+      spineId: lineage.spineId,
+      generationRunId: lineage.generationRunId,
+      positionIndex: section.positionIndex,
+      sourceId: input.assistantMessageId,
+      labRunId: lineageRunId,
+      labTurnId: input.assistantMessageId,
+      parentSnapshotId: parent[0]?.id ?? null,
+      turnIndex: input.turnIndex,
+      matchConfidence: "high",
+      matchReason: "ai_studio_episode_identity",
+      metadata: {
+        source: "ai_studio",
+        plotLabSessionId,
+        studioConversationId: input.conversationId,
+        studioUserMessageId: input.userMessageId,
+        studioAssistantMessageId: input.assistantMessageId,
+        modelId: input.modelId ?? null,
+        promptTemplateId: input.promptTemplateId ?? null,
+        promptTemplateHash: input.promptTemplateHash ?? null,
+        contextReceipt: input.contextReceipt ?? null,
+        author: "studio",
+        mutationKind: "ai_revision",
+      },
+    });
+    receipt.linked.push({
+      episodeNumber: section.episodeNumber,
+      lineageId: captured.lineageId,
+      snapshotId: captured.snapshotId,
+      parentSnapshotId: parent[0]?.id ?? null,
+    });
+  }
+  return receipt;
+}
+
 export async function captureTextSnapshot(input: TextSnapshotInput): Promise<CaptureResult> {
   const textRaw = input.textRaw.trim();
   const resolvedInput = await resolveGeneratedLineageByContent(input, textRaw);
-  const lineageId = await findOrCreateLineage(resolvedInput);
+  const lineageId = await findOrCreateLineage({
+    ...resolvedInput,
+    lineageId: resolvedInput.lineageId,
+  });
   const lineage = await db
     .select({
       sectionUid: contentLineages.sectionUid,
