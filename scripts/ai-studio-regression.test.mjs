@@ -70,8 +70,16 @@ includes(studio, "Selecting one displays and copies it.", "Template selection mu
 includes(studio, "navigator.clipboard.writeText", "Selecting or copying a template must write its text to the clipboard.");
 includes(studio, "Add to templates", "Edited prompt text must be addable as a template.");
 includes(studio, "The last selected template stays visible here.", "The selected template text must remain visible.");
+includes(studio, "new AbortController()", "Studio generation must be cancellable from the composer.");
+includes(studio, 'aria-label="Stop generating"', "Studio must expose a compact Stop control while generating.");
+includes(studio, '<Square className="h-3.5 w-3.5 fill-current"', "The Stop control must remain a small square icon beside Send.");
+includes(studio, "onMouseDown={handleResizeStart}", "Studio must reuse the existing AI sidebar drag-to-resize interaction.");
+includes(studio, "Math.min(containerHeight * 0.5, Math.max(120", "Studio composer resizing must use the existing sidebar bounds.");
+includes(studio, 'generationStatus: "stopped"', "Stopped partial responses must retain an explicit incomplete status.");
 includes(studioTemplates, 'STUDIO_PROMPT_TEMPLATE_VERSION = "v1.0"', "Default Studio templates must carry a version.");
 includes(historyRoute, "captureStudioPlotSnapshots", "Assistant messages must capture Studio plot lineage.");
+includes(historyRoute, 'turn.generationStatus !== "stopped"', "Stopped partial responses must not enter Studio lineage.");
+includes(editRoute, "abortSignal: req.signal", "Client cancellation must propagate to the provider stream.");
 includes(historyRoute, 'snapshotStatus: status', "Discarded Studio messages must be excluded from active training lineage.");
 includes(schema, '"ai_studio", "microdrama_plots"', "Lineage source surfaces must distinguish Studio and Microdrama Plot saves.");
 includes(lineage, 'matchReason: "ai_studio_episode_identity"', "Studio revisions must link by stable document and episode identity.");

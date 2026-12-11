@@ -14,6 +14,7 @@ type StudioTurnMetadata = {
     modelId?: string | null;
     promptTemplateId?: string | null;
     promptTemplateHash?: string | null;
+    generationStatus?: "completed" | "stopped";
   };
   [key: string]: unknown;
 };
@@ -117,6 +118,7 @@ export async function POST(req: Request) {
     content?.trim() &&
     turn?.conversationId &&
     turn.userMessageId &&
+    turn.generationStatus !== "stopped" &&
     Number.isInteger(turn.turnIndex)
   ) {
     try {
@@ -191,6 +193,7 @@ export async function PATCH(req: Request) {
     entry.role === "assistant" &&
     turn?.conversationId &&
     turn.userMessageId &&
+    turn.generationStatus !== "stopped" &&
     Number.isInteger(turn.turnIndex)
   ) {
     try {

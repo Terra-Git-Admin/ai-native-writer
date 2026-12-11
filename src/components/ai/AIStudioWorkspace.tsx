@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -52,6 +53,7 @@ type ContextReceipt = {
     modelId: string;
     promptTemplateId: string | null;
     promptTemplateHash: string | null;
+    generationStatus: "completed" | "stopped";
   };
   studioLineage?: {
     linked: Array<{ episodeNumber: number; lineageId: string; snapshotId: string | null }>;
@@ -185,6 +187,11 @@ export default function AIStudioWorkspace({
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputPanelHeightRef = useRef(160);
+  const [inputPanelHeight, setInputPanelHeight] = useState(160);
+  const requestControllerRef = useRef<AbortController | null>(null);
+  const discardStoppedResponseRef = useRef(false);
 
   const studioTab = tabs.find((tab) => tab.type === "ai_studio");
   const promptTemplates = useMemo(
@@ -197,6 +204,24 @@ export default function AIStudioWorkspace({
     () => tabs.filter((tab) => tab.id !== studioTab?.id && tab.type !== "pipeline_playground"),
     [studioTab?.id, tabs]
   );
+  const handleResizeStart = useCallback((event: React.MouseEvent) => {
+    event.preventDefault();
+    const startY = event.clientY;
+    const startHeight = inputPanelHeightRef.current;
+    const onMove = (moveEvent: MouseEvent) => {
+      const delta = startY - moveEvent.clientY;
+      const containerHeight = containerRef.current?.getBoundingClientRect().height ?? 600;
+      const nextHeight = Math.min(containerHeight * 0.5, Math.max(120, startHeight + delta));
+      inputPanelHeightRef.current = nextHeight;
+      setInputPanelHeight(nextHeight);
+    };
+    const onUp = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }, []);
   useEffect(() => {
     try {
       const savedCustom = JSON.parse(window.localStorage.getItem(CUSTOM_TEMPLATES_STORAGE_KEY) ?? "[]") as StudioPromptTemplate[];
@@ -408,16 +433,38 @@ export default function AIStudioWorkspace({
 
   const runRequest = useCallback(
     async (conversation: StudioMessage[], latestUserText: string) => {
+      const controller = new AbortController();
+      requestControllerRef.current?.abort();
+      requestControllerRef.current = controller;
+      discardStoppedResponseRef.current = false;
       setIsStreaming(true);
       setStreamingText("");
       setError(null);
+      let accumulated = "";
+      let contextSnapshot: Awaited<ReturnType<typeof buildContextSnapshot>> | null = null;
       try {
-        const contextSnapshot = await buildContextSnapshot();
+        const snapshot = await buildContextSnapshot();
+        contextSnapshot = snapshot;
+        const userMessage = [...conversation].reverse().find((message) => message.role === "user");
+        const turnIndex = conversation.filter((message) => message.role === "user").length;
+        const promptTemplateHash = templateText.trim() ? await sha256(templateText.trim()) : null;
+        const receiptFor = (generationStatus: "completed" | "stopped"): ContextReceipt => ({
+          ...snapshot.receipt,
+          studioTurn: {
+            conversationId: studioConversationId,
+            turnIndex,
+            userMessageId: userMessage?.id ?? "",
+            modelId: modelId || DEFAULT_STUDIO_MODEL_ID,
+            promptTemplateId: selectedTemplateId || null,
+            promptTemplateHash,
+            generationStatus,
+          },
+        });
         const requestMessages = conversation.map((message, index) => ({
           role: message.role,
           content:
             index === conversation.length - 1 && message.role === "user"
-              ? `${contextSnapshot.block ? `${contextSnapshot.block}\n\n` : ""}<writer_request>\n${cdata(latestUserText)}\n</writer_request>`
+              ? `${snapshot.block ? `${snapshot.block}\n\n` : ""}<writer_request>\n${cdata(latestUserText)}\n</writer_request>`
               : message.content,
         }));
         const response = await fetch("/api/ai/edit", {
@@ -430,6 +477,7 @@ export default function AIStudioWorkspace({
             thinking,
             documentId,
           }),
+          signal: controller.signal,
         });
         if (!response.ok) {
           const data = (await response.json().catch(() => ({}))) as { error?: string };
@@ -437,40 +485,63 @@ export default function AIStudioWorkspace({
         }
         const reader = response.body?.getReader();
         const decoder = new TextDecoder();
-        let accumulated = "";
         while (reader) {
           const { done, value } = await reader.read();
           if (done) break;
           accumulated += decoder.decode(value, { stream: true });
           setStreamingText(cleanStreamPrefix(accumulated));
         }
+        if (controller.signal.aborted) {
+          throw new DOMException("Studio generation stopped.", "AbortError");
+        }
         const content = cleanStreamPrefix(accumulated).trim();
         if (content) {
-          const userMessage = [...conversation].reverse().find((message) => message.role === "user");
-          const turnIndex = conversation.filter((message) => message.role === "user").length;
-          const promptTemplateHash = templateText.trim() ? await sha256(templateText.trim()) : null;
-          const saved = await persistMessage("assistant", content, {
-            ...contextSnapshot.receipt,
-            studioTurn: {
-              conversationId: studioConversationId,
-              turnIndex,
-              userMessageId: userMessage?.id ?? "",
-              modelId: modelId || DEFAULT_STUDIO_MODEL_ID,
-              promptTemplateId: selectedTemplateId || null,
-              promptTemplateHash,
-            },
-          });
+          const saved = await persistMessage("assistant", content, receiptFor("completed"));
           setMessages((current) => [...current, saved]);
         }
       } catch (requestError) {
-        setError(requestError instanceof Error ? requestError.message : "Studio request failed.");
+        if (controller.signal.aborted) {
+          const partialContent = cleanStreamPrefix(accumulated).trim();
+          if (partialContent && contextSnapshot && !discardStoppedResponseRef.current) {
+            const userMessage = [...conversation].reverse().find((message) => message.role === "user");
+            const turnIndex = conversation.filter((message) => message.role === "user").length;
+            const promptTemplateHash = templateText.trim() ? await sha256(templateText.trim()) : null;
+            const saved = await persistMessage("assistant", partialContent, {
+              ...contextSnapshot.receipt,
+              studioTurn: {
+                conversationId: studioConversationId,
+                turnIndex,
+                userMessageId: userMessage?.id ?? "",
+                modelId: modelId || DEFAULT_STUDIO_MODEL_ID,
+                promptTemplateId: selectedTemplateId || null,
+                promptTemplateHash,
+                generationStatus: "stopped",
+              },
+            });
+            setMessages((current) => [...current, saved]);
+          }
+        } else {
+          setError(requestError instanceof Error ? requestError.message : "Studio request failed.");
+        }
       } finally {
+        if (requestControllerRef.current === controller) requestControllerRef.current = null;
+        discardStoppedResponseRef.current = false;
         setStreamingText("");
         setIsStreaming(false);
       }
     },
     [buildContextSnapshot, documentId, modelId, persistMessage, selectedTemplateId, studioConversationId, templateText, thinking]
   );
+
+  const stopGeneration = useCallback(() => {
+    discardStoppedResponseRef.current = false;
+    requestControllerRef.current?.abort();
+  }, []);
+
+  useEffect(() => () => {
+    discardStoppedResponseRef.current = true;
+    requestControllerRef.current?.abort();
+  }, []);
 
   const handleSubmit = useCallback(async () => {
     const content = input.trim();
@@ -581,6 +652,8 @@ export default function AIStudioWorkspace({
 
   const startNewConversation = useCallback(async () => {
     if (messages.length > 0 && !window.confirm("Start a new Studio conversation? The current history, context, attachments, and conversation instructions will be cleared.")) return;
+    discardStoppedResponseRef.current = true;
+    requestControllerRef.current?.abort();
     const response = await fetch(`/api/ai/chat-history?documentId=${documentId}&mode=${STUDIO_MODE}`, { method: "DELETE" });
     if (!response.ok) {
       setError("The conversation could not be cleared.");
@@ -610,7 +683,7 @@ export default function AIStudioWorkspace({
 
   return (
     <section className="relative flex min-h-0 min-w-0 flex-1 bg-background" aria-label="AI Studio">
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div ref={containerRef} className="flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-3">
           <div className="flex min-w-0 items-center gap-2">
             <Bot className="h-5 w-5 text-indigo-600" aria-hidden="true" />
@@ -647,7 +720,10 @@ export default function AIStudioWorkspace({
               return (
                 <article key={message.id} className={`group flex w-full flex-col ${isUser ? "items-end" : "items-start"}`}>
                   <div className="mb-1.5 flex items-center gap-2 px-1 text-[11px] text-muted-foreground">
-                    <span>{isUser ? "You" : "Studio"}</span>
+                    <span>
+                      {isUser ? "You" : "Studio"}
+                      {!isUser && message.receipt?.studioTurn?.generationStatus === "stopped" ? " - Stopped" : ""}
+                    </span>
                     <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
                   </div>
                   <div
@@ -741,8 +817,17 @@ export default function AIStudioWorkspace({
           </div>
         </div>
 
-        <footer className="shrink-0 border-t border-border bg-background px-4 py-4 sm:px-6">
-          <div className="mx-auto max-w-4xl rounded-xl border border-border bg-card shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100 dark:focus-within:ring-indigo-950">
+        <div
+          onMouseDown={handleResizeStart}
+          className="group flex h-2.5 shrink-0 cursor-ns-resize select-none items-center justify-center bg-muted transition-colors hover:bg-indigo-100 dark:hover:bg-indigo-900/40"
+          title="Drag to resize"
+          aria-label="Resize Studio message box"
+        >
+          <div className="h-0.5 w-8 rounded-full bg-border transition-colors group-hover:bg-indigo-400" />
+        </div>
+
+        <footer style={{ height: inputPanelHeight }} className="shrink-0 border-t border-border bg-background px-4 py-3 sm:px-6">
+          <div className="mx-auto flex h-full max-w-4xl flex-col rounded-xl border border-border bg-card shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100 dark:focus-within:ring-indigo-950">
             <textarea
               ref={inputRef}
               value={input}
@@ -756,9 +841,8 @@ export default function AIStudioWorkspace({
                   void handleSubmit();
                 }
               }}
-              rows={3}
               placeholder="Ask Studio to review, plan, compare, or rewrite…"
-              className="block w-full resize-none rounded-t-xl bg-transparent px-4 pt-4 text-sm text-foreground outline-none placeholder:text-muted-foreground"
+              className="block min-h-0 w-full flex-1 resize-none rounded-t-xl bg-transparent px-4 pt-4 text-sm text-foreground outline-none placeholder:text-muted-foreground"
             />
             <div className="flex items-center justify-between gap-3 px-3 pb-3">
               <button type="button" onClick={() => setPickerOpen(true)} className="inline-flex min-h-10 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -766,6 +850,11 @@ export default function AIStudioWorkspace({
               </button>
               <div className="flex items-center gap-3">
                 <span className="hidden text-[11px] text-muted-foreground sm:inline">Ctrl/⌘ + Enter</span>
+                {isStreaming && (
+                  <button type="button" onClick={stopGeneration} aria-label="Stop generating" title="Stop generating" className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                    <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  </button>
+                )}
                 <button type="button" onClick={() => void handleSubmit()} disabled={!input.trim() || isStreaming} aria-label="Send message" className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40">
                   <Send className="h-4 w-4" aria-hidden="true" />
                 </button>
