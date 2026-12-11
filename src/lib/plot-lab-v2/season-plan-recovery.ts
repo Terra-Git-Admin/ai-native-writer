@@ -11,6 +11,29 @@ import type {
 export const ARC_RECOVERY_WARNING =
   "Levi could not finish the detailed major-arc map. Plot Lab kept the approved spine and Story-beat timing, built a safe fallback map, and continued to episode review. Review the amber notes before approving.";
 
+export function reconcilePlanWithCanon<T extends {
+  arcs: SeasonArc[];
+  spine: SeasonSpineMovement[];
+}>(plan: T, latestLockedEpisode: number): T {
+  const nextEpisode = Math.max(2, latestLockedEpisode + 1);
+  return {
+    ...plan,
+    spine: plan.spine.map((movement) => ({
+      ...movement,
+      establishedByExistingEpisodes: movement.approximateEndEpisode <= latestLockedEpisode,
+    })),
+    arcs: plan.arcs.map((arc) => ({
+      ...arc,
+      status:
+        arc.endEpisode < nextEpisode
+          ? "completed"
+          : arc.startEpisode < nextEpisode
+            ? "current"
+            : "planned",
+    })),
+  };
+}
+
 function eligibleMovements(
   spine: SeasonSpineMovement[],
   idea: SeasonStoryIdea,

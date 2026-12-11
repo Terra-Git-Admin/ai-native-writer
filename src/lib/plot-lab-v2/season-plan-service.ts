@@ -46,7 +46,7 @@ import {
   upsertManagedSection,
 } from "@/lib/plot-lab-v2/season-plan-managed-content";
 import { SEASON_PLAN_PROMPT_VERSION } from "@/lib/plot-lab-v2/season-plan-prompts";
-import { buildRecoveredArcPlan } from "@/lib/plot-lab-v2/season-plan-recovery";
+import { buildRecoveredArcPlan, reconcilePlanWithCanon } from "@/lib/plot-lab-v2/season-plan-recovery";
 import { isSeasonPlanPresetEnabled, PRESET_MODEL_ID } from "@/lib/plot-lab-v2/season-plan-presets";
 
 type Database = BetterSQLite3Database<typeof schema>;
@@ -546,7 +546,7 @@ function adoptCurrentCanon(draft: PlotLabSeasonPlanDraft, source: SeasonPlanSour
     if (!canonicalByNumber.has(episode.number)) continue;
     episodeReviews[String(episode.number)] = { status: "source_locked", artifactVersion: episode.artifactVersion, updatedAt: now.toISOString() };
   }
-  return {
+  return reconcilePlanWithCanon({
     ...draft,
     episodes,
     episodeReviews,
@@ -554,7 +554,7 @@ function adoptCurrentCanon(draft: PlotLabSeasonPlanDraft, source: SeasonPlanSour
     sourceBaseline: source,
     openingBrief: changedReceipt ? undefined : draft.openingBrief,
     updatedAt: now.toISOString(),
-  };
+  }, source.latestPlottedEpisode ?? 0);
 }
 
 function buildDecisionImpact(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, instruction: string, now: Date) {
