@@ -21,6 +21,10 @@ import {
 } from "lucide-react";
 import type { TabRow } from "@/components/editor/TabRail";
 import { tiptapJsonToTagged } from "@/lib/ai/context-engine";
+import {
+  DEFAULT_STUDIO_PROMPT_TEMPLATES,
+  type StudioPromptTemplate,
+} from "@/lib/ai/studio-prompt-templates";
 
 type StudioMessage = {
   id: string;
@@ -41,6 +45,18 @@ type ContextReceipt = {
   conversationInstructionVersion: string | null;
   conversationInstructionsLocked: boolean;
   sources: ContextReceiptSource[];
+  studioTurn?: {
+    conversationId: string;
+    turnIndex: number;
+    userMessageId: string;
+    modelId: string;
+    promptTemplateId: string | null;
+    promptTemplateHash: string | null;
+  };
+  studioLineage?: {
+    linked: Array<{ episodeNumber: number; lineageId: string; snapshotId: string | null }>;
+    unlinkedEpisodeNumbers: number[];
+  };
 };
 
 type ContextRef = {
@@ -72,6 +88,9 @@ const DEFAULT_STUDIO_AGENT = {
   label: "Default writer",
   description: "Uses your request with the context and instructions below.",
 };
+const CUSTOM_TEMPLATES_STORAGE_KEY = "ai-studio-prompt-templates-v1";
+const SELECTED_TEMPLATE_STORAGE_KEY = "ai-studio-selected-prompt-template-v1";
+const TEMPLATE_TEXT_STORAGE_KEY = "ai-studio-selected-prompt-text-v1";
 
 function contextStorageKey(documentId: string) {
   return `ai-studio-context-v2:${documentId}`;
@@ -83,6 +102,10 @@ function instructionStorageKey(documentId: string) {
 
 function instructionLockStorageKey(documentId: string) {
   return `ai-studio-instructions-locked:${documentId}`;
+}
+
+function conversationStorageKey(documentId: string) {
+  return `ai-studio-conversation-id:${documentId}`;
 }
 
 function contextRefKey(ref: ContextRef) {
@@ -150,6 +173,12 @@ export default function AIStudioWorkspace({
   const [pickerSearch, setPickerSearch] = useState("");
   const [panelOpen, setPanelOpen] = useState(false);
   const [instructionsOpen, setInstructionsOpen] = useState(true);
+  const [customTemplates, setCustomTemplates] = useState<StudioPromptTemplate[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState(DEFAULT_STUDIO_PROMPT_TEMPLATES[0].id);
+  const [templateText, setTemplateText] = useState(DEFAULT_STUDIO_PROMPT_TEMPLATES[0].content);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+  const [studioConversationId, setStudioConversationId] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -158,10 +187,49 @@ export default function AIStudioWorkspace({
   const attachmentInputRef = useRef<HTMLInputElement>(null);
 
   const studioTab = tabs.find((tab) => tab.type === "ai_studio");
+  const promptTemplates = useMemo(
+    () => [...DEFAULT_STUDIO_PROMPT_TEMPLATES, ...customTemplates],
+    [customTemplates]
+  );
+  const selectedTemplate = promptTemplates.find((template) => template.id === selectedTemplateId) ?? null;
+  const templateHasChanges = Boolean(templateText.trim()) && templateText.trim() !== selectedTemplate?.content.trim();
   const availableTabs = useMemo(
     () => tabs.filter((tab) => tab.id !== studioTab?.id && tab.type !== "pipeline_playground"),
     [studioTab?.id, tabs]
   );
+  useEffect(() => {
+    try {
+      const savedCustom = JSON.parse(window.localStorage.getItem(CUSTOM_TEMPLATES_STORAGE_KEY) ?? "[]") as StudioPromptTemplate[];
+      const validCustom = Array.isArray(savedCustom)
+        ? savedCustom.filter((template) => template?.id && template?.name && template?.content).map((template) => ({ ...template, builtIn: false }))
+        : [];
+      const available = [...DEFAULT_STUDIO_PROMPT_TEMPLATES, ...validCustom];
+      const savedId = window.localStorage.getItem(SELECTED_TEMPLATE_STORAGE_KEY);
+      const selected = available.find((template) => template.id === savedId) ?? available[0];
+      setCustomTemplates(validCustom);
+      setSelectedTemplateId(selected.id);
+      setTemplateText(window.localStorage.getItem(TEMPLATE_TEXT_STORAGE_KEY) ?? selected.content);
+    } catch {
+      setCustomTemplates([]);
+    } finally {
+      setTemplatesLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem(conversationStorageKey(documentId));
+    const conversationId = saved || crypto.randomUUID();
+    setStudioConversationId(conversationId);
+    if (!saved) window.localStorage.setItem(conversationStorageKey(documentId), conversationId);
+  }, [documentId]);
+
+  useEffect(() => {
+    if (!templatesLoaded) return;
+    window.localStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(customTemplates));
+    window.localStorage.setItem(SELECTED_TEMPLATE_STORAGE_KEY, selectedTemplateId);
+    window.localStorage.setItem(TEMPLATE_TEXT_STORAGE_KEY, templateText);
+  }, [customTemplates, selectedTemplateId, templateText, templatesLoaded]);
+
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(contextStorageKey(documentId));
@@ -235,8 +303,14 @@ export default function AIStudioWorkspace({
         }),
       });
       if (!response.ok) throw new Error("The message could not be saved.");
-      const data = (await response.json()) as { id: string; createdAt?: string };
-      return { id: data.id, role, content, createdAt: data.createdAt ?? new Date().toISOString(), receipt };
+      const data = (await response.json()) as { id: string; createdAt?: string; metadata?: ContextReceipt };
+      return {
+        id: data.id,
+        role,
+        content,
+        createdAt: data.createdAt ?? new Date().toISOString(),
+        receipt: role === "assistant" ? data.metadata ?? receipt : undefined,
+      };
     },
     [documentId]
   );
@@ -372,7 +446,20 @@ export default function AIStudioWorkspace({
         }
         const content = cleanStreamPrefix(accumulated).trim();
         if (content) {
-          const saved = await persistMessage("assistant", content, contextSnapshot.receipt);
+          const userMessage = [...conversation].reverse().find((message) => message.role === "user");
+          const turnIndex = conversation.filter((message) => message.role === "user").length;
+          const promptTemplateHash = templateText.trim() ? await sha256(templateText.trim()) : null;
+          const saved = await persistMessage("assistant", content, {
+            ...contextSnapshot.receipt,
+            studioTurn: {
+              conversationId: studioConversationId,
+              turnIndex,
+              userMessageId: userMessage?.id ?? "",
+              modelId: modelId || DEFAULT_STUDIO_MODEL_ID,
+              promptTemplateId: selectedTemplateId || null,
+              promptTemplateHash,
+            },
+          });
           setMessages((current) => [...current, saved]);
         }
       } catch (requestError) {
@@ -382,7 +469,7 @@ export default function AIStudioWorkspace({
         setIsStreaming(false);
       }
     },
-    [buildContextSnapshot, documentId, modelId, persistMessage, thinking]
+    [buildContextSnapshot, documentId, modelId, persistMessage, selectedTemplateId, studioConversationId, templateText, thinking]
   );
 
   const handleSubmit = useCallback(async () => {
@@ -421,7 +508,12 @@ export default function AIStudioWorkspace({
       setError("The edit could not be saved.");
       return;
     }
-    setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, content } : item)));
+    const data = (await response.json()) as { metadata?: ContextReceipt };
+    setMessages((current) => current.map((item) => (
+      item.id === message.id
+        ? { ...item, content, receipt: item.role === "assistant" ? data.metadata ?? item.receipt : item.receipt }
+        : item
+    )));
     setEditingId(null);
   }, [editingValue]);
 
@@ -434,6 +526,44 @@ export default function AIStudioWorkspace({
       setError("The message could not be copied.");
     }
   }, []);
+
+  const copyTemplateText = useCallback(async (content = templateText) => {
+    if (!content.trim()) return;
+    try {
+      await navigator.clipboard.writeText(content);
+      setTemplateNotice("Copied to clipboard");
+    } catch {
+      setTemplateNotice("Copy failed. Select the text and copy it manually.");
+    }
+    window.setTimeout(() => setTemplateNotice(null), 1800);
+  }, [templateText]);
+
+  const selectPromptTemplate = useCallback((templateId: string) => {
+    const template = promptTemplates.find((candidate) => candidate.id === templateId);
+    if (!template) return;
+    setSelectedTemplateId(template.id);
+    setTemplateText(template.content);
+    void copyTemplateText(template.content);
+  }, [copyTemplateText, promptTemplates]);
+
+  const addEditedTemplate = useCallback(() => {
+    const content = templateText.trim();
+    if (!content) return;
+    const requestedName = window.prompt("Name this prompt template", selectedTemplate ? `${selectedTemplate.name} copy` : "My Studio prompt");
+    const name = requestedName?.trim();
+    if (!name) return;
+    const template: StudioPromptTemplate = {
+      id: `custom-${crypto.randomUUID()}`,
+      name: name.slice(0, 80),
+      content,
+      builtIn: false,
+    };
+    setCustomTemplates((current) => [...current, template]);
+    setSelectedTemplateId(template.id);
+    setTemplateText(template.content);
+    setTemplateNotice("Added to templates");
+    window.setTimeout(() => setTemplateNotice(null), 1800);
+  }, [selectedTemplate, templateText]);
 
   const rerunFrom = useCallback(async (message: StudioMessage) => {
     if (message.role !== "user" || isStreaming) return;
@@ -464,6 +594,9 @@ export default function AIStudioWorkspace({
     window.localStorage.removeItem(contextStorageKey(documentId));
     window.localStorage.removeItem(instructionStorageKey(documentId));
     window.localStorage.removeItem(instructionLockStorageKey(documentId));
+    const nextConversationId = crypto.randomUUID();
+    setStudioConversationId(nextConversationId);
+    window.localStorage.setItem(conversationStorageKey(documentId), nextConversationId);
     setError(null);
   }, [documentId, messages.length]);
 
@@ -576,6 +709,11 @@ export default function AIStudioWorkspace({
                             Conversation instructions · {message.receipt.conversationInstructionsLocked ? "locked" : "editable"} · {message.receipt.conversationInstructionVersion.slice(0, 10)}
                           </p>
                         )}
+                        {message.receipt.studioLineage?.linked.length ? (
+                          <p>
+                            Plot lineage Â· Episode {message.receipt.studioLineage.linked.map((item) => item.episodeNumber).join(", ")} captured
+                          </p>
+                        ) : null}
                       </div>
                     </details>
                   )}
@@ -690,6 +828,43 @@ export default function AIStudioWorkspace({
                 </div>
               ))}
             </div>
+          </section>
+
+          <section className="border-b border-border py-5">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Prompt templates</h3>
+              <p className="mt-1 text-xs text-muted-foreground">Selecting one displays and copies it.</p>
+            </div>
+            <label htmlFor="studio-prompt-template" className="mt-4 block text-xs font-medium text-foreground">Template</label>
+            <select
+              id="studio-prompt-template"
+              value={selectedTemplateId}
+              onChange={(event) => selectPromptTemplate(event.target.value)}
+              className="mt-1.5 min-h-11 w-full rounded-md border border-border bg-background px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            >
+              {promptTemplates.map((template) => (
+                <option key={template.id} value={template.id}>{template.name}</option>
+              ))}
+            </select>
+            <label htmlFor="studio-prompt-template-text" className="mt-3 block text-xs font-medium text-foreground">Prompt text</label>
+            <textarea
+              id="studio-prompt-template-text"
+              value={templateText}
+              onChange={(event) => setTemplateText(event.target.value)}
+              rows={7}
+              className="mt-1.5 w-full resize-y rounded-md border border-border bg-background p-3 text-xs leading-5 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            />
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" onClick={() => void copyTemplateText()} disabled={!templateText.trim()} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40">
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" /> Copy
+              </button>
+              <button type="button" onClick={addEditedTemplate} disabled={!templateHasChanges} className="inline-flex min-h-9 items-center gap-1.5 rounded-md bg-indigo-600 px-2.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40">
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add to templates
+              </button>
+            </div>
+            <p className="mt-2 min-h-4 text-[11px] text-muted-foreground" aria-live="polite">
+              {templateNotice ?? (templateHasChanges ? "Edited text can be saved as a new template." : "The last selected template stays visible here.")}
+            </p>
           </section>
 
           <section className="py-5">

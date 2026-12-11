@@ -1,9 +1,45 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { aiChatHistory, documents } from "@/lib/db/schema";
-import { and, eq, gt } from "drizzle-orm";
+import { aiChatHistory, contentTextSnapshots, documents } from "@/lib/db/schema";
+import { and, eq, gt, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { captureStudioPlotSnapshots } from "@/lib/lineage/content-lineage";
+
+type StudioTurnMetadata = {
+  studioTurn?: {
+    conversationId?: string;
+    turnIndex?: number;
+    userMessageId?: string;
+    modelId?: string | null;
+    promptTemplateId?: string | null;
+    promptTemplateHash?: string | null;
+  };
+  [key: string]: unknown;
+};
+
+function parseStoredMetadata(value: string | null): StudioTurnMetadata {
+  if (!value) return {};
+  try {
+    const parsed = JSON.parse(value) as StudioTurnMetadata;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function markStudioSnapshots(messageIds: string[], status: "trashed_by_user" | "abandoned_by_reset") {
+  if (!messageIds.length) return;
+  await db
+    .update(contentTextSnapshots)
+    .set({ snapshotStatus: status })
+    .where(
+      and(
+        eq(contentTextSnapshots.sourceSurface, "ai_studio"),
+        inArray(contentTextSnapshots.labTurnId, messageIds)
+      )
+    );
+}
 
 // GET /api/ai/chat-history?documentId=xxx — load history for a document
 export async function GET(req: Request) {
@@ -38,7 +74,7 @@ export async function GET(req: Request) {
 // POST /api/ai/chat-history — append an entry
 export async function POST(req: Request) {
   const session = await auth();
-  if (!session?.user) {
+  if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -51,19 +87,71 @@ export async function POST(req: Request) {
     );
   }
 
+  const document = await db.query.documents.findFirst({
+    where: eq(documents.id, documentId),
+  });
+  if (!document || document.ownerId !== session.user.id) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
   const id = nanoid(12);
+  const createdAt = new Date();
+  let storedMetadata: StudioTurnMetadata = metadata && typeof metadata === "object" && !Array.isArray(metadata)
+    ? metadata as StudioTurnMetadata
+    : {};
   await db.insert(aiChatHistory).values({
     id,
     documentId,
     entryType,
     role: role || null,
     content: content || null,
-    metadata: metadata ? JSON.stringify(metadata) : null,
+    metadata: Object.keys(storedMetadata).length ? JSON.stringify(storedMetadata) : null,
     mode,
-    createdAt: new Date(),
+    createdAt,
   });
 
-  return NextResponse.json({ id, createdAt: new Date().toISOString() });
+  const turn = storedMetadata.studioTurn;
+  if (
+    mode === "studio" &&
+    role === "assistant" &&
+    content?.trim() &&
+    turn?.conversationId &&
+    turn.userMessageId &&
+    Number.isInteger(turn.turnIndex)
+  ) {
+    try {
+      const studioLineage = await captureStudioPlotSnapshots({
+        documentId,
+        createdBy: session.user.id,
+        assistantMessageId: id,
+        userMessageId: turn.userMessageId,
+        conversationId: turn.conversationId,
+        turnIndex: turn.turnIndex as number,
+        textRaw: content,
+        modelId: turn.modelId,
+        promptTemplateId: turn.promptTemplateId,
+        promptTemplateHash: turn.promptTemplateHash,
+        contextReceipt: {
+          conversationInstructionVersion: storedMetadata.conversationInstructionVersion ?? null,
+          conversationInstructionsLocked: storedMetadata.conversationInstructionsLocked ?? false,
+          sources: storedMetadata.sources ?? [],
+        },
+      });
+      storedMetadata = { ...storedMetadata, studioLineage };
+      await db
+        .update(aiChatHistory)
+        .set({ metadata: JSON.stringify(storedMetadata) })
+        .where(eq(aiChatHistory.id, id));
+    } catch (error) {
+      console.warn("AI Studio lineage capture failed", {
+        documentId,
+        assistantMessageId: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return NextResponse.json({ id, createdAt: createdAt.toISOString(), metadata: storedMetadata });
 }
 
 // PATCH /api/ai/chat-history — edit one persisted message.
@@ -96,7 +184,47 @@ export async function PATCH(req: Request) {
     .update(aiChatHistory)
     .set({ content: content.trim() })
     .where(eq(aiChatHistory.id, id));
-  return NextResponse.json({ ok: true });
+  let storedMetadata = parseStoredMetadata(entry.metadata);
+  const turn = storedMetadata.studioTurn;
+  if (
+    entry.mode === "studio" &&
+    entry.role === "assistant" &&
+    turn?.conversationId &&
+    turn.userMessageId &&
+    Number.isInteger(turn.turnIndex)
+  ) {
+    try {
+      const studioLineage = await captureStudioPlotSnapshots({
+        documentId: entry.documentId,
+        createdBy: session.user.id,
+        assistantMessageId: entry.id,
+        userMessageId: turn.userMessageId,
+        conversationId: turn.conversationId,
+        turnIndex: turn.turnIndex as number,
+        textRaw: content.trim(),
+        modelId: turn.modelId,
+        promptTemplateId: turn.promptTemplateId,
+        promptTemplateHash: turn.promptTemplateHash,
+        contextReceipt: {
+          conversationInstructionVersion: storedMetadata.conversationInstructionVersion ?? null,
+          conversationInstructionsLocked: storedMetadata.conversationInstructionsLocked ?? false,
+          sources: storedMetadata.sources ?? [],
+        },
+      });
+      storedMetadata = { ...storedMetadata, studioLineage, studioEditedAt: new Date().toISOString() };
+      await db
+        .update(aiChatHistory)
+        .set({ metadata: JSON.stringify(storedMetadata) })
+        .where(eq(aiChatHistory.id, id));
+    } catch (error) {
+      console.warn("AI Studio edited-message lineage capture failed", {
+        documentId: entry.documentId,
+        assistantMessageId: entry.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return NextResponse.json({ ok: true, metadata: storedMetadata });
 }
 
 // DELETE /api/ai/chat-history — delete a single entry by id, OR clear all
@@ -127,6 +255,17 @@ export async function DELETE(req: Request) {
     if (!doc || doc.ownerId !== session.user.id) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    const laterEntries = await db
+      .select({ id: aiChatHistory.id })
+      .from(aiChatHistory)
+      .where(
+        and(
+          eq(aiChatHistory.documentId, entry.documentId),
+          eq(aiChatHistory.mode, mode ?? entry.mode),
+          gt(aiChatHistory.createdAt, entry.createdAt)
+        )
+      );
+    await markStudioSnapshots(laterEntries.map((item) => item.id), "abandoned_by_reset");
     await db
       .delete(aiChatHistory)
       .where(
@@ -152,6 +291,7 @@ export async function DELETE(req: Request) {
     if (!doc || doc.ownerId !== session.user.id) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    await markStudioSnapshots([entry.id], "trashed_by_user");
     await db.delete(aiChatHistory).where(eq(aiChatHistory.id, id));
     return NextResponse.json({ ok: true });
   }
@@ -166,6 +306,15 @@ export async function DELETE(req: Request) {
     if (doc.ownerId !== session.user.id) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    const clearingEntries = await db
+      .select({ id: aiChatHistory.id })
+      .from(aiChatHistory)
+      .where(
+        mode
+          ? and(eq(aiChatHistory.documentId, documentId), eq(aiChatHistory.mode, mode))
+          : eq(aiChatHistory.documentId, documentId)
+      );
+    await markStudioSnapshots(clearingEntries.map((item) => item.id), "abandoned_by_reset");
     await db
       .delete(aiChatHistory)
       .where(

@@ -468,6 +468,8 @@ export async function PUT(
         contentJson: body.content,
         createdBy: session.user.id,
         revisionMetadata: lineageMetadata,
+        captureFinalSnapshots: true,
+        sourceId: versionReason ?? "manual_save",
       });
       contentToSave = prepared.contentJson ?? body.content;
       lineagePreparedMicrodrama = prepared.sectionsSeen;
