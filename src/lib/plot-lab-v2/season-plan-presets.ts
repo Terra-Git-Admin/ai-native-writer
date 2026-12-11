@@ -19,17 +19,19 @@ export function isSeasonPlanPresetEnabled(): boolean {
 }
 
 function presetSpine(boundary: number): SeasonSpineMovement[] {
-  const ranges = [
-    [1, boundary],
-    [boundary + 1, boundary + 2],
-    [boundary + 3, boundary + 4],
-    [boundary + 5, boundary + 6],
-  ];
+  const endingEpisode = Math.max(boundary, 33);
+  const futureEpisodeCount = endingEpisode - boundary;
+  const movementSize = Math.max(1, Math.ceil(futureEpisodeCount / 3));
+  const futureRanges: Array<[number, number]> = [];
+  for (let start = boundary + 1; start <= endingEpisode; start += movementSize) {
+    futureRanges.push([start, Math.min(endingEpisode, start + movementSize - 1)]);
+  }
+  const ranges: Array<[number, number]> = [[1, boundary], ...futureRanges];
   const titles = ["Locked canon", "Immediate consequence", "Pressure reversal", "Season payoff"];
   return ranges.map(([start, end], index) => ({
     id: `preset-movement-${index + 1}`,
     order: index + 1,
-    title: titles[index],
+    title: titles[index] ?? `Season payoff ${index - 2}`,
     dramaticPurpose: index === 0 ? "Preserve the accepted story exactly." : `Advance preset continuation movement ${index}.`,
     whatChanges: index === 0 ? "The accepted canon establishes the live handoff." : `The protagonist makes a consequential choice in movement ${index}.`,
     dramaticQuestion: index === 0 ? "What pressure remains unresolved?" : `Can the protagonist survive escalation ${index}?`,
@@ -91,7 +93,7 @@ function presetPages(ideas: SeasonStoryIdea[]): SeasonIdeaPage[] {
 }
 
 export function presetStoryMap(source: SeasonPlanSourcePacket) {
-  const boundary = source.latestPlottedEpisode ?? 1;
+  const boundary = source.continuationAnchorEpisode || 1;
   const spine = presetSpine(boundary);
   const ideas = presetIdeas(spine);
   const storyState: SeasonStoryState = {

@@ -6,7 +6,7 @@ import { CANONICAL_TABS } from "@/lib/canonical-tabs";
 import * as schema from "@/lib/db/schema";
 import { documents, tabs } from "@/lib/db/schema";
 import { extractEpisodeSections } from "@/lib/editor/episode-sections";
-import type { SeasonPlanSourceReceipt } from "@/lib/plot-lab-v2/season-plan-contracts";
+import { firstMissingEpisodeNumber, type SeasonPlanSourceReceipt } from "@/lib/plot-lab-v2/season-plan-contracts";
 import { stripAllManagedSections, unwrapAllManagedSections } from "@/lib/plot-lab-v2/season-plan-managed-content";
 
 type Database = BetterSQLite3Database<typeof schema>;
@@ -21,6 +21,8 @@ export interface SeasonPlanSourcePacket {
   worldState: string;
   seriesOverview: string;
   latestPlottedEpisode?: number;
+  continuationEpisode: number;
+  continuationAnchorEpisode: number;
   latestScriptedEpisode?: number;
   latestAcceptedEpisode?: { number: number; text: string };
   latestAcceptedEpisodes: Array<{ number: number; label: string; text: string; contentHash: string }>;
@@ -42,27 +44,29 @@ function normalizedEpisodeText(value: string): string {
   return value.replace(/\r\n?/g, "\n").split("\n").map((line) => line.trim()).join("\n").trim();
 }
 
-function episodeContext(content: string | null, fullLimit: number): { text: string; latest?: number; latestEpisode?: { number: number; text: string }; snapshots: Array<{ number: number; label: string; text: string; contentHash: string }>; tail: Array<{ number: number; label: string; text: string; contentHash: string }>; issues: string[] } {
+export function analyzeSeasonPlanEpisodeContext(content: string | null, fullLimit: number): { text: string; latest?: number; continuationEpisode: number; continuationAnchorEpisode: number; latestEpisode?: { number: number; text: string }; snapshots: Array<{ number: number; label: string; text: string; contentHash: string }>; tail: Array<{ number: number; label: string; text: string; contentHash: string }>; issues: string[] } {
   const sections = extractEpisodeSections(content);
-  if (sections.length === 0) return { text: "", snapshots: [], tail: [], issues: [] };
+  if (sections.length === 0) return { text: "", continuationEpisode: 1, continuationAnchorEpisode: 0, snapshots: [], tail: [], issues: [] };
   const counts = new Map<number, number>();
   for (const section of sections) counts.set(section.number, (counts.get(section.number) ?? 0) + 1);
   const duplicates = [...counts].filter(([, count]) => count > 1).map(([number]) => number).sort((a, b) => a - b);
   const numbers = [...counts.keys()].sort((a, b) => a - b);
-  const missing = numbers.length ? Array.from({ length: numbers.at(-1)! }, (_, index) => index + 1).filter((number) => !counts.has(number)) : [];
   const empty = sections.filter((section) => normalizedEpisodeText(section.text).split("\n").slice(1).join("\n").trim().length === 0).map((section) => section.number);
   const issues = [
     duplicates.length ? `Duplicate canonical episode numbers: ${duplicates.join(", ")}.` : "",
-    missing.length ? `Missing canonical episode numbers: ${missing.join(", ")}.` : "",
     empty.length ? `Empty canonical episodes: ${[...new Set(empty)].join(", ")}.` : "",
   ].filter(Boolean);
   const latest = Math.max(...sections.map((section) => section.number));
+  const continuationEpisode = firstMissingEpisodeNumber(numbers);
+  const continuationAnchorEpisode = continuationEpisode - 1;
   const latestSection = sections.find((section) => section.number === latest);
   const full = sections.slice(-fullLimit);
   const earlier = sections.slice(0, -fullLimit);
   const snapshots = sections.map((section) => ({ number: section.number, label: section.label, text: normalizedEpisodeText(section.text), contentHash: hash(normalizedEpisodeText(section.text)) }));
   return {
     latest,
+    continuationEpisode,
+    continuationAnchorEpisode,
     latestEpisode: latestSection ? { number: latestSection.number, text: latestSection.text } : undefined,
     snapshots,
     tail: snapshots.slice(-2),
@@ -119,9 +123,9 @@ export function compileSeasonPlanSource(
   const planningContentFor = (type: string): string | null => stripAllManagedSections(contentFor(type));
   const render = (type: string, max: number): string => trimContext(tiptapJsonToTagged(contentFor(type)), max);
 
-  const canonicalPlots = episodeContext(unwrapAllManagedSections(contentFor("microdrama_plots")), 35);
-  const planningPlots = episodeContext(planningContentFor("microdrama_plots"), 35);
-  const scripts = episodeContext(contentFor("predefined_episodes"), 3);
+  const canonicalPlots = analyzeSeasonPlanEpisodeContext(unwrapAllManagedSections(contentFor("microdrama_plots")), 35);
+  const planningPlots = analyzeSeasonPlanEpisodeContext(planningContentFor("microdrama_plots"), 35);
+  const scripts = analyzeSeasonPlanEpisodeContext(contentFor("predefined_episodes"), 3);
   const packet = {
     orientation: document.orientation,
     acceptedPlots: trimContext(canonicalPlots.text, 70_000),
@@ -132,9 +136,11 @@ export function compileSeasonPlanSource(
     worldState: render("world_state", 20_000),
     seriesOverview: render("series_overview", 20_000),
     latestPlottedEpisode: canonicalPlots.latest,
+    continuationEpisode: canonicalPlots.continuationEpisode,
+    continuationAnchorEpisode: canonicalPlots.continuationAnchorEpisode,
     latestScriptedEpisode: scripts.latest,
-    latestAcceptedEpisode: canonicalPlots.latestEpisode,
-    latestAcceptedEpisodes: canonicalPlots.tail,
+    latestAcceptedEpisode: canonicalPlots.snapshots.find((episode) => episode.number === canonicalPlots.continuationAnchorEpisode),
+    latestAcceptedEpisodes: canonicalPlots.snapshots.filter((episode) => episode.number <= canonicalPlots.continuationAnchorEpisode).slice(-2),
     canonicalEpisodes: canonicalPlots.snapshots,
     canonicalPlotIssues: canonicalPlots.issues,
   };
@@ -163,6 +169,8 @@ export function compileSeasonPlanSource(
       sourceHash,
       canonicalPlotsHash,
       canonicalEpisodes,
+      continuationEpisode: canonicalPlots.continuationEpisode,
+      continuationAnchorEpisode: canonicalPlots.continuationAnchorEpisode,
       latestPlottedEpisode: canonicalPlots.latest,
       latestScriptedEpisode: scripts.latest,
       sections,

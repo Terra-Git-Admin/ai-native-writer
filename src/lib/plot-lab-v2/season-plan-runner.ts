@@ -38,7 +38,7 @@ function compactBriefSentence(value: string, maxWords = 26): string {
 }
 
 function refreshedOpeningBrief(draft: PlotLabSeasonPlanDraft, source: SeasonPlanSourcePacket): SeasonOpeningBrief | undefined {
-  const boundary = source.latestPlottedEpisode ?? 1;
+  const boundary = source.continuationAnchorEpisode || 1;
   const openingMovement = draft.spine.find((movement) => movement.approximateStartEpisode <= boundary && movement.approximateEndEpisode >= boundary) ?? draft.spine[0];
   if (!openingMovement) return undefined;
   const brief = {
@@ -91,9 +91,11 @@ async function writeEpisodes(jobId: string, input: { source: SeasonPlanSourcePac
   const guidance = formatWriterDirectives(input.draft.writerDirectives, input.draft.guidance);
   const existingNumbers = new Set(input.draft.episodes.map((episode) => episode.number));
   const targetNumbers = input.targetEpisodeNumbers?.length ? new Set(input.targetEpisodeNumbers) : undefined;
-  const firstWritableEpisode = (input.source.latestPlottedEpisode ?? 1) + 1;
+  const firstWritableEpisode = input.targetEpisodeNumbers?.length
+    ? Math.min(...input.targetEpisodeNumbers)
+    : Math.max(2, input.source.continuationEpisode);
   const shouldWrite = (number: number) => targetNumbers ? targetNumbers.has(number) : input.revisionInstruction ? true : !existingNumbers.has(number);
-  const arcs = input.arcs.filter((arc) => arc.status !== "completed" && arc.endEpisode >= firstWritableEpisode && Array.from({ length: arc.endEpisode - Math.max(arc.startEpisode, firstWritableEpisode) + 1 }, (_, index) => Math.max(arc.startEpisode, firstWritableEpisode) + index).some(shouldWrite));
+  const arcs = input.arcs.filter((arc) => (targetNumbers || arc.status !== "completed") && arc.endEpisode >= firstWritableEpisode && Array.from({ length: arc.endEpisode - Math.max(arc.startEpisode, firstWritableEpisode) + 1 }, (_, index) => Math.max(arc.startEpisode, firstWritableEpisode) + index).some(shouldWrite));
   const requests = arcs.flatMap((arc) => {
     const numbers = Array.from({ length: arc.endEpisode - Math.max(arc.startEpisode, firstWritableEpisode) + 1 }, (_, index) => Math.max(arc.startEpisode, firstWritableEpisode) + index).filter(shouldWrite);
     return Array.from({ length: Math.ceil(numbers.length / 5) }, (_, index) => ({ arc, numbers: numbers.slice(index * 5, index * 5 + 5) })).filter((request) => request.numbers.length);
@@ -400,6 +402,7 @@ async function run(jobId: string): Promise<void> {
       draft = {
         ...draft,
         storyState: mapped.storyState,
+        spine: presetMode ? mapped.spine : draft.spine,
         sourceReceipt: input.source.receipt,
         sourceBaseline: input.source,
         openingBrief: startAt === "episode_plan" ? refreshedOpeningBrief(draft, input.source) : undefined,
@@ -477,7 +480,7 @@ async function run(jobId: string): Promise<void> {
       const selectedIdeaIds = draft.ideas.filter((idea) => idea.preference === "up").map((idea) => idea.id);
       let planned: Awaited<ReturnType<typeof planSeasonArcs>>;
       try {
-        planned = await traced(jobId, stage, model.modelId, { selectedIdeaIds, spine: draft.spine, guidance: writerGuidance, directiveIds: draft.writerDirectives.map((directive) => directive.id), target: input.target }, () => presetMode ? Promise.resolve(presetArcPlan(draft.storyState!, draft.spine, draft.ideas, selectedIdeaIds, Math.max(2, (input.source.latestPlottedEpisode ?? 1) + 1))) : planSeasonArcs({ source: input.source, storyState: draft.storyState!, spine: draft.spine, ideas: draft.ideas, selectedIdeaIds, guidance: writerGuidance, writerDirectives: draft.writerDirectives, openingBrief: draft.openingBrief, model }));
+        planned = await traced(jobId, stage, model.modelId, { selectedIdeaIds, spine: draft.spine, guidance: writerGuidance, directiveIds: draft.writerDirectives.map((directive) => directive.id), target: input.target }, () => presetMode ? Promise.resolve(presetArcPlan(draft.storyState!, draft.spine, draft.ideas, selectedIdeaIds, Math.max(2, input.source.continuationEpisode))) : planSeasonArcs({ source: input.source, storyState: draft.storyState!, spine: draft.spine, ideas: draft.ideas, selectedIdeaIds, guidance: writerGuidance, writerDirectives: draft.writerDirectives, openingBrief: draft.openingBrief, model }));
       } catch (error) {
         const info = errorInfo(error);
         if (info.code === "PROVIDER_CONFIGURATION" || info.code === "PROVIDER_TRANSIENT") throw error;
@@ -486,12 +489,12 @@ async function run(jobId: string): Promise<void> {
           spine: draft.spine,
           ideas: draft.ideas,
           selectedIdeaIds,
-          nextEpisode: Math.max(2, (input.source.latestPlottedEpisode ?? 1) + 1),
+          nextEpisode: Math.max(2, input.source.continuationEpisode),
         });
         planned = { result: recovered, warnings: recovered.warnings };
       }
       const result = planned.result; const firstPlanned = result.arcs.find((arc) => arc.status !== "completed");
-      const firstEpisodeToWrite = firstPlanned?.status === "current" ? (input.source.latestPlottedEpisode ?? 1) + 1 : firstPlanned?.startEpisode;
+      const firstEpisodeToWrite = firstPlanned?.status === "current" ? Math.max(2, input.source.continuationEpisode) : firstPlanned?.startEpisode;
       draft = syncSeasonEpisodeWorkflow({ ...draft, arcs: result.arcs, threadPlan: result.threadPlan, characterThreads: result.characterThreads, monetizationPlan: result.monetizationPlan, seasonPromise: result.seasonPromise, startEpisode: firstEpisodeToWrite, endingEpisode: result.endingEpisode, recommendedEndingEpisode: result.endingEpisode, endingExtensionRationale: result.endingExtensionRationale || undefined, warnings: [...new Set([...draft.warnings, ...planned.warnings])], status: "arcs_ready" });
       draft = lockSeasonPhaseDecisions(draft, "enriched_spine");
       checkpoint(jobId, draft);

@@ -24,6 +24,8 @@ export interface SeasonPlanSourceReceipt {
   sourceHash: string;
   canonicalPlotsHash?: string;
   canonicalEpisodes?: CanonicalEpisodeReceipt[];
+  continuationEpisode?: number;
+  continuationAnchorEpisode?: number;
   latestPlottedEpisode?: number;
   latestScriptedEpisode?: number;
   sections: SeasonPlanSourceSection[];
@@ -129,6 +131,7 @@ export interface SeasonEpisodeBatch {
   id: SeasonEpisodeBatchId;
   startEpisode: number;
   endEpisode: number;
+  episodeNumbers?: number[];
   status: SeasonEpisodeBatchStatus;
   approvedAt?: string;
   publishedAt?: string;
@@ -297,7 +300,39 @@ export function createEmptySeasonPlanDraft(mode: SeasonPlanMode = "guided", now 
 }
 
 export function episodeNumbersForBatch(batch: SeasonEpisodeBatch): number[] {
+  if (batch.episodeNumbers?.length) return [...new Set(batch.episodeNumbers)].sort((left, right) => left - right);
   return Array.from({ length: Math.max(0, batch.endEpisode - batch.startEpisode + 1) }, (_, index) => batch.startEpisode + index);
+}
+
+export function missingEpisodeNumbers(canonicalEpisodeNumbers: Iterable<number>, endingEpisode: number, startingEpisode = 1): number[] {
+  const canonical = new Set(canonicalEpisodeNumbers);
+  return Array.from(
+    { length: Math.max(0, endingEpisode - startingEpisode + 1) },
+    (_, index) => startingEpisode + index,
+  ).filter((episodeNumber) => !canonical.has(episodeNumber));
+}
+
+export function firstMissingEpisodeNumber(canonicalEpisodeNumbers: Iterable<number>): number {
+  const canonical = new Set(canonicalEpisodeNumbers);
+  const highest = canonical.size ? Math.max(...canonical) : 0;
+  return Array.from({ length: highest + 1 }, (_, index) => index + 1).find((number) => !canonical.has(number)) ?? highest + 1;
+}
+
+export function episodeNumberRanges(episodeNumbers: Iterable<number>): Array<{ start: number; end: number }> {
+  const sorted = [...new Set(episodeNumbers)].filter((number) => Number.isInteger(number) && number > 0).sort((left, right) => left - right);
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const episodeNumber of sorted) {
+    const current = ranges.at(-1);
+    if (current && episodeNumber === current.end + 1) current.end = episodeNumber;
+    else ranges.push({ start: episodeNumber, end: episodeNumber });
+  }
+  return ranges;
+}
+
+export function formatEpisodeNumberRanges(episodeNumbers: Iterable<number>): string {
+  return episodeNumberRanges(episodeNumbers)
+    .map((range) => range.start === range.end ? `Episode ${range.start}` : `Episodes ${range.start}–${range.end}`)
+    .join(", ");
 }
 
 export function episodeBatchById(draft: Pick<PlotLabSeasonPlanDraft, "episodeBatches">, batchId: SeasonEpisodeBatchId): SeasonEpisodeBatch | undefined {
@@ -305,7 +340,7 @@ export function episodeBatchById(draft: Pick<PlotLabSeasonPlanDraft, "episodeBat
 }
 
 export function episodeBatchForNumber(draft: Pick<PlotLabSeasonPlanDraft, "episodeBatches">, episodeNumber: number): SeasonEpisodeBatch | undefined {
-  return draft.episodeBatches.find((batch) => episodeNumber >= batch.startEpisode && episodeNumber <= batch.endEpisode);
+  return draft.episodeBatches.find((batch) => episodeNumbersForBatch(batch).includes(episodeNumber));
 }
 
 export function syncSeasonEpisodeWorkflow(

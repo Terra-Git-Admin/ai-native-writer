@@ -611,7 +611,7 @@ export async function planSeasonArcs(input: {
   openingBrief?: SeasonOpeningBrief;
   model: SeasonPlanGemini;
 }): Promise<{ result: SeasonArcPlanResult; warnings: string[] }> {
-  const startEpisode = Math.max(2, (input.source.latestPlottedEpisode ?? 1) + 1);
+  const startEpisode = Math.max(2, input.source.continuationEpisode);
   const generated = await call<SeasonArcPlanResult>(input.model.model, SEASON_ARC_PLANNER_PROMPT, {
     storyState: input.storyState,
     approvedProvisionalSpine: input.spine,
@@ -622,6 +622,7 @@ export async function planSeasonArcs(input: {
     approvedOpeningBrief: input.openingBrief,
     requiredStartEpisode: startEpisode,
     lockedThroughEpisode: startEpisode - 1,
+    immutableCanonicalEpisodeNumbers: input.source.canonicalEpisodes.map((episode) => episode.number),
     targetEndingRange: [32, 35],
     episodeCountRule: "This is a creative target, not a hard limit. Choose the ending the approved story needs.",
   }, arcPlanOutput);
@@ -661,7 +662,8 @@ export async function writeSeasonArcEpisodes(input: {
     completeArcMap: input.allArcs,
     bindingWriterGuidance: input.guidance,
     writerDirectiveLedger: input.writerDirectives ?? [],
-    immutableHistoryEnding: input.source.latestPlottedEpisode ?? 1,
+    immutableHistoryEnding: input.source.continuationAnchorEpisode || 1,
+    immutableCanonicalEpisodes: input.source.canonicalEpisodes,
     latestAcceptedEpisode: input.source.latestAcceptedEpisode,
     latestAcceptedEpisodes: input.source.latestAcceptedEpisodes,
     approvedOpeningBrief: input.openingBrief,

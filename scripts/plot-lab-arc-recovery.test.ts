@@ -27,7 +27,7 @@ assert.equal(isSeasonPlanAction({ kind: "continue_with_approved_spine" }), true)
 assert.doesNotThrow(() => validateSeasonIdeaPortfolio(ideas, storyState));
 assert.ok(validateSeasonIdeaPortfolio(ideas, storyState).length > 0);
 
-const reconciled = reconcilePlanWithCanon({ arcs: recovered.arcs, spine }, 5);
+const reconciled = reconcilePlanWithCanon({ arcs: recovered.arcs, spine }, [1, 2, 3, 4, 5]);
 assert.equal(reconciled.spine[0].establishedByExistingEpisodes, false);
 assert.equal(reconciled.arcs[0].status, "current");
 assert.equal(reconciled.arcs[1].status, "planned");

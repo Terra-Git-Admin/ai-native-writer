@@ -14,20 +14,22 @@ export const ARC_RECOVERY_WARNING =
 export function reconcilePlanWithCanon<T extends {
   arcs: SeasonArc[];
   spine: SeasonSpineMovement[];
-}>(plan: T, latestLockedEpisode: number): T {
-  const nextEpisode = Math.max(2, latestLockedEpisode + 1);
+}>(plan: T, canonicalEpisodeNumbers: Iterable<number>): T {
+  const canonical = new Set(canonicalEpisodeNumbers);
+  const rangeIsCanonical = (start: number, end: number) => Array.from({ length: Math.max(0, end - start + 1) }, (_, index) => start + index).every((number) => canonical.has(number));
+  const rangeHasCanon = (start: number, end: number) => Array.from({ length: Math.max(0, end - start + 1) }, (_, index) => start + index).some((number) => canonical.has(number));
   return {
     ...plan,
     spine: plan.spine.map((movement) => ({
       ...movement,
-      establishedByExistingEpisodes: movement.approximateEndEpisode <= latestLockedEpisode,
+      establishedByExistingEpisodes: rangeIsCanonical(movement.approximateStartEpisode, movement.approximateEndEpisode),
     })),
     arcs: plan.arcs.map((arc) => ({
       ...arc,
       status:
-        arc.endEpisode < nextEpisode
+        rangeIsCanonical(arc.startEpisode, arc.endEpisode)
           ? "completed"
-          : arc.startEpisode < nextEpisode
+          : rangeHasCanon(arc.startEpisode, arc.endEpisode)
             ? "current"
             : "planned",
     })),
