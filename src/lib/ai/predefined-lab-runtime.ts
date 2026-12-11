@@ -12,6 +12,12 @@ export interface PredefinedLabContextEpisode {
   content: string;
 }
 
+export interface PredefinedLabWriterInstruction {
+  stage: string;
+  instruction: string;
+  canonOverrideConfirmed?: boolean;
+}
+
 export const DEFAULT_DIALOGUE_DESIGN_INSTRUCTION =
   "Build a source-bound dialogue plan from the finalized key beats and editable prompt source. Preserve the prompt facts and order; plan reciprocal participation and source-responsive dialogue density without adding new characters, conflicts, revelations, or scene events.";
 
@@ -33,15 +39,43 @@ export function buildPredefinedPromptBoxValue(
 
 export function buildEpisodeSourceContract({
   promptText,
-  beatPlan,
+  turnInstruction,
+  writerInstructionHistory = [],
+  currentInstructionCanonOverrideConfirmed = false,
 }: {
   promptText: string;
-  beatPlan: string;
+  turnInstruction: string;
+  writerInstructionHistory?: PredefinedLabWriterInstruction[];
+  currentInstructionCanonOverrideConfirmed?: boolean;
 }): string {
   return `Authority:
 - This contract separates locked plot intent from permitted dramatization for Dialogue Design and Draft.
+- A specific instruction from the writer in the current turn has highest authority inside locked story truth. Apply every requested change. If it contradicts an earlier generated beat, dialogue plan, or draft, replace the contradicted generated material instead of preserving it.
+- An instruction may change established continuity, participants, relationships, causal events, revelations, character knowledge, explicit order, or the ending only when the application marks it CANON OVERRIDE CONFIRMED. Without that confirmation, preserve those locked truths and apply the feedback only within them.
+- A confirmed canon override remains authoritative for all downstream stages. Selected previous episodes remain continuity evidence for everything the confirmed override does not change.
+- Generic workflow commands such as "Build key beats" or "Generate episode" do not change story facts.
 - The editable Prompt box is source truth. It contains the target episode outline plus any writer edits, emphasis, skips, or focus notes for this Lab run.
 - Do not use the saved Microdrama Plot text as a hidden override. The selected dropdown episode is provenance only after the Prompt box is populated.
+- Earlier generated Key Beats, Dialogue Design, and Draft are revisable working artifacts, not canon. Never retain a detail merely because an earlier artifact introduced it.
+
+Current Writer Instruction:
+${turnInstruction.trim() || "(none)"}
+Canon Override Status: ${currentInstructionCanonOverrideConfirmed ? "CONFIRMED" : "NOT CONFIRMED — preserve locked story truth"}
+
+Earlier Writer Instructions From This Lab Run:
+${writerInstructionHistory.length > 0
+  ? writerInstructionHistory
+      .map(
+        (item, index) =>
+          `${index + 1}. [${item.stage}${item.canonOverrideConfirmed ? "; CANON OVERRIDE CONFIRMED" : ""}] ${item.instruction.trim()}`
+      )
+      .join("\n")
+  : "(none yet)"}
+
+Carry-Forward Rule:
+- Writer instructions are durable across stages. Feedback applied to Key Beats must survive Dialogue Design, Draft, and both enhancement passes. Feedback applied to Dialogue Design must survive Draft and enhancement. Feedback applied to a Draft must survive later revisions and enhancement.
+- Apply the current instruction to the current stage. Do not rewrite a different stage's artifact in its place.
+- When instructions accumulate, preserve all compatible instructions. If the writer explicitly replaces an earlier instruction inside the current locked truths, the newest instruction wins. A replacement that changes locked truth wins only when its canon override is confirmed.
 
 Locked Plot Intent:
 - Preserve participants, relationships, causal events, revelations, character knowledge, explicit event or line order, writer emphasis or exclusions, and the ending outcome.
@@ -60,10 +94,7 @@ Permitted Dramatization:
 - Every scene begins already in motion. No character waits neutrally for another character, line, or plot event. Physical stillness must be an active emotional or tactical response.
 
 Editable Prompt:
-${promptText.trim() || "(none)"}
-
-Approved Key Beats:
-${beatPlan.trim() || "(none yet)"}`;
+${promptText.trim() || "(none)"}`;
 }
 
 export function buildPredefinedLabContext({
@@ -74,6 +105,8 @@ export function buildPredefinedLabContext({
   beatPlan,
   dialogueDesign,
   draft,
+  writerInstructionHistory = [],
+  currentInstructionCanonOverrideConfirmed = false,
 }: {
   mode: PredefinedLabMode;
   selectedPredefs: PredefinedLabContextEpisode[];
@@ -82,8 +115,15 @@ export function buildPredefinedLabContext({
   beatPlan: string;
   dialogueDesign: string;
   draft: string;
+  writerInstructionHistory?: PredefinedLabWriterInstruction[];
+  currentInstructionCanonOverrideConfirmed?: boolean;
 }): string {
-  const sourceContract = buildEpisodeSourceContract({ promptText, beatPlan });
+  const sourceContract = buildEpisodeSourceContract({
+    promptText,
+    turnInstruction,
+    writerInstructionHistory,
+    currentInstructionCanonOverrideConfirmed,
+  });
 
   if (mode === "predef_lab_dialogue_design") {
     return `## Current Turn Instruction

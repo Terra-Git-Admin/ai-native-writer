@@ -12,6 +12,7 @@ import {
   buildPredefinedLabContext,
   buildPredefinedPromptBoxValue,
   type PredefinedLabMode,
+  type PredefinedLabWriterInstruction,
 } from "@/lib/ai/predefined-lab-runtime";
 import PredefinedBulkWorkspace, { type PredefinedBulkRunSummary } from "@/components/labs/PredefinedBulkWorkspace";
 import {
@@ -60,6 +61,19 @@ interface LabTurn {
   sourceTurnId?: string;
   sourceDraft?: string;
   invalidated?: boolean;
+  canonOverrideConfirmed?: boolean;
+  contextSnapshot?: {
+    selectedPlot: SectionOption;
+    selectedPreviousEpisodes: SectionOption[];
+    editablePrompt: string;
+    beatPlan: string;
+    dialogueDesign: string;
+    draft: string;
+    requestContext: string;
+    modelId: string;
+    thinking: boolean;
+    writerInstructionHistory: PredefinedLabWriterInstruction[];
+  };
 }
 
 interface FinalizedArtifacts {
@@ -80,7 +94,7 @@ interface ConfirmDialogState {
   body: string;
   confirmLabel: string;
   cancelLabel?: string;
-  onCancel?: () => void;
+  onCancel?: () => void | Promise<void>;
   onConfirm: () => void | Promise<void>;
 }
 
@@ -245,6 +259,16 @@ function countDialogueLines(text: string): number {
     .length;
 }
 
+function looksLikeLockedTruthChange(instruction: string): boolean {
+  const text = instruction.trim();
+  if (!text) return false;
+  return (
+    /^\s*(?:no\b|actually\b)/i.test(text) ||
+    /\b(?:instead|rather than|replace|remove|delete|retcon|canon|continuity|no longer|never happened|did not happen|does not happen|immediate continuation|same (?:moment|scene|day|night)|already knows|does not know|doesn't know|must not|should not)\b/i.test(text) ||
+    /\bchange\b.{0,50}\b(?:continuity|participant|character|relationship|event|revelation|knowledge|order|ending|location|time|day)\b/i.test(text)
+  );
+}
+
 function contentFingerprint(value: string | null | undefined): string {
   const text = value ?? "";
   let hash = 0;
@@ -303,6 +327,7 @@ export default function PredefinedLabStageWorkspace({
   const [autoPipelineStep, setAutoPipelineStep] = useState<AutoPipelineStep>("idle");
   const [autoPipelineStartedAt, setAutoPipelineStartedAt] = useState<number | null>(null);
   const [composerText, setComposerText] = useState("");
+  const [canonOverrideRequested, setCanonOverrideRequested] = useState(false);
   const [stage, setStage] = useState<LabStage>("inputs");
   const [turns, setTurns] = useState<LabTurn[]>([]);
   const [finalized, setFinalized] = useState<FinalizedArtifacts>({});
@@ -322,6 +347,7 @@ export default function PredefinedLabStageWorkspace({
   const predefPickerRef = useRef<HTMLDivElement | null>(null);
   const promptLoadedPlotIdRef = useRef<string | null>(null);
   const labRunIdRef = useRef(newLabRunId());
+  const writerInstructionHistoryRef = useRef<PredefinedLabWriterInstruction[]>([]);
 
   const handleBulkRunStateChange = useCallback((run: PredefinedBulkRunSummary | null) => {
     setBulkRunSummary(run);
@@ -363,6 +389,7 @@ export default function PredefinedLabStageWorkspace({
   useEffect(() => {
     setPredefManuallyChanged(false);
     labRunIdRef.current = newLabRunId();
+    writerInstructionHistoryRef.current = [];
   }, [selectedPlotId]);
 
   useEffect(() => {
@@ -577,6 +604,76 @@ export default function PredefinedLabStageWorkspace({
     }
   }
 
+  function downloadTrainingJson() {
+    if (!selectedPlot) return;
+    const completedTurns = turns.filter((turn) => turn.status === "complete" && turn.output.trim());
+    if (completedTurns.length === 0) return;
+
+    const exportedAt = new Date().toISOString();
+    const selectedPreviousEpisodes = predefOptions.filter((episode) =>
+      selectedPredefIds.includes(episode.id)
+    );
+    const latestTarget = latestCompleteTurn(turns, "draft");
+    const payload = {
+      schema: "plot-to-predefined-training/v1",
+      exportedAt,
+      documentId,
+      labRunId: labRunIdRef.current,
+      orientation,
+      source: {
+        plot: selectedPlot,
+        editablePrompt: instruction,
+        selectedPreviousEpisodes,
+        writerInstructionHistory: writerInstructionHistoryRef.current,
+      },
+      pipeline: {
+        finalizedArtifacts: finalized,
+        turns: turns.map((turn) => ({
+          id: turn.id,
+          stage: turn.stage,
+          mode: turn.mode,
+          version: turn.version,
+          status: turn.status,
+          writerInstruction: turn.userInstruction,
+          output: turn.output,
+          error: turn.error ?? null,
+          createdAt: new Date(turn.createdAt).toISOString(),
+          sourceTurnId: turn.sourceTurnId ?? null,
+          invalidated: turn.invalidated ?? false,
+          canonOverrideConfirmed: turn.canonOverrideConfirmed ?? false,
+          context: turn.contextSnapshot ?? null,
+        })),
+      },
+      trainingPairs: completedTurns.map((turn) => ({
+        stage: turn.stage,
+        mode: turn.mode,
+        version: turn.version,
+        input: {
+          writerInstruction: turn.userInstruction,
+          context: turn.contextSnapshot ?? null,
+        },
+        output: turn.output,
+      })),
+      finalTarget: latestTarget
+        ? {
+            turnId: latestTarget.id,
+            mode: latestTarget.mode,
+            version: latestTarget.version,
+            output: latestTarget.output,
+          }
+        : null,
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    const episodeLabel = selectedPlot.episodeNumber ? `episode-${selectedPlot.episodeNumber}` : "selected-plot";
+    anchor.href = url;
+    anchor.download = `plot-to-predefined-${episodeLabel}-${exportedAt.replace(/[:.]/g, "-")}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
   async function resolveFreshSelection() {
     const freshTabs = onRefreshTabs ? await onRefreshTabs() : tabs;
     const freshPlotOptions = getSections(freshTabs.length > 0 ? freshTabs : tabs, "microdrama_plots");
@@ -600,6 +697,7 @@ export default function PredefinedLabStageWorkspace({
     sourceTurnId,
     visibleStage,
     skipInputWarnings = false,
+    canonOverrideConfirmed = false,
   }: {
     turnStage: TurnStage;
     mode: LabMode;
@@ -611,6 +709,7 @@ export default function PredefinedLabStageWorkspace({
     sourceTurnId?: string;
     visibleStage?: LabStage;
     skipInputWarnings?: boolean;
+    canonOverrideConfirmed?: boolean;
   }): Promise<LabTurn | null> {
     if (isStreaming) return null;
     const { activeSelectedPlot, activeSelectedPredefs, activePredefOptions } =
@@ -651,6 +750,7 @@ export default function PredefinedLabStageWorkspace({
     const priorDialogueDesign =
       dialogueDesignOverride ?? finalized.dialogue?.output ?? latestDialogue?.output ?? "";
     const priorDraft = draftOverride ?? latestDraft?.output ?? "";
+    const writerInstructionHistory = writerInstructionHistoryRef.current;
     const context = buildPredefinedLabContext({
       mode,
       selectedPredefs: activeSelectedPredefs,
@@ -659,6 +759,8 @@ export default function PredefinedLabStageWorkspace({
       beatPlan: priorBeatPlan,
       dialogueDesign: priorDialogueDesign,
       draft: priorDraft,
+      writerInstructionHistory,
+      currentInstructionCanonOverrideConfirmed: canonOverrideConfirmed,
     });
     clientTrace("predefined_lab.request", {
       documentId,
@@ -678,7 +780,9 @@ export default function PredefinedLabStageWorkspace({
       dialogueDesignChars: priorDialogueDesign.length,
       sourceContractChars: buildEpisodeSourceContract({
         promptText: instruction,
-        beatPlan: priorBeatPlan,
+        turnInstruction: userInstruction,
+        writerInstructionHistory,
+        currentInstructionCanonOverrideConfirmed: canonOverrideConfirmed,
       }).length,
       draftChars: priorDraft.length,
       draftDialogueLines: countDialogueLines(priorDraft),
@@ -696,6 +800,21 @@ export default function PredefinedLabStageWorkspace({
           ? "Draft Reviser"
           : "Episode Writer";
     const turnId = retryTurnId ?? `${Date.now()}-${turnStage}`;
+    const contextSnapshot: NonNullable<LabTurn["contextSnapshot"]> = {
+      selectedPlot: activeSelectedPlot,
+      selectedPreviousEpisodes: activeSelectedPredefs,
+      editablePrompt: instruction,
+      beatPlan: priorBeatPlan,
+      dialogueDesign: priorDialogueDesign,
+      draft: priorDraft,
+      requestContext: context,
+      modelId,
+      thinking,
+      writerInstructionHistory: [
+        ...writerInstructionHistory,
+        { stage: turnStage, instruction: userInstruction, canonOverrideConfirmed },
+      ],
+    };
 
     setStage(visibleStage ?? turnStage);
     setIsStreaming(true);
@@ -723,6 +842,8 @@ export default function PredefinedLabStageWorkspace({
         createdAt: Date.now(),
         sourceTurnId,
         sourceDraft: priorDraft,
+        canonOverrideConfirmed,
+        contextSnapshot,
       };
       setTurns((prev) => [...prev, nextTurn]);
     }
@@ -786,6 +907,8 @@ export default function PredefinedLabStageWorkspace({
         createdAt: originalTurn?.createdAt ?? Date.now(),
         sourceTurnId: originalTurn?.sourceTurnId ?? sourceTurnId,
         sourceDraft: originalTurn?.sourceDraft ?? priorDraft,
+        canonOverrideConfirmed,
+        contextSnapshot,
       };
       setTurns((prev) =>
         prev.map((turn) =>
@@ -796,10 +919,29 @@ export default function PredefinedLabStageWorkspace({
                 output: accumulated,
                 sourceTurnId: originalTurn?.sourceTurnId ?? sourceTurnId,
                 sourceDraft: originalTurn?.sourceDraft ?? priorDraft,
+                canonOverrideConfirmed,
+                contextSnapshot,
               }
             : turn
         )
       );
+      const normalizedInstruction = userInstruction.trim();
+      const latestWriterInstruction = writerInstructionHistoryRef.current.at(-1);
+      if (
+        normalizedInstruction &&
+        (latestWriterInstruction?.stage !== turnStage ||
+          latestWriterInstruction.instruction.trim() !== normalizedInstruction ||
+          Boolean(latestWriterInstruction.canonOverrideConfirmed) !== canonOverrideConfirmed)
+      ) {
+        writerInstructionHistoryRef.current = [
+          ...writerInstructionHistoryRef.current,
+          {
+            stage: turnStage,
+            instruction: normalizedInstruction,
+            canonOverrideConfirmed,
+          },
+        ];
+      }
       clientTrace("predefined_lab.response", {
         documentId,
         mode,
@@ -938,20 +1080,32 @@ export default function PredefinedLabStageWorkspace({
   }
 
   async function buildInitialBeats() {
-    await runWithLabPreflight(async () => {
-      if (autoRunToDraft) {
-        await runAutoPipeline();
-        return;
-      }
-      await runTurn({
-        turnStage: "beats",
-        mode: "predef_lab_beats",
-        userInstruction: "Build key beats from the editable prompt source.",
-      });
-    });
+    const defaultPrompt = selectedPlot
+      ? buildPredefinedPromptBoxValue(selectedPlot, orientation).trim()
+      : "";
+    const promptWasEdited = Boolean(selectedPlot && instruction.trim() !== defaultPrompt);
+    await runWithCanonChangeConfirmation(
+      instruction,
+      async (canonOverrideConfirmed) => {
+        await runWithLabPreflight(async () => {
+          setCanonOverrideRequested(false);
+          if (autoRunToDraft) {
+            await runAutoPipeline(canonOverrideConfirmed);
+            return;
+          }
+          await runTurn({
+            turnStage: "beats",
+            mode: "predef_lab_beats",
+            userInstruction: "Build key beats from the editable prompt source.",
+            canonOverrideConfirmed,
+          });
+        });
+      },
+      promptWasEdited
+    );
   }
 
-  async function runAutoPipeline() {
+  async function runAutoPipeline(canonOverrideConfirmed = false) {
     const startedAt = Date.now();
     setAutoPipelineStartedAt(startedAt);
     setAutoPipelineStep("beats");
@@ -963,6 +1117,7 @@ export default function PredefinedLabStageWorkspace({
       userInstruction: "Build key beats from the editable prompt source.",
       visibleStage: "draft",
       skipInputWarnings: true,
+      canonOverrideConfirmed,
     });
     if (!beat || beat.status !== "complete") {
       setAutoPipelineStep("failed");
@@ -1012,29 +1167,64 @@ export default function PredefinedLabStageWorkspace({
     setAutoPipelineStep(draft?.status === "complete" ? "complete" : "failed");
   }
 
+  async function runWithCanonChangeConfirmation(
+    feedback: string,
+    action: (canonOverrideConfirmed: boolean) => Promise<void>,
+    requireReview = false
+  ) {
+    const needsConfirmation =
+      feedback.trim().length > 0 &&
+      (requireReview || canonOverrideRequested || looksLikeLockedTruthChange(feedback));
+    if (!needsConfirmation) {
+      await action(false);
+      return;
+    }
+
+    setConfirmDialog({
+      title: "Does this conflict with the plot or previous episodes?",
+      body: "This note may conflict with the selected plot or something already shown in previous episodes, such as who is present, what happened, what the characters know, the order of events, or the ending. Choose whether to follow those existing details or use your change in this episode and every following step.",
+      cancelLabel: "No, follow existing details",
+      confirmLabel: "Yes, use my change",
+      onCancel: async () => {
+        setConfirmDialog(null);
+        setCanonOverrideRequested(false);
+        await action(false);
+      },
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        setCanonOverrideRequested(false);
+        await action(true);
+      },
+    });
+  }
+
   async function sendComposer() {
     const text = composerText.trim();
     if (isStreaming) return;
     const firstDialogue = stage === "dialogue" && !latestDialogue && finalized.beats;
     const firstDraft = stage === "draft" && !latestDraft && finalized.beats && finalized.dialogue;
     if (!text && !firstDialogue && !firstDraft) return;
-    await runWithLabPreflight(async () => {
-      setComposerText("");
-      await runTurn({
-        turnStage: stage === "draft" ? "draft" : stage === "dialogue" ? "dialogue" : "beats",
-        mode:
-          stage === "draft"
-            ? firstDraft
-              ? "predef_lab_draft"
-              : "predef_lab_iterate"
-            : stage === "dialogue"
-              ? "predef_lab_dialogue_design"
-              : "predef_lab_beats",
-        userInstruction:
-          text ||
-          (stage === "dialogue"
-            ? DEFAULT_DIALOGUE_DESIGN_INSTRUCTION
-            : "Write episode draft from finalized key beats and approved dialogue design."),
+    await runWithCanonChangeConfirmation(text, async (canonOverrideConfirmed) => {
+      await runWithLabPreflight(async () => {
+        setComposerText("");
+        setCanonOverrideRequested(false);
+        await runTurn({
+          turnStage: stage === "draft" ? "draft" : stage === "dialogue" ? "dialogue" : "beats",
+          mode:
+            stage === "draft"
+              ? firstDraft
+                ? "predef_lab_draft"
+                : "predef_lab_iterate"
+              : stage === "dialogue"
+                ? "predef_lab_dialogue_design"
+                : "predef_lab_beats",
+          userInstruction:
+            text ||
+            (stage === "dialogue"
+              ? DEFAULT_DIALOGUE_DESIGN_INSTRUCTION
+              : "Write episode draft from finalized key beats and approved dialogue design."),
+          canonOverrideConfirmed,
+        });
       });
     });
   }
@@ -1048,6 +1238,7 @@ export default function PredefinedLabStageWorkspace({
         retryTurnId: turn.id,
         draftOverride: turn.sourceDraft,
         sourceTurnId: turn.sourceTurnId,
+        canonOverrideConfirmed: turn.canonOverrideConfirmed ?? false,
       });
       if (turn.mode === "predef_lab_dialogue_pass" && retried?.status === "complete") {
         await runVisualEnhancer(retried);
@@ -1058,17 +1249,21 @@ export default function PredefinedLabStageWorkspace({
   async function rerunTurn(turn: LabTurn) {
     if (isStreaming) return;
     const feedback = composerText.trim();
-    await runWithLabPreflight(async () => {
-      setComposerText("");
-      await runTurn({
-        turnStage: turn.stage,
-        mode: turn.mode,
-        userInstruction: feedback || `Rerun ${turn.agentTitle} from the latest saved output and current context.`,
-        draftOverride:
-          turn.mode === "predef_lab_dialogue_pass" || turn.mode === "predef_lab_visual_pass"
-            ? turn.sourceDraft
-            : undefined,
-        sourceTurnId: turn.sourceTurnId,
+    await runWithCanonChangeConfirmation(feedback, async (canonOverrideConfirmed) => {
+      await runWithLabPreflight(async () => {
+        setComposerText("");
+        setCanonOverrideRequested(false);
+        await runTurn({
+          turnStage: turn.stage,
+          mode: turn.mode,
+          userInstruction: feedback || `Rerun ${turn.agentTitle} from the latest saved output and current context.`,
+          draftOverride:
+            turn.mode === "predef_lab_dialogue_pass" || turn.mode === "predef_lab_visual_pass"
+              ? turn.sourceDraft
+              : undefined,
+          sourceTurnId: turn.sourceTurnId,
+          canonOverrideConfirmed,
+        });
       });
     });
   }
@@ -1243,6 +1438,7 @@ export default function PredefinedLabStageWorkspace({
           setTurns([]);
           setFinalized({});
           setComposerText("");
+          setCanonOverrideRequested(false);
           setEditingTurnId(null);
           setEditingText("");
           setCopyTarget(null);
@@ -1250,6 +1446,7 @@ export default function PredefinedLabStageWorkspace({
           setAutoPipelineStep("idle");
           setAutoPipelineStartedAt(null);
           labRunIdRef.current = newLabRunId();
+          writerInstructionHistoryRef.current = [];
         },
       });
       return;
@@ -1258,6 +1455,7 @@ export default function PredefinedLabStageWorkspace({
     setTurns([]);
     setFinalized({});
     setComposerText("");
+    setCanonOverrideRequested(false);
     setEditingTurnId(null);
     setEditingText("");
     setCopyTarget(null);
@@ -1265,6 +1463,7 @@ export default function PredefinedLabStageWorkspace({
     setAutoPipelineStep("idle");
     setAutoPipelineStartedAt(null);
     labRunIdRef.current = newLabRunId();
+    writerInstructionHistoryRef.current = [];
   }
 
   function nextRun() {
@@ -1282,6 +1481,7 @@ export default function PredefinedLabStageWorkspace({
         setTurns([]);
         setFinalized({});
         setComposerText("");
+        setCanonOverrideRequested(false);
         setEditingTurnId(null);
         setEditingText("");
         setCopyTarget(null);
@@ -1289,6 +1489,7 @@ export default function PredefinedLabStageWorkspace({
         setAutoPipelineStep("idle");
         setAutoPipelineStartedAt(null);
         labRunIdRef.current = newLabRunId();
+        writerInstructionHistoryRef.current = [];
       },
     });
   }
@@ -1846,6 +2047,19 @@ export default function PredefinedLabStageWorkspace({
             />
           </label>
 
+          {(latestBeat || latestDialogue || latestDraft) && (
+            <label className="mt-2 flex items-start gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={canonOverrideRequested}
+                onChange={(event) => setCanonOverrideRequested(event.target.checked)}
+                disabled={isStreaming}
+                className="mt-0.5 h-4 w-4 rounded border-border text-amber-600 focus:ring-amber-500"
+              />
+              <span>This note changes the plot or something established in previous episodes.</span>
+            </label>
+          )}
+
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">
               {stage === "beats" ? (
@@ -1944,7 +2158,7 @@ export default function PredefinedLabStageWorkspace({
               type="button"
               onClick={() => {
                 if (confirmDialog.onCancel) {
-                  confirmDialog.onCancel();
+                  void confirmDialog.onCancel();
                   return;
                 }
                 setConfirmDialog(null);
@@ -1987,7 +2201,19 @@ export default function PredefinedLabStageWorkspace({
                 : selectedPlot ? cleanHeading(selectedPlot.title) : "Select a target plot and previous episodes"}
             </p>
           </div>
-          <div className="flex shrink-0 rounded-md border border-border bg-muted p-1 text-xs" aria-label="Predefined Lab mode">
+          <div className="flex shrink-0 items-center gap-2">
+            {workspaceMode === "single" && (
+              <button
+                type="button"
+                onClick={downloadTrainingJson}
+                disabled={!selectedPlot || !turns.some((turn) => turn.status === "complete" && turn.output.trim())}
+                title="Download the source, writer feedback, intermediate steps, and latest draft as training JSON"
+                className="min-h-9 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Download JSON
+              </button>
+            )}
+            <div className="flex rounded-md border border-border bg-muted p-1 text-xs" aria-label="Predefined Lab mode">
             <button
               type="button"
               disabled={bulkRunActive}
@@ -2005,6 +2231,7 @@ export default function PredefinedLabStageWorkspace({
             >
               Bulk generate
             </button>
+            </div>
           </div>
         </div>
         {workspaceMode === "single" && (
