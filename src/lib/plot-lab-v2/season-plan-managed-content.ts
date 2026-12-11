@@ -132,3 +132,54 @@ export function stripAllManagedSections(content: string | null): string {
   }
   return JSON.stringify({ ...document, type: "doc", content: result });
 }
+
+/**
+ * Removes Plot Lab's invisible ownership markers while retaining the visible
+ * episode headings and bodies. This is the canonical-reader counterpart to
+ * stripAllManagedSections(), which intentionally removes managed output.
+ */
+export function unwrapAllManagedSections(content: string | null): string {
+  const document = parseDocument(content);
+  const result = (document.content ?? []).flatMap((node) => {
+    const text = nodeText(node);
+    if (text.startsWith(START_PREFIX) || text.startsWith(END_PREFIX)) return [];
+    if (!isPlotLabManagedUid(node.attrs?.anwSectionUid)) return [node];
+    const attrs = { ...(node.attrs ?? {}) };
+    delete attrs.anwSectionUid;
+    return [{ ...node, attrs: Object.keys(attrs).length ? attrs : undefined }];
+  });
+  return JSON.stringify({ ...document, type: "doc", content: result });
+}
+
+function episodeNumber(node: TiptapNode): number | null {
+  const text = nodeText(node).trim();
+  const match = node.type === "heading"
+    ? text.match(/^episode\s*(\d+)\b/i)
+    : node.type === "paragraph"
+      ? text.match(/^episode\s*(\d+)(?:\s*[:\-—]\s*.+)?$/i)
+      : null;
+  return match ? Number(match[1]) : null;
+}
+
+/** Keeps the existing preamble and exactly one non-empty Episode 1 section. */
+export function retainEpisodeOne(content: string | null): string {
+  const document = parseDocument(unwrapAllManagedSections(content));
+  const nodes = document.content ?? [];
+  const episodeOneIndexes = nodes
+    .map((node, index) => ({ index, number: episodeNumber(node) }))
+    .filter((entry) => entry.number === 1)
+    .map((entry) => entry.index);
+  if (episodeOneIndexes.length !== 1) {
+    throw new Error(episodeOneIndexes.length === 0
+      ? "Microdrama Plots must contain Episode 1 before restarting from scratch."
+      : "Microdrama Plots contains more than one Episode 1. Remove the duplicate before restarting from scratch.");
+  }
+
+  const start = episodeOneIndexes[0];
+  const relativeEnd = nodes.slice(start + 1).findIndex((node) => episodeNumber(node) !== null);
+  const end = relativeEnd < 0 ? nodes.length : start + 1 + relativeEnd;
+  const body = nodes.slice(start + 1, end).map(nodeText).join(" ").trim();
+  if (!body) throw new Error("Episode 1 is empty. Add its plot before restarting from scratch.");
+
+  return JSON.stringify({ ...document, type: "doc", content: [...nodes.slice(0, start), ...nodes.slice(start, end)] });
+}

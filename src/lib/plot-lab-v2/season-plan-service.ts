@@ -34,7 +34,7 @@ import {
   type SeasonWriterDirective,
 } from "@/lib/plot-lab-v2/season-plan-contracts";
 import { resolveSeasonPlanGemini } from "@/lib/plot-lab-v2/season-plan-ai";
-import { compileSeasonPlanSource } from "@/lib/plot-lab-v2/season-plan-source";
+import { compileSeasonPlanSource, type SeasonPlanSourcePacket } from "@/lib/plot-lab-v2/season-plan-source";
 import { DrizzlePlotLabRepository } from "@/lib/plot-lab-v2/repository";
 import { startSeasonPlanJob } from "@/lib/plot-lab-v2/season-plan-runner";
 import { isPlotLabActionId } from "@/lib/plot-lab-v2/action-idempotency";
@@ -506,6 +506,51 @@ function approveOpeningBrief(draft: PlotLabSeasonPlanDraft, source: Awaited<Retu
   return { ...brief, contentHash: createHash("sha256").update(JSON.stringify(brief), "utf8").digest("hex") };
 }
 
+function assertUsableCanonicalSource(source: SeasonPlanSourcePacket): void {
+  if (source.canonicalPlotIssues.length) {
+    throw new SeasonPlanServiceError("INVALID_ACTION", source.canonicalPlotIssues.join(" "));
+  }
+}
+
+function assertSourceStillMatches(expected: SeasonPlanSourcePacket, current: SeasonPlanSourcePacket): void {
+  if (
+    expected.receipt.sourceHash !== current.receipt.sourceHash ||
+    expected.receipt.canonicalPlotsHash !== current.receipt.canonicalPlotsHash
+  ) {
+    throw new SeasonPlanServiceError("SOURCE_CONFLICT", "The Writer source changed after confirmation. Review the latest saved canon and try again.", 409);
+  }
+}
+
+function adoptCurrentCanon(draft: PlotLabSeasonPlanDraft, source: SeasonPlanSourcePacket, now: Date): PlotLabSeasonPlanDraft {
+  assertUsableCanonicalSource(source);
+  const canonicalByNumber = new Map(source.canonicalEpisodes.map((episode) => [episode.number, episode]));
+  const changedReceipt = draft.sourceReceipt?.canonicalPlotsHash !== source.receipt.canonicalPlotsHash;
+  const episodes = draft.episodes.map((episode) => {
+    const canonical = canonicalByNumber.get(episode.number);
+    if (!canonical) return episode;
+    const lines = canonical.text.split("\n");
+    const heading = lines.shift()?.trim() ?? canonical.label;
+    const plot = lines.join("\n").trim();
+    const title = heading.replace(new RegExp(`^episode\\s*${episode.number}\\s*(?::|[-—])?\\s*`, "i"), "").trim() || undefined;
+    const contentChanged = episode.plot.trim() !== plot || (episode.title ?? "") !== (title ?? "");
+    return { ...episode, title, plot, writerEdited: true, artifactVersion: contentChanged ? episode.artifactVersion + 1 : episode.artifactVersion };
+  });
+  const episodeReviews = { ...draft.episodeReviews };
+  for (const episode of episodes) {
+    if (!canonicalByNumber.has(episode.number)) continue;
+    episodeReviews[String(episode.number)] = { status: "source_locked", artifactVersion: episode.artifactVersion, updatedAt: now.toISOString() };
+  }
+  return {
+    ...draft,
+    episodes,
+    episodeReviews,
+    sourceReceipt: source.receipt,
+    sourceBaseline: source,
+    openingBrief: changedReceipt ? undefined : draft.openingBrief,
+    updatedAt: now.toISOString(),
+  };
+}
+
 function buildDecisionImpact(draft: PlotLabSeasonPlanDraft, phase: SeasonPlanPhase, instruction: string, now: Date) {
   const earliestAffectedStep = seasonStepForPhase(phase);
   const checkpoint = checkpointForStep(draft, earliestAffectedStep);
@@ -783,6 +828,7 @@ export async function executeSeasonPlanAction(input: {
   if (
     mode &&
     envelope.action.kind !== "begin_season_plan" &&
+    envelope.action.kind !== "generate_remaining_episodes" &&
     draft.sourceReceipt?.sourceHash &&
     draft.sourceReceipt.sourceHash !== currentSource.receipt.sourceHash
   ) {
@@ -828,10 +874,10 @@ export async function executeSeasonPlanAction(input: {
     const checkpointId = envelope.action.kind === "restart_season_from_checkpoint" ? envelope.action.checkpointId : impact!.checkpointId;
     const checkpoint = draft.checkpoints.find((item) => item.id === checkpointId);
     if (!checkpoint) throw new SeasonPlanServiceError("INVALID_ACTION", "That checkpoint is no longer available.");
-    if (checkpoint.sourceHash && checkpoint.sourceHash !== currentSource.receipt.sourceHash) throw new SeasonPlanServiceError("SOURCE_CONFLICT", "The source story changed after this checkpoint. Start from scratch or review the new source first.", 409);
+    assertUsableCanonicalSource(currentSource);
     startAt = checkpoint.step;
     const branchMode = stepJobMode(checkpoint.step, checkpoint.mode);
-    let replacementDraft = restoreCheckpoint(draft, checkpoint, now, impact?.instruction, impact?.sourcePhase);
+    let replacementDraft = adoptCurrentCanon(restoreCheckpoint(draft, checkpoint, now, impact?.instruction, impact?.sourcePhase), currentSource, now);
     if (impact) {
       const affected = new Set(impact.conflictingDecisionIds);
       const retainedDecisions = replacementDraft.lockedDecisions.filter((item) => !affected.has(item.id));
@@ -846,6 +892,7 @@ export async function executeSeasonPlanAction(input: {
     const branchStatus: PlotLabSeasonPlanDraft["status"] = checkpoint.step === "story_spine" ? "generating_spine" : checkpoint.step === "story_beats" ? "generating_ideas" : "generating_arcs";
     replacementDraft = { ...replacementDraft, status: branchStatus, activeJobId: branchJobId, updatedAt: now.toISOString() };
     database.transaction((tx) => {
+      assertSourceStillMatches(currentSource, compileSeasonPlanSource(tx as unknown as Database, input.documentId));
       const row = tx.select().from(plotLabSessions).where(and(eq(plotLabSessions.id, session.sessionId), eq(plotLabSessions.revision, envelope.expectedRevision), eq(plotLabSessions.status, "active"))).get();
       if (!row) throw new SeasonPlanServiceError("SESSION_STALE", "The story route changed before it could restart.", 409);
       const archived = tx.update(plotLabSessions).set({ status: "archived", archivedAt: now, revision: row.revision + 1, updatedAt: now }).where(and(eq(plotLabSessions.id, row.id), eq(plotLabSessions.revision, row.revision))).run();
@@ -858,7 +905,7 @@ export async function executeSeasonPlanAction(input: {
         seasonRouteForkVersionId: checkpoint.id, seasonRouteMasteredAt: null, seasonRouteMasteredBy: null,
         createdAt: now, updatedAt: now, archivedAt: null,
       }).run();
-      tx.insert(aiJobs).values({ id: branchJobId, documentId: input.documentId, promptKind: "plot_lab_season_plan", status: "pending", modelId: model.modelId, thinking: true, createdBy: input.userId, plotLabSessionId: replacementSessionId, concurrencyKey: `plot-lab-season:${replacementSessionId}`, sessionRevision: 0, inputSnapshotJson: JSON.stringify({ mode: branchMode, startAt: checkpoint.step, source, draft: replacementDraft, actionId: envelope.actionId, instruction: impact?.instruction }), currentStage: checkpoint.step === "story_spine" ? "season_mapping" : checkpoint.step === "story_beats" ? "season_ideation" : "season_arc_planning", createdAt: now }).run();
+      tx.insert(aiJobs).values({ id: branchJobId, documentId: input.documentId, promptKind: "plot_lab_season_plan", status: "pending", modelId: model.modelId, thinking: true, createdBy: input.userId, plotLabSessionId: replacementSessionId, concurrencyKey: `plot-lab-season:${replacementSessionId}`, sessionRevision: 0, inputSnapshotJson: JSON.stringify({ mode: branchMode, startAt: checkpoint.step, source, draft: replacementDraft, actionId: envelope.actionId, instruction: impact?.instruction, refreshCanon: checkpoint.step !== "story_spine" }), currentStage: checkpoint.step === "story_spine" ? "season_mapping" : checkpoint.step === "story_beats" ? "season_ideation" : "season_arc_planning", createdAt: now }).run();
       tx.insert(plotLabActions).values({ id: envelope.actionId, actionId: envelope.actionId, documentId: input.documentId, sessionId: row.id, createdBy: input.userId, requestHash: hash, actionKind: envelope.action.kind, baseRevision: envelope.expectedRevision, status: "queued", requestJson: JSON.stringify(envelope), responseJson: JSON.stringify({ replacementSessionId }), jobId: branchJobId, createdAt: now, completedAt: null }).run();
     });
     startSeasonPlanJob(branchJobId);
@@ -1155,15 +1202,19 @@ export async function executeSeasonPlanAction(input: {
   } else if (envelope.action.kind === "generate_remaining_episodes") {
     const firstBatch = episodeBatchOrThrow(draft, "first");
     if (firstBatch.status !== "published") throw new SeasonPlanServiceError("INVALID_ACTION", "Finalize and save Episodes 2–8 to Microdrama Plots before generating the remaining episodes.");
+    assertUsableCanonicalSource(currentSource);
+    draft = adoptCurrentCanon(draft, currentSource, now);
     const remaining = episodeBatchOrThrow(draft, "remaining");
     if (["generating", "review", "approved", "published"].includes(remaining.status)) throw new SeasonPlanServiceError("INVALID_ACTION", "The remaining episode batch has already been started.");
     const latestLockedEpisode = currentSource.latestPlottedEpisode ?? 0;
-    targetEpisodeNumbers = episodeNumbersForBatch(remaining).filter((number) => number > latestLockedEpisode && !draft.episodes.some((episode) => episode.number === number));
+    targetEpisodeNumbers = episodeNumbersForBatch(remaining).filter((number) => number > latestLockedEpisode);
     jobBatchId = "remaining";
     if (!targetEpisodeNumbers.length) {
       draft = { ...draft, episodeBatches: draft.episodeBatches.map((candidate) => candidate.id === "remaining" ? { ...candidate, status: "approved" as const, approvedAt: now.toISOString() } : candidate), updatedAt: now.toISOString() };
       mode = null;
     } else {
+      mode = "arcs";
+      startAt = "episode_plan";
       draft = { ...draft, episodeBatches: draft.episodeBatches.map((candidate) => candidate.id === "remaining" ? { ...candidate, status: "generating" as const } : candidate), updatedAt: now.toISOString() };
     }
   } else if (envelope.action.kind === "edit_episode_plot") {
@@ -1284,6 +1335,9 @@ export async function executeSeasonPlanAction(input: {
   }
 
   database.transaction((tx) => {
+    if (envelope.action.kind === "generate_remaining_episodes") {
+      assertSourceStillMatches(currentSource, compileSeasonPlanSource(tx as unknown as Database, input.documentId));
+    }
     const row = tx.select().from(plotLabSessions).where(and(eq(plotLabSessions.id, session.sessionId), eq(plotLabSessions.revision, envelope.expectedRevision))).get();
     if (!row) throw new SeasonPlanServiceError("SESSION_STALE", "The story plan changed in another window.", 409);
     if (saveCandidate || publishBatchId || promoteMaster) {
@@ -1370,7 +1424,7 @@ export async function executeSeasonPlanAction(input: {
       }
     }
     if (jobId && mode) {
-      tx.insert(aiJobs).values({ id: jobId, documentId: input.documentId, promptKind: "plot_lab_season_plan", status: "pending", modelId, thinking: true, createdBy: input.userId, plotLabSessionId: session.sessionId, concurrencyKey: `plot-lab-season:${session.sessionId}`, sessionRevision: envelope.expectedRevision + 1, inputSnapshotJson: JSON.stringify({ mode, startAt, source, draft, actionId: envelope.actionId, instruction: "instruction" in envelope.action ? envelope.action.instruction : handledRegenerationConfirmation ? draft.writerDirectives.at(-1)?.instruction : undefined, voiceTakeId: envelope.action.kind === "submit_phase_feedback" ? envelope.action.voiceTakeId : undefined, targetIdeaId: envelope.action.kind === "request_idea_variant" ? envelope.action.ideaId : undefined, targetEpisodeNumbers, batchId: jobBatchId, target: "target" in envelope.action ? envelope.action.target : undefined }), currentStage: mode === "arcs" ? "season_arc_planning" : mode === "episodes" || mode === "revision" ? "season_episode_writing" : mode === "ideas" || mode === "additional_page" || mode === "variant" ? "season_ideation" : "season_mapping", createdAt: now }).run();
+      tx.insert(aiJobs).values({ id: jobId, documentId: input.documentId, promptKind: "plot_lab_season_plan", status: "pending", modelId, thinking: true, createdBy: input.userId, plotLabSessionId: session.sessionId, concurrencyKey: `plot-lab-season:${session.sessionId}`, sessionRevision: envelope.expectedRevision + 1, inputSnapshotJson: JSON.stringify({ mode, startAt, source, draft, actionId: envelope.actionId, instruction: "instruction" in envelope.action ? envelope.action.instruction : handledRegenerationConfirmation ? draft.writerDirectives.at(-1)?.instruction : undefined, voiceTakeId: envelope.action.kind === "submit_phase_feedback" ? envelope.action.voiceTakeId : undefined, targetIdeaId: envelope.action.kind === "request_idea_variant" ? envelope.action.ideaId : undefined, targetEpisodeNumbers, batchId: jobBatchId, target: "target" in envelope.action ? envelope.action.target : undefined, refreshCanon: envelope.action.kind === "generate_remaining_episodes" }), currentStage: mode === "arcs" ? "season_arc_planning" : mode === "episodes" || mode === "revision" ? "season_episode_writing" : mode === "ideas" || mode === "additional_page" || mode === "variant" ? "season_ideation" : "season_mapping", createdAt: now }).run();
     }
     tx.insert(plotLabActions).values({ id: envelope.actionId, actionId: envelope.actionId, documentId: input.documentId, sessionId: session.sessionId, createdBy: input.userId, requestHash: hash, actionKind: envelope.action.kind, baseRevision: envelope.expectedRevision, status: jobId ? "queued" : "completed", requestJson: JSON.stringify(envelope), responseJson: jobId ? null : JSON.stringify({ seasonPlan: true }), jobId: jobId ?? null, createdAt: now, completedAt: jobId ? null : now }).run();
     const messageText = envelope.action.kind === "season_chat" ? envelope.action.text : envelope.action.kind === "request_idea_page" || envelope.action.kind === "request_idea_variant" || envelope.action.kind === "preview_spine_revision" || envelope.action.kind === "build_story_arcs" || envelope.action.kind === "preview_season_revision" || envelope.action.kind === "submit_phase_feedback" || envelope.action.kind === "regenerate_discarded_episodes" ? envelope.action.instruction : envelope.action.kind === "rate_story_idea" || envelope.action.kind === "rate_season_artifact" || envelope.action.kind === "rate_season_session" ? envelope.action.note : undefined;

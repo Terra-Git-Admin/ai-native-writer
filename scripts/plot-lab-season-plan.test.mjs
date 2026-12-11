@@ -53,6 +53,7 @@ const [
   contentLineage,
   writerExport,
   repository,
+  sourceRoute,
 ] = await Promise.all([
   read("../src/lib/plot-lab-v2/season-plan-ai.ts"),
   read("../src/lib/plot-lab-v2/season-plan-contracts.ts"),
@@ -74,6 +75,7 @@ const [
   read("../src/lib/lineage/content-lineage.ts"),
   read("../src/lib/export/writer-export.ts"),
   read("../src/lib/plot-lab-v2/repository.ts"),
+  read("../src/app/api/documents/[id]/plot-lab/source/route.ts"),
 ]);
 
 const draft = createEmptySeasonPlanDraft("guided", "2026-11-30T00:00:00.000Z");
@@ -89,7 +91,7 @@ const mixedEpisodeFormatting = JSON.stringify({
 assert.deepEqual(extractEpisodeSections(mixedEpisodeFormatting).map((section) => section.number), [1, 10]);
 assert.equal(draft.mode, "guided");
 assert.equal(draft.status, "idle");
-assert.equal(draft.schemaVersion, 8);
+assert.equal(draft.schemaVersion, 9);
 assert.equal(draft.activePhase, "story_spine");
 assert.deepEqual(draft.phaseVersions, []);
 assert.deepEqual(draft.checkpoints, []);
@@ -114,7 +116,7 @@ const hydratedV3 = hydrateSeasonPlanDraft({
   ideas: [v3Idea],
   ideaPages: [{ id: "v3-page", title: "Saved beats", lens: "roles", ideas: [v3Idea], generatedAt: draft.updatedAt }],
 });
-assert.equal(hydratedV3.schemaVersion, 8);
+assert.equal(hydratedV3.schemaVersion, 9);
 assert.equal(hydratedV3.migratedFromSchemaVersion, 3);
 assert.deepEqual(hydratedV3.characterThreads, []);
 assert.deepEqual(hydratedV3.writerDirectives, []);
@@ -164,7 +166,7 @@ assert.match(storyBeatSelectionMessage(4), /Maximum/);
 assert.match(formatWriterDirectives([{ id: "one", instruction: "Make Episode 8 expose the betrayal.", sourcePhase: "story_beats", targetEpisode: 8, scope: "target", persistsDownstream: true, createdAt: draft.updatedAt }]), /story_beats -> Episode 8, carry downstream/);
 assert.match(formatWriterDirectives([{ id: "many", instruction: "Change Episodes 4 and 5.", sourcePhase: "episode_plan", targetEpisodes: [4, 5], targetTransitions: [{ fromEpisode: 4, toEpisode: 5 }], directiveKind: "transition", scope: "target", persistsDownstream: false, createdAt: draft.updatedAt }]), /Episodes 4, 5; transitions 4->5; transition/);
 const hydratedV4 = hydrateSeasonPlanDraft({ ...draft, schemaVersion: 4, episodes: [{ number: 5, arcId: "arc", plot: "Plot", ideaIds: [], incomingCause: "Cause", characterChoice: "Choice", changedState: "State", outgoingPressure: "Pressure", artifactVersion: 1 }] });
-assert.equal(hydratedV4.schemaVersion, 8);
+assert.equal(hydratedV4.schemaVersion, 9);
 assert.equal(hydratedV4.episodes[0].openingResponse, "Cause");
 assert.equal(hydratedV4.episodes[0].outgoingHandoffType, "consequence");
 assert.equal(hydratedV4.episodes[0].episodeFunction, "State");
@@ -238,6 +240,7 @@ assert.match(ai, /nonBindingProvisionalSpine: input\.spine/);
 assert.doesNotMatch(ai, /const touched = new Set\(Object\.values\(spineJourney\)/);
 assert.doesNotMatch(ai, /SEASON_IDEA_PORTFOLIO_PROMPT,[\s\S]{0,500}source: formatSeasonPlanSource/);
 assert.match(ai, /latestAcceptedEpisode: input\.source\.latestAcceptedEpisode/);
+assert.match(ai, /latestAcceptedEpisodes: input\.source\.latestAcceptedEpisodes/);
 assert.match(ai, /approvedOpeningBrief: input\.openingBrief/);
 assert.match(ai, /plot: \{ type: "string", maxLength: 900 \}/);
 assert.match(ai, /behavioralRules/);
@@ -465,17 +468,17 @@ assert.match(plotLabWorkspace, /Generated proposal/);
 assert.match(plotLabWorkspace, /Available checkpoints/);
 assert.match(plotLabWorkspace, /restart_season_from_checkpoint/);
 assert.match(plotLabWorkspace, /Restart from scratch/);
-assert.match(plotLabWorkspace, /Writer-owned episodes stay in Microdrama Plots/);
+assert.match(plotLabWorkspace, /Episodes 2 onward will be removed/);
 assert.match(repository, /tx\.insert\(documentVersions\)/);
 assert.match(repository, /eq\(tabs\.type, "microdrama_plots"\)/);
-assert.match(repository, /stripAllManagedSections\(microdramaPlots\.content\)/);
+assert.match(repository, /retainEpisodeOne\(microdramaPlots\.content\)/);
 assert.doesNotMatch(repository, /JSON\.stringify\(\{ type: "doc", content: \[\] \}\)/);
 assert.match(plotLabWorkspace, /lastActionErrorCode/);
 assert.match(plotLabWorkspace, /SOURCE_CONFLICT/);
 assert.match(plotLabWorkspace, /Choose Restart from scratch to use the latest document content/);
 
 assert.doesNotMatch(prompts, /must fully close the romance, main plot, and every selected story thread/i);
-assert.match(prompts, /v5\.10/);
+assert.match(prompts, /v5\.11/);
 assert.match(prompts, /title of no more than six words and one concrete causal promise of no more than 18 words/i);
 assert.match(ai, /promise: \{ type: "string" as const, maxLength: 140 \}/);
 assert.match(prompts, /Episode 1 establishes the starting state[\s\S]*not a list of ingredients/i);
@@ -519,7 +522,7 @@ assert.match(prompts, /Use one dramaticMovement by default/i);
 assert.match(prompts, /no more than 100 words, with no minimum/i);
 assert.match(prompts, /headline event normally begins in the target episode/i);
 assert.match(prompts, /may not begin the same physical attack/i);
-assert.match(prompts, /latestAcceptedEpisode as the binding handoff/i);
+assert.match(prompts, /latestAcceptedEpisodes as the authoritative immutable canonical tail/i);
 assert.match(prompts, /Obey compactCanon\.behavioralRules/i);
 assert.match(prompts, /Do not recycle a distinctive Episode 1 prop/i);
 assert.match(prompts, /Treat a source prop as scene-local by default/i);
@@ -557,11 +560,21 @@ assert.match(managedContent, /LEVI_ROUTE:/);
 assert.match(managedContent, /LEVI_ROUTE_END:/);
 assert.match(managedContent, /anwSectionUid/);
 assert.match(managedContent, /stripAllManagedSections/);
+assert.match(managedContent, /unwrapAllManagedSections/);
+assert.match(managedContent, /retainEpisodeOne/);
 assert.doesNotMatch(service, /Levi master Episode/);
 assert.match(workspace, /draft\?\.sourceReceipt\?\.latestScriptedEpisode/);
 assert.match(workspace, /openingBatchFinalized && remainingEpisodeBatch/);
+assert.match(workspace, /onFlushPendingSave/);
+assert.match(workspace, /\/plot-lab\/source/);
+assert.match(workspace, /All planned episodes already exist in Microdrama Plots/);
+assert.match(sourceRoute, /compileSeasonPlanSource/);
+assert.match(sourceRoute, /canonicalBoundary/);
 assert.match(await read("../src/lib/plot-lab-v2/season-plan-source.ts"), /acceptedPlots:\s*trimContext\(canonicalPlots\.text/);
 assert.match(await read("../src/lib/plot-lab-v2/season-plan-source.ts"), /latestAcceptedEpisode:\s*canonicalPlots\.latestEpisode/);
+assert.match(await read("../src/lib/plot-lab-v2/season-plan-source.ts"), /latestAcceptedEpisodes:\s*canonicalPlots\.tail/);
+assert.match(service, /season_canon_refresh|refreshCanon/);
+assert.match(service, /adoptCurrentCanon/);
 assert.match(voiceRecorder, /MediaRecorder/);
 assert.match(voiceRecorder, /plot_lab_feedback/);
 assert.match(

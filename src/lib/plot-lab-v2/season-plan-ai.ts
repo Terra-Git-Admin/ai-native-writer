@@ -663,6 +663,7 @@ export async function writeSeasonArcEpisodes(input: {
     writerDirectiveLedger: input.writerDirectives ?? [],
     immutableHistoryEnding: input.source.latestPlottedEpisode ?? 1,
     latestAcceptedEpisode: input.source.latestAcceptedEpisode,
+    latestAcceptedEpisodes: input.source.latestAcceptedEpisodes,
     approvedOpeningBrief: input.openingBrief,
     existingEpisodePlan: input.existingEpisodes ?? [],
     selectedBeatTrajectories: input.threadPlan ?? [],

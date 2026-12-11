@@ -39,6 +39,7 @@ import SeasonPlanWorkspace from "@/components/labs/SeasonPlanWorkspace";
 
 interface PlotLabV2WorkspaceProps {
   documentId: string;
+  onFlushPendingSave?: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -176,7 +177,7 @@ function validateReferences(drafts: ReferenceDraft[]): ReferenceDraft[] {
   });
 }
 
-export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2WorkspaceProps) {
+export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onClose }: PlotLabV2WorkspaceProps) {
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const widthRef = useRef(DEFAULT_WIDTH);
   const [thread, setThread] = useState<ThreadResponse>({ session: null, messages: [] });
@@ -701,6 +702,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
           mutating={mutating}
           error={error}
           readOnly={Boolean(archivedThread) || visibleThread.session?.seasonRoute?.disposition === "master"}
+          onFlushPendingSave={onFlushPendingSave}
           sendAction={sendAction}
         />
       ) : !visibleThread.session?.seed ? (
@@ -1181,13 +1183,13 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
               {thread.session
                 ? restartCheckpointId === "scratch"
-                  ? "The current route stays available as read-only history. Restarting removes Plot Lab-generated sections while preserving writer-owned episodes, including Episode 1."
-                  : "The current route stays available as read-only history. A checkpoint restart keeps earlier approved work and regenerates the selected step and everything after it. Document tabs are not changed."
+                  ? "Restart from scratch removes Episodes 2 onward from Microdrama Plots. Episode 1 remains, and the full current tab is saved as a recoverable version first."
+                  : "The current route stays available as read-only history. Current Microdrama Plots remain unchanged and become locked canon; the selected step and everything after it are rebuilt."
                 : "This clears the current seed, references, and any unsent feedback so you can begin again with a clean Levi workspace."}
             </p>
             {thread.session && restartCheckpointId === "scratch" ? (
               <div className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm leading-6 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
-                <span className="font-semibold">Plot Lab output will be removed.</span> Writer-owned episodes stay in Microdrama Plots, and a version snapshot is saved first for recovery.
+                <span className="font-semibold">Episodes 2 onward will be removed.</span> Episode 1 remains and a full version snapshot is saved first for recovery.{thread.session.activeJobId ? " The active generation job will be cancelled; provider cost may already have been incurred." : ""}
               </div>
             ) : null}
             {error ? (
@@ -1213,7 +1215,7 @@ export default function PlotLabV2Workspace({ documentId, onClose }: PlotLabV2Wor
                     setError(null);
                     setLastActionErrorCode(null);
                   }} className="mt-1 h-4 w-4" />
-                  <span><span className="block text-sm font-semibold">Restart from scratch</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">Clear scope, guidance, interviews, generated work, and Microdrama Plots.</span></span>
+                  <span><span className="block text-sm font-semibold">Restart from scratch</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">Archive this route, save a recovery version, remove Episodes 2 onward, and keep Episode 1.</span></span>
                 </label>
               </fieldset>
             ) : null}

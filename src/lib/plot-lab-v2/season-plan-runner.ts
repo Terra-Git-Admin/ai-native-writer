@@ -1,10 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { aiJobs, contentLineages, contentTextSnapshots, plotLabActions, plotLabMessages, plotLabSessions } from "@/lib/db/schema";
 import { captureTextSnapshot } from "@/lib/lineage/content-lineage";
 import type { PlotLabGenerationStage } from "@/lib/plot-lab-v2/contracts";
-import { assertNoSupersededEntityLeak, episodeBatchById, episodeBatchForNumber, episodeNumbersForBatch, formatWriterDirectives, hydrateSeasonPlanDraft, lockSeasonPhaseDecisions, syncSeasonEpisodeWorkflow, upsertSeasonCheckpoint, type PlotLabSeasonPlanDraft, type SeasonArc, type SeasonEpisodeBatchId, type SeasonEpisodeGenerationIssue, type SeasonEpisodePlot, type SeasonPhaseVersion, type SeasonPlanPhase, type SeasonPlanStep } from "@/lib/plot-lab-v2/season-plan-contracts";
+import { assertNoSupersededEntityLeak, episodeBatchById, episodeBatchForNumber, episodeNumbersForBatch, formatWriterDirectives, hydrateSeasonPlanDraft, lockSeasonPhaseDecisions, syncSeasonEpisodeWorkflow, upsertSeasonCheckpoint, type PlotLabSeasonPlanDraft, type SeasonArc, type SeasonEpisodeBatchId, type SeasonEpisodeGenerationIssue, type SeasonEpisodePlot, type SeasonOpeningBrief, type SeasonPhaseVersion, type SeasonPlanPhase, type SeasonPlanStep } from "@/lib/plot-lab-v2/season-plan-contracts";
 import {
   generateIdeaVariant, generateSeasonIdeaPortfolio, generateSeasonIdeas, mapSeasonStory, planSeasonArcs, previewSpineRevision,
   resolveSeasonPlanGemini, writeSeasonArcEpisodes,
@@ -14,10 +14,37 @@ import type { SeasonPlanSourcePacket } from "@/lib/plot-lab-v2/season-plan-sourc
 import { buildRecoveredArcPlan } from "@/lib/plot-lab-v2/season-plan-recovery";
 
 type JobMode = "spine" | "spine_revision" | "ideas" | "arcs" | "episodes" | "full" | "revision" | "additional_page" | "variant";
-interface JobInput { mode: JobMode; startAt?: SeasonPlanStep; source: SeasonPlanSourcePacket; draft: PlotLabSeasonPlanDraft; actionId: string; instruction?: string; voiceTakeId?: string; targetIdeaId?: string; targetEpisodeNumbers?: number[]; batchId?: SeasonEpisodeBatchId; target?: { artifactType: string; artifactId: string; artifactVersion: number } }
+interface JobInput { mode: JobMode; startAt?: SeasonPlanStep; source: SeasonPlanSourcePacket; draft: PlotLabSeasonPlanDraft; actionId: string; instruction?: string; voiceTakeId?: string; targetIdeaId?: string; targetEpisodeNumbers?: number[]; batchId?: SeasonEpisodeBatchId; refreshCanon?: boolean; target?: { artifactType: string; artifactId: string; artifactVersion: number } }
 interface TraceAttempt { stage: string; attempt: number; status: "completed" | "failed"; startedAt: string; completedAt: string; durationMs: number; modelId: string; promptVersion: string; input: unknown; output?: unknown; error?: { code: string; message: string } }
 
 const running = new Set<string>();
+
+function compactBriefSentence(value: string, maxWords = 26): string {
+  const words = value.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  const sentence = words.slice(0, maxWords).join(" ").replace(/[,:;\-]+$/, "");
+  if (!sentence) return "The opening pressure forces a choice that changes the story.";
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
+function refreshedOpeningBrief(draft: PlotLabSeasonPlanDraft, source: SeasonPlanSourcePacket): SeasonOpeningBrief | undefined {
+  const boundary = source.latestPlottedEpisode ?? 1;
+  const openingMovement = draft.spine.find((movement) => movement.approximateStartEpisode <= boundary && movement.approximateEndEpisode >= boundary) ?? draft.spine[0];
+  if (!openingMovement) return undefined;
+  const brief = {
+    openingMovementId: openingMovement.id,
+    openingMovementVersion: openingMovement.artifactVersion,
+    centralMovement: compactBriefSentence(openingMovement.whatChanges || openingMovement.irreversibleTurn),
+    beatLines: draft.ideas.filter((idea) => idea.preference === "up").map((idea) => ({
+      ideaId: idea.id,
+      artifactVersion: idea.artifactVersion,
+      activationWindow: idea.activationWindow,
+      sentence: compactBriefSentence(idea.promise),
+    })),
+    latestAcceptedEpisode: source.latestAcceptedEpisode,
+    approvedAt: new Date().toISOString(),
+  };
+  return { ...brief, contentHash: createHash("sha256").update(JSON.stringify(brief), "utf8").digest("hex") };
+}
 
 function errorInfo(error: unknown): { code: string; message: string; publicMessage: string; retryable: boolean } {
   const message = error instanceof Error ? error.message : String(error);
@@ -351,6 +378,21 @@ async function run(jobId: string): Promise<void> {
     const startAt = input.startAt ?? "story_spine";
     const fullRunsSpine = input.mode === "full" && startAt === "story_spine";
     const fullRunsIdeas = input.mode === "full" && startAt !== "episode_plan";
+
+    if (input.refreshCanon) {
+      stage = "season_mapping";
+      setStage(jobId, stage, "generating_spine");
+      const mapped = await traced(jobId, "season_canon_refresh", model.modelId, { source: input.source, guidance: writerGuidance, preserveSpine: startAt !== "story_spine", preserveStoryBeats: startAt === "episode_plan" }, () => mapSeasonStory({ source: input.source, model, guidance: writerGuidance }));
+      draft = {
+        ...draft,
+        storyState: mapped.storyState,
+        sourceReceipt: input.source.receipt,
+        sourceBaseline: input.source,
+        openingBrief: startAt === "episode_plan" ? refreshedOpeningBrief(draft, input.source) : undefined,
+        warnings: [...new Set([...draft.warnings, ...mapped.warnings])],
+      };
+      checkpoint(jobId, draft);
+    }
 
     if (input.mode === "spine" || fullRunsSpine) {
       stage = "season_mapping"; setStage(jobId, stage, "generating_spine");

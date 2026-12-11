@@ -18,7 +18,16 @@ export const MAX_SELECTED_STORY_BEATS = 4;
 export type SeasonPlanStatus = "idle" | "generating_spine" | "spine_ready" | "generating_ideas" | "ideas_ready" | "generating_arcs" | "arcs_ready" | "generating_episodes" | "review" | "saving" | "saved" | "recoverable_error";
 
 export interface SeasonPlanSourceSection { key: string; label: string; hash: string; characters: number; sourceTabId?: string }
-export interface SeasonPlanSourceReceipt { capturedAt: string; sourceHash: string; latestPlottedEpisode?: number; latestScriptedEpisode?: number; sections: SeasonPlanSourceSection[] }
+export interface CanonicalEpisodeReceipt { episodeNumber: number; contentHash: string }
+export interface SeasonPlanSourceReceipt {
+  capturedAt: string;
+  sourceHash: string;
+  canonicalPlotsHash?: string;
+  canonicalEpisodes?: CanonicalEpisodeReceipt[];
+  latestPlottedEpisode?: number;
+  latestScriptedEpisode?: number;
+  sections: SeasonPlanSourceSection[];
+}
 export type SeasonCharacterAnchorOrigin = "source" | "invented";
 export type SeasonCharacterAnchorFunction = "pull_closer" | "push_apart" | "advance_plot";
 
@@ -260,7 +269,7 @@ export interface SeasonRouteProjection {
 }
 
 export interface PlotLabSeasonPlanDraft {
-  schemaVersion: 8; mode: SeasonPlanMode; status: SeasonPlanStatus; guidance: string; storyState?: SeasonStoryState;
+  schemaVersion: 9; mode: SeasonPlanMode; status: SeasonPlanStatus; guidance: string; storyState?: SeasonStoryState;
   spine: SeasonSpineMovement[]; ideaPages: SeasonIdeaPage[]; ideas: SeasonStoryIdea[]; arcs: SeasonArc[]; threadPlan: SeasonThreadPlan[]; characterThreads: SeasonCharacterThread[]; episodes: SeasonEpisodePlot[]; episodeGenerationIssues: SeasonEpisodeGenerationIssue[]; feedbackEvents: SeasonPlanFeedbackEvent[];
   writerDirectives: SeasonWriterDirective[]; monetizationPlan?: SeasonMonetizationPlan;
   openingBrief?: SeasonOpeningBrief;
@@ -284,7 +293,7 @@ export function storyBeatSelectionMessage(count: number): string {
 }
 
 export function createEmptySeasonPlanDraft(mode: SeasonPlanMode = "guided", now = new Date().toISOString()): PlotLabSeasonPlanDraft {
-  return { schemaVersion: 8, mode, status: "idle", guidance: "", writerDirectives: [], spine: [], ideaPages: [], ideas: [], arcs: [], threadPlan: [], characterThreads: [], episodes: [], episodeGenerationIssues: [], feedbackEvents: [], conflicts: [], warnings: [], activePhase: "story_spine", phaseVersions: [], checkpoints: [], lockedDecisions: [], episodeBatches: [], episodeReviews: {}, routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} }, version: 0, updatedAt: now };
+  return { schemaVersion: 9, mode, status: "idle", guidance: "", writerDirectives: [], spine: [], ideaPages: [], ideas: [], arcs: [], threadPlan: [], characterThreads: [], episodes: [], episodeGenerationIssues: [], feedbackEvents: [], conflicts: [], warnings: [], activePhase: "story_spine", phaseVersions: [], checkpoints: [], lockedDecisions: [], episodeBatches: [], episodeReviews: {}, routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} }, version: 0, updatedAt: now };
 }
 
 export function episodeNumbersForBatch(batch: SeasonEpisodeBatch): number[] {
@@ -339,7 +348,7 @@ export function syncSeasonEpisodeWorkflow(
       approvedAt: legacyApproved && complete ? now : undefined,
     };
   });
-  return { ...draft, schemaVersion: 8, episodeBatches, episodeReviews };
+  return { ...draft, schemaVersion: 9, episodeBatches, episodeReviews };
 }
 
 export function seasonStepForPhase(phase: SeasonPlanPhase): SeasonPlanStep {
@@ -441,7 +450,7 @@ function hydrateEpisodePlot(episode: SeasonEpisodePlot): SeasonEpisodePlot {
 /** Hydrates local v1 sessions without making the writer restart or lose selections. */
 export function hydrateSeasonPlanDraft(value: unknown, now = new Date().toISOString()): PlotLabSeasonPlanDraft {
   const raw = value && typeof value === "object" ? value as Record<string, unknown> : {};
-  if (raw.schemaVersion === 3 || raw.schemaVersion === 4 || raw.schemaVersion === 5 || raw.schemaVersion === 6 || raw.schemaVersion === 7 || raw.schemaVersion === 8) {
+  if (raw.schemaVersion === 3 || raw.schemaVersion === 4 || raw.schemaVersion === 5 || raw.schemaVersion === 6 || raw.schemaVersion === 7 || raw.schemaVersion === 8 || raw.schemaVersion === 9) {
     const draft = raw as unknown as PlotLabSeasonPlanDraft;
     const characterAnchors = draft.storyState?.characterAnchors ?? [];
     const ideas = (draft.ideas ?? []).map(hydrateStoryIdea);
@@ -449,8 +458,8 @@ export function hydrateSeasonPlanDraft(value: unknown, now = new Date().toISOStr
     const ideaPages = (draft.ideaPages ?? []).map((page) => ({ ...page, ideas: page.ideas.map((idea) => ideaById.get(idea.id) ?? hydrateStoryIdea(idea)) }));
     const hydrated: PlotLabSeasonPlanDraft = {
       ...draft,
-      schemaVersion: 8,
-      migratedFromSchemaVersion: raw.schemaVersion !== 8 ? Number(raw.schemaVersion) : draft.migratedFromSchemaVersion,
+      schemaVersion: 9,
+      migratedFromSchemaVersion: raw.schemaVersion !== 9 ? Number(raw.schemaVersion) : draft.migratedFromSchemaVersion,
       storyState: draft.storyState ? { ...draft.storyState, romanceLed: draft.storyState.romanceLed ?? false, primaryRomanceCharacters: draft.storyState.primaryRomanceCharacters ?? [], characterAnchors } : undefined,
       warnings: [...new Set(draft.warnings ?? [])], spine: draft.spine ?? [], ideaPages, ideas,
       threadPlan: draft.threadPlan ?? [], characterThreads: draft.characterThreads ?? [], episodeGenerationIssues: draft.episodeGenerationIssues ?? [],
@@ -473,7 +482,7 @@ export function hydrateSeasonPlanDraft(value: unknown, now = new Date().toISOStr
       })),
       feedbackEvents: draft.feedbackEvents ?? [], phaseVersions: draft.phaseVersions ?? [], checkpoints: draft.checkpoints ?? [], lockedDecisions: draft.lockedDecisions ?? [], episodeBatches: draft.episodeBatches ?? [], episodeReviews: draft.episodeReviews ?? {}, routeProjection: draft.routeProjection ?? { managedPlotSectionUids: [], managedPlotSectionHashes: {} },
     };
-    const legacyApproved = raw.schemaVersion !== 8 && hydrated.phaseVersions.some((version) => version.phase === "episode_plan" && version.status === "approved");
+    const legacyApproved = raw.schemaVersion !== 9 && hydrated.phaseVersions.some((version) => version.phase === "episode_plan" && version.status === "approved");
     return syncSeasonEpisodeWorkflow(hydrated, now, legacyApproved);
   }
   const legacyIdeas = Array.isArray(raw.ideas) ? raw.ideas as Array<Record<string, unknown>> : [];
@@ -494,7 +503,7 @@ export function hydrateSeasonPlanDraft(value: unknown, now = new Date().toISOStr
   }));
   const episodes = (Array.isArray(raw.episodes) ? raw.episodes as SeasonEpisodePlot[] : []).map((episode) => hydrateEpisodePlot({ ...episode, artifactVersion: episode.artifactVersion ?? 1 }));
   const mode: SeasonPlanMode = raw.mode === "direct" ? "direct" : "guided";
-  const hydrated = { ...createEmptySeasonPlanDraft(mode, now), ...(raw as Partial<PlotLabSeasonPlanDraft>), schemaVersion: 8 as const, migratedFromSchemaVersion: Number(raw.schemaVersion ?? 1), mode,
+  const hydrated = { ...createEmptySeasonPlanDraft(mode, now), ...(raw as Partial<PlotLabSeasonPlanDraft>), schemaVersion: 9 as const, migratedFromSchemaVersion: Number(raw.schemaVersion ?? 1), mode,
     ideaPages: ideas.length ? [{ id: "legacy-ideas", title: "Earlier ideas", lens: "legacy" as const, ideas, generatedAt: String(raw.updatedAt ?? now) }] : [],
     ideas, arcs, episodes, threadPlan: [], characterThreads: [], writerDirectives: [], feedbackEvents: [], phaseVersions: [], checkpoints: [], lockedDecisions: [], episodeBatches: [], episodeReviews: {}, routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} }, warnings: [...new Set(Array.isArray(raw.warnings) ? raw.warnings.map(String) : [])], updatedAt: String(raw.updatedAt ?? now) };
   return syncSeasonEpisodeWorkflow(hydrated, now);

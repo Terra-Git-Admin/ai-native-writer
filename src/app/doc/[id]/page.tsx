@@ -1614,6 +1614,9 @@ export default function DocumentPage() {
           plotLabAccess.usePlotLabV2 ? (
             <PlotLabV2Workspace
               documentId={doc.id}
+              onFlushPendingSave={async () => {
+                await editorRef.current?.flushPendingSave?.();
+              }}
               onClose={() => {
                 setAiSidebarOpen(false);
                 setPlotLabActive(false);

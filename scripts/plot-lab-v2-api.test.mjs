@@ -145,7 +145,12 @@ try {
     "tab-plots",
     "Microdrama Plots",
     "microdrama_plots",
-    tiptap(["heading", "Episode 1", 3], ["paragraph", "Mira delivers a memory to the wrong buyer."]),
+    tiptap(
+      ["heading", "Episode 1", 3],
+      ["paragraph", "Mira delivers a memory to the wrong buyer."],
+      ["heading", "Episode 2", 3],
+      ["paragraph", "Mira realizes the buyer knows her real name."]
+    ),
     2,
     now,
     now
@@ -347,6 +352,14 @@ try {
   const restarted = await restart.json();
   assert.equal(restarted.session.phase, "intake");
   assert.equal(restarted.session.seed, undefined);
+  const restartedDb = new Database(databasePath, { readonly: true });
+  const restartedPlots = restartedDb.prepare("SELECT content FROM tabs WHERE id = ?").get("tab-plots");
+  const restartedHeadings = JSON.parse(restartedPlots.content).content
+    .filter((node) => node.type === "heading" && /^Episode\s+\d+/i.test(node.content?.[0]?.text ?? ""))
+    .map((node) => node.content[0].text);
+  assert.deepEqual(restartedHeadings, ["Episode 1"]);
+  assert.equal(restartedDb.prepare("SELECT count(*) AS count FROM document_versions WHERE tab_id = ?").get("tab-plots").count, 1);
+  restartedDb.close();
 
   const restartReplay = await postAction(uuid(8), state.session.revision, { kind: "restart" });
   assert.equal(restartReplay.status, 200);

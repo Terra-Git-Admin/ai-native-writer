@@ -46,6 +46,7 @@ interface Props {
   mutating: boolean;
   error: string | null;
   readOnly?: boolean;
+  onFlushPendingSave?: () => Promise<void>;
   sendAction: (action: PlotLabAction) => Promise<boolean>;
 }
 type EditableItem =
@@ -595,6 +596,7 @@ export default function SeasonPlanWorkspace({
   mutating,
   error,
   readOnly = false,
+  onFlushPendingSave,
   sendAction,
 }: Props) {
   const draft = session?.seasonPlanDraft;
@@ -641,6 +643,8 @@ export default function SeasonPlanWorkspace({
   const [regenerationInstruction, setRegenerationInstruction] = useState("");
   const [regenerationReviewOpen, setRegenerationReviewOpen] = useState(false);
   const [remainingGenerationOpen, setRemainingGenerationOpen] = useState(false);
+  const [canonicalBoundaryPreview, setCanonicalBoundaryPreview] = useState<number | null>(null);
+  const [canonicalPreflightError, setCanonicalPreflightError] = useState<string | null>(null);
   const [publishReviewBatchId, setPublishReviewBatchId] = useState<SeasonEpisodeBatchId | null>(null);
   const [copiedEpisodes, setCopiedEpisodes] = useState(false);
   const [planningTemplateId, setPlanningTemplateId] = useState("");
@@ -736,6 +740,8 @@ export default function SeasonPlanWorkspace({
   );
   const firstEpisodeBatch = draft?.episodeBatches.find((batch) => batch.id === "first");
   const remainingEpisodeBatch = draft?.episodeBatches.find((batch) => batch.id === "remaining");
+  const canonicalBoundary = draft?.sourceReceipt?.latestPlottedEpisode ?? 0;
+  const displayedCanonicalBoundary = canonicalBoundaryPreview ?? canonicalBoundary;
   const publishReviewBatch = draft?.episodeBatches.find((batch) => batch.id === publishReviewBatchId);
   const openingBatchFinalized = firstEpisodeBatch?.status === "published";
   const activeEpisodeBatch = openingBatchFinalized && remainingEpisodeBatch && remainingEpisodeBatch.status !== "not_started"
@@ -1693,14 +1699,37 @@ export default function SeasonPlanWorkspace({
             </p>
           ))}
           {firstEpisodeBatch?.status === "published" && remainingEpisodeBatch?.status === "not_started" ? (
-            <button
-              type="button"
-              disabled={mutating || isBusy}
-              onClick={() => setRemainingGenerationOpen(true)}
-              className={`${buttonBase} border border-border bg-background`}
-            >
-              Generate remaining episodes (E{remainingEpisodeBatch.startEpisode}–E{remainingEpisodeBatch.endEpisode})
-            </button>
+            displayedCanonicalBoundary >= remainingEpisodeBatch.endEpisode ? (
+              <p className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground" role="status">All planned episodes already exist in Microdrama Plots.</p>
+            ) : (
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  disabled={mutating || isBusy}
+                  onClick={async () => {
+                    try {
+                      setCanonicalPreflightError(null);
+                      await onFlushPendingSave?.();
+                      const response = await fetch(`/api/documents/${documentId}/plot-lab/source`, { cache: "no-store" });
+                      const body = await response.json() as { canonicalBoundary?: number; canonicalPlotIssues?: string[]; error?: string };
+                      if (!response.ok) throw new Error(body.error || "Could not read the latest Microdrama Plots canon.");
+                      if (body.canonicalPlotIssues?.length) throw new Error(body.canonicalPlotIssues.join(" "));
+                      const refreshedBoundary = body.canonicalBoundary ?? canonicalBoundary;
+                      setCanonicalBoundaryPreview(refreshedBoundary);
+                      if (refreshedBoundary >= remainingEpisodeBatch.endEpisode) return;
+                      setRemainingGenerationOpen(true);
+                    } catch (caught) {
+                      setCanonicalPreflightError(caught instanceof Error ? caught.message : "Could not read the latest Microdrama Plots canon.");
+                    }
+                  }}
+                  className={`${buttonBase} border border-border bg-background`}
+                >
+                  Generate remaining episodes
+                </button>
+                <p className="text-xs text-muted-foreground">Episodes 1–{displayedCanonicalBoundary} will be used as canon. Levi will generate Episodes {displayedCanonicalBoundary + 1}–{remainingEpisodeBatch.endEpisode}.</p>
+                {canonicalPreflightError ? <p className="text-xs text-red-600" role="alert">{canonicalPreflightError}</p> : null}
+              </div>
+            )
           ) : null}
           {draft.episodeBatches.length > 0 && draft.episodeBatches.every((batch) => batch.status === "published") ? (
             <button
@@ -2135,10 +2164,10 @@ export default function SeasonPlanWorkspace({
         >
           <div className="w-full max-w-md rounded-xl border border-border bg-background p-5 shadow-2xl">
             <h3 id="remaining-generation-title" className="text-lg font-semibold">
-              Generate Episodes {remainingEpisodeBatch.startEpisode}–{remainingEpisodeBatch.endEpisode}?
+              Generate Episodes {displayedCanonicalBoundary + 1}–{remainingEpisodeBatch.endEpisode}?
             </h3>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Levi will use the approved full-season arc plan and preserve every existing episode. This starts AI generation now; it is not connected to Writer export.
+              Episodes 1–{displayedCanonicalBoundary} in Microdrama Plots are locked canon. Levi will refresh story state from that saved canon, rebuild the future episode plan, and generate only Episodes {displayedCanonicalBoundary + 1}–{remainingEpisodeBatch.endEpisode}. This starts AI generation now.
             </p>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button

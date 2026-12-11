@@ -7,7 +7,7 @@ import * as schema from "@/lib/db/schema";
 import { documents, tabs } from "@/lib/db/schema";
 import { extractEpisodeSections } from "@/lib/editor/episode-sections";
 import type { SeasonPlanSourceReceipt } from "@/lib/plot-lab-v2/season-plan-contracts";
-import { stripAllManagedSections } from "@/lib/plot-lab-v2/season-plan-managed-content";
+import { stripAllManagedSections, unwrapAllManagedSections } from "@/lib/plot-lab-v2/season-plan-managed-content";
 
 type Database = BetterSQLite3Database<typeof schema>;
 
@@ -23,6 +23,9 @@ export interface SeasonPlanSourcePacket {
   latestPlottedEpisode?: number;
   latestScriptedEpisode?: number;
   latestAcceptedEpisode?: { number: number; text: string };
+  latestAcceptedEpisodes: Array<{ number: number; label: string; text: string; contentHash: string }>;
+  canonicalEpisodes: Array<{ number: number; label: string; text: string; contentHash: string }>;
+  canonicalPlotIssues: string[];
   receipt: SeasonPlanSourceReceipt;
 }
 
@@ -35,16 +38,35 @@ function trimContext(value: string, max: number): string {
   return `${value.slice(0, max)}\n[P] [Earlier context truncated at a safe generation limit]`;
 }
 
-function episodeContext(content: string | null, fullLimit: number): { text: string; latest?: number; latestEpisode?: { number: number; text: string } } {
+function normalizedEpisodeText(value: string): string {
+  return value.replace(/\r\n?/g, "\n").split("\n").map((line) => line.trim()).join("\n").trim();
+}
+
+function episodeContext(content: string | null, fullLimit: number): { text: string; latest?: number; latestEpisode?: { number: number; text: string }; snapshots: Array<{ number: number; label: string; text: string; contentHash: string }>; tail: Array<{ number: number; label: string; text: string; contentHash: string }>; issues: string[] } {
   const sections = extractEpisodeSections(content);
-  if (sections.length === 0) return { text: "" };
+  if (sections.length === 0) return { text: "", snapshots: [], tail: [], issues: [] };
+  const counts = new Map<number, number>();
+  for (const section of sections) counts.set(section.number, (counts.get(section.number) ?? 0) + 1);
+  const duplicates = [...counts].filter(([, count]) => count > 1).map(([number]) => number).sort((a, b) => a - b);
+  const numbers = [...counts.keys()].sort((a, b) => a - b);
+  const missing = numbers.length ? Array.from({ length: numbers.at(-1)! }, (_, index) => index + 1).filter((number) => !counts.has(number)) : [];
+  const empty = sections.filter((section) => normalizedEpisodeText(section.text).split("\n").slice(1).join("\n").trim().length === 0).map((section) => section.number);
+  const issues = [
+    duplicates.length ? `Duplicate canonical episode numbers: ${duplicates.join(", ")}.` : "",
+    missing.length ? `Missing canonical episode numbers: ${missing.join(", ")}.` : "",
+    empty.length ? `Empty canonical episodes: ${[...new Set(empty)].join(", ")}.` : "",
+  ].filter(Boolean);
   const latest = Math.max(...sections.map((section) => section.number));
   const latestSection = sections.find((section) => section.number === latest);
   const full = sections.slice(-fullLimit);
   const earlier = sections.slice(0, -fullLimit);
+  const snapshots = sections.map((section) => ({ number: section.number, label: section.label, text: normalizedEpisodeText(section.text), contentHash: hash(normalizedEpisodeText(section.text)) }));
   return {
     latest,
     latestEpisode: latestSection ? { number: latestSection.number, text: latestSection.text } : undefined,
+    snapshots,
+    tail: snapshots.slice(-2),
+    issues,
     text: [
       earlier.length ? `Earlier accepted episodes: ${earlier.map((section) => section.label).join(" | ")}` : "",
       ...full.map((section) => section.text),
@@ -52,11 +74,11 @@ function episodeContext(content: string | null, fullLimit: number): { text: stri
   };
 }
 
-export async function compileSeasonPlanSource(
+export function compileSeasonPlanSource(
   database: Database,
   documentId: string,
   now = new Date()
-): Promise<SeasonPlanSourcePacket> {
+): SeasonPlanSourcePacket {
   const document = database
     .select({ id: documents.id, orientation: documents.orientation })
     .from(documents)
@@ -94,16 +116,17 @@ export async function compileSeasonPlanSource(
     return selected;
   };
   const contentFor = (type: string): string | null => sourceTabFor(type)?.content ?? null;
-  const canonicalContentFor = (type: string): string | null => stripAllManagedSections(contentFor(type));
+  const planningContentFor = (type: string): string | null => stripAllManagedSections(contentFor(type));
   const render = (type: string, max: number): string => trimContext(tiptapJsonToTagged(contentFor(type)), max);
 
-  const canonicalPlots = episodeContext(canonicalContentFor("microdrama_plots"), 35);
+  const canonicalPlots = episodeContext(unwrapAllManagedSections(contentFor("microdrama_plots")), 35);
+  const planningPlots = episodeContext(planningContentFor("microdrama_plots"), 35);
   const scripts = episodeContext(contentFor("predefined_episodes"), 3);
   const packet = {
     orientation: document.orientation,
     acceptedPlots: trimContext(canonicalPlots.text, 70_000),
     predefinedEvidence: trimContext(scripts.text, 35_000),
-    decisions: trimContext(tiptapJsonToTagged(canonicalContentFor("plot_lab_decisions")), 25_000),
+    decisions: trimContext(tiptapJsonToTagged(planningContentFor("plot_lab_decisions")), 25_000),
     characters: render("characters", 25_000),
     writerSketch: render("episode_sketches", 25_000),
     worldState: render("world_state", 20_000),
@@ -111,9 +134,12 @@ export async function compileSeasonPlanSource(
     latestPlottedEpisode: canonicalPlots.latest,
     latestScriptedEpisode: scripts.latest,
     latestAcceptedEpisode: canonicalPlots.latestEpisode,
+    latestAcceptedEpisodes: canonicalPlots.tail,
+    canonicalEpisodes: canonicalPlots.snapshots,
+    canonicalPlotIssues: canonicalPlots.issues,
   };
   const sectionInputs: Array<[string, string, string, string]> = [
-    ["accepted_plots", "Accepted plots", trimContext(canonicalPlots.text, 70_000), "microdrama_plots"],
+    ["accepted_plots", "Accepted plots", trimContext(planningPlots.text, 70_000), "microdrama_plots"],
     ["predefined", "Recent Predefined scripts", packet.predefinedEvidence, "predefined_episodes"],
     ["decisions", "Plot Lab Decisions", packet.decisions, "plot_lab_decisions"],
     ["characters", "Characters", packet.characters, "characters"],
@@ -125,12 +151,18 @@ export async function compileSeasonPlanSource(
     .filter(([, , value]) => value.trim())
     .map(([key, label, value, tabType]) => ({ key, label, hash: hash(value), characters: value.length, sourceTabId: sourceTabFor(tabType)?.id }));
   const sourceHash = hash(JSON.stringify({ orientation: document.orientation, sections }));
+  const canonicalEpisodes = canonicalPlots.tail.length || canonicalPlots.latest
+    ? extractEpisodeSections(unwrapAllManagedSections(contentFor("microdrama_plots"))).map((section) => ({ episodeNumber: section.number, contentHash: hash(normalizedEpisodeText(section.text)) }))
+    : [];
+  const canonicalPlotsHash = hash(JSON.stringify(canonicalEpisodes));
 
   return {
     ...packet,
     receipt: {
       capturedAt: now.toISOString(),
       sourceHash,
+      canonicalPlotsHash,
+      canonicalEpisodes,
       latestPlottedEpisode: canonicalPlots.latest,
       latestScriptedEpisode: scripts.latest,
       sections,
