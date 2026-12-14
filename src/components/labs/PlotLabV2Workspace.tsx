@@ -36,6 +36,7 @@ import type {
   PlotLabSessionHistoryEntry,
 } from "@/lib/plot-lab-v2/contracts";
 import SeasonPlanWorkspace from "@/components/labs/SeasonPlanWorkspace";
+import { formatEpisodeNumberRanges, type SeasonPlanFlowType } from "@/lib/plot-lab-v2/season-plan-contracts";
 
 interface PlotLabV2WorkspaceProps {
   documentId: string;
@@ -200,8 +201,9 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
   const [historyLoading, setHistoryLoading] = useState(false);
   const [archivedThread, setArchivedThread] = useState<ThreadResponse | null>(null);
   const [restartOpen, setRestartOpen] = useState(false);
-  const [restartCheckpointId, setRestartCheckpointId] = useState<string>("scratch");
-  const [restartCanonBoundary, setRestartCanonBoundary] = useState<number | null>(null);
+  const [restartFlowType, setRestartFlowType] = useState<SeasonPlanFlowType>("pre_monet");
+  const [restartCanonicalEpisodeNumbers, setRestartCanonicalEpisodeNumbers] = useState<number[]>([]);
+  const [restartMonetizationEpisode, setRestartMonetizationEpisode] = useState<number | undefined>();
   const [restartPreflighting, setRestartPreflighting] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(1440);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
@@ -449,29 +451,30 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
     try {
       await onFlushPendingSave?.();
       const response = await fetch(`/api/documents/${documentId}/plot-lab/source`, { cache: "no-store" });
-      const body = await response.json() as { canonicalBoundary?: number; canonicalPlotIssues?: string[]; error?: string };
+      const body = await response.json() as { canonicalBoundary?: number; canonicalEpisodeNumbers?: number[]; canonicalPlotIssues?: string[]; monetizationEpisode?: number; error?: string };
       if (!response.ok) throw new Error(body.error || "Could not read the latest Microdrama Plots canon.");
       const boundary = body.canonicalBoundary ?? 0;
-      setRestartCanonBoundary(boundary);
+      setRestartCanonicalEpisodeNumbers(body.canonicalEpisodeNumbers ?? []);
+      setRestartMonetizationEpisode(body.monetizationEpisode ?? thread.session?.seasonPlanDraft?.monetizationEpisode);
       if (body.canonicalPlotIssues?.length) throw new Error(body.canonicalPlotIssues.join(" "));
       return boundary;
     } finally {
       setRestartPreflighting(false);
     }
-  }, [documentId, onFlushPendingSave]);
+  }, [documentId, onFlushPendingSave, thread.session?.seasonPlanDraft?.monetizationEpisode]);
 
   const openRestartDialog = useCallback(async () => {
     setMenuOpen(false);
     setError(null);
     setLastActionErrorCode(null);
-    setRestartCheckpointId(thread.session?.seasonPlanDraft?.checkpoints.at(-1)?.id ?? "scratch");
+    setRestartFlowType(thread.session?.seasonPlanDraft?.flowType ?? "pre_monet");
     try {
       await refreshRestartCanon();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not sync the latest Microdrama Plots canon.");
     }
     setRestartOpen(true);
-  }, [refreshRestartCanon, thread.session?.seasonPlanDraft?.checkpoints]);
+  }, [refreshRestartCanon, thread.session?.seasonPlanDraft?.flowType]);
 
   const restart = useCallback(async () => {
     if (!thread.session) {
@@ -500,16 +503,21 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
       setError(caught instanceof Error ? caught.message : "Could not sync the latest Microdrama Plots canon.");
       return;
     }
-    if (restartCheckpointId === "scratch") {
+    if (restartFlowType === "pre_monet") {
       await restart();
       return;
     }
-    const restarted = await sendAction({ kind: "restart_season_from_checkpoint", checkpointId: restartCheckpointId });
+    const monetizationEpisode = restartMonetizationEpisode;
+    if (!monetizationEpisode) {
+      setError("Choose the Post Monet monetization episode before restarting it.");
+      return;
+    }
+    const restarted = await sendAction({ kind: "restart_post_monet_flow", monetizationEpisode, confirmDeleteEpisodes: true });
     if (restarted) {
       setRestartOpen(false);
       setComposer("");
     }
-  }, [refreshRestartCanon, restart, restartCheckpointId, sendAction]);
+  }, [refreshRestartCanon, restart, restartFlowType, restartMonetizationEpisode, sendAction]);
 
   const retryFailedGeneration = useCallback(async () => {
     const jobId = thread.session?.activeJobId;
@@ -1200,7 +1208,7 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm">
           <div role="dialog" aria-modal="true" aria-labelledby="plot-lab-restart-title" className="max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-card p-5 shadow-xl">
             <div className="flex items-start justify-between gap-3">
-              <h3 id="plot-lab-restart-title" className="text-base font-semibold text-foreground">Where should Levi restart?</h3>
+              <h3 id="plot-lab-restart-title" className="text-base font-semibold text-foreground">Restart a Plot Lab route</h3>
               <button
                 type="button"
                 onClick={() => {
@@ -1217,49 +1225,36 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
             </div>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
               {thread.session
-                ? restartCheckpointId === "scratch"
-                  ? "Restart from scratch removes Episodes 2 onward from Microdrama Plots. Episode 1 remains, and the full current tab is saved as a recoverable version first."
-                  : "The current route stays available as read-only history. Current Microdrama Plots remain unchanged and become locked canon; the selected step and everything after it are rebuilt."
+                ? restartFlowType === "pre_monet"
+                  ? "Resetting Pre Monet restarts the full series. Episode 1 stays, a recoverable version is saved, and every later episode is removed."
+                  : "Restart Post Monet keeps episodes through the monetization episode, saves a recoverable version, and removes every later episode."
                 : "This clears the current seed, references, and any unsent feedback so you can begin again with a clean Levi workspace."}
             </p>
-            {thread.session && restartCheckpointId !== "scratch" && restartCanonBoundary !== null ? (
+            {thread.session ? (
               <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm leading-6 text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-100">
-                <p className="font-semibold">Locked canon: Episodes 1–{restartCanonBoundary}</p>
-                <p>Remaining: Episodes {restartCanonBoundary + 1}–{thread.session.seasonPlanDraft?.endingEpisode ?? "endpoint pending"}</p>
-                <p className="mt-1 text-xs text-indigo-700 dark:text-indigo-300">The selected checkpoint rebuilds planning only. No remaining episode will be generated until the final confirmation.</p>
+                <p className="font-semibold">Episodes in Microdrama Plots: {formatEpisodeNumberRanges(restartCanonicalEpisodeNumbers) || "None"}</p>
+                <p className="mt-1 text-xs text-indigo-700 dark:text-indigo-300">Review the retained and deleted episode numbers below before confirming.</p>
               </div>
             ) : null}
-            {thread.session && restartCheckpointId === "scratch" ? (
+            {thread.session && restartFlowType === "pre_monet" ? (
               <div className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm leading-6 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
-                <span className="font-semibold">Episodes 2 onward will be removed.</span> Episode 1 remains and a full version snapshot is saved first for recovery.{thread.session.activeJobId ? " The active generation job will be cancelled; provider cost may already have been incurred." : ""}
+                <p><span className="font-semibold">Retained:</span> Episode 1</p><p><span className="font-semibold">Deleted:</span> {formatEpisodeNumberRanges(restartCanonicalEpisodeNumbers.filter((episode) => episode > 1)) || "None"}</p><p><span className="font-semibold">New planning begins:</span> Episode 2 through a new monetization turn</p><p className="mt-1">A full version snapshot is saved first for recovery.{thread.session.activeJobId ? " The active generation job will be cancelled; provider cost may already have been incurred." : ""}</p>
               </div>
             ) : null}
             {error ? (
               <div role="alert" className="mt-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm leading-6 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
                 <p className="font-medium">{error}</p>
                 {lastActionErrorCode === "SOURCE_CONFLICT" ? (
-                  <p className="mt-1">Choose Restart from scratch to use the latest document content, or Cancel to keep this route unchanged.</p>
+                  <p className="mt-1">Restart the current Pre or Post Monet route to use the latest episodes in Microdrama Plots.</p>
                 ) : null}
               </div>
             ) : null}
-            {thread.session?.seasonPlanDraft?.checkpoints.length ? (
-              <fieldset className="mt-4 space-y-2">
-                <legend className="text-sm font-semibold">Available checkpoints</legend>
-                {[...thread.session.seasonPlanDraft.checkpoints].sort((a, b) => ["story_spine", "story_beats", "episode_plan"].indexOf(a.step) - ["story_spine", "story_beats", "episode_plan"].indexOf(b.step)).map((checkpoint) => (
-                  <label key={checkpoint.id} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 ${restartCheckpointId === checkpoint.id ? "border-indigo-500 bg-indigo-50/60 dark:bg-indigo-950/25" : "border-border"}`}>
-                    <input type="radio" name="restart-checkpoint" value={checkpoint.id} checked={restartCheckpointId === checkpoint.id} onChange={() => setRestartCheckpointId(checkpoint.id)} className="mt-1 h-4 w-4" />
-                    <span><span className="block text-sm font-semibold">Restart {checkpoint.label}</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{checkpoint.step === "story_spine" ? "Keep current canon and guidance; rebuild all three planning steps." : checkpoint.step === "story_beats" ? "Keep the approved Story spine; rebuild beats and the remaining-story plan." : "Keep the spine and selected beats; rebuild the remaining-story plan."} No episodes are generated by this restart.</span></span>
-                  </label>
-                ))}
-                <label className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 ${restartCheckpointId === "scratch" ? "border-red-500 bg-red-50/60 dark:bg-red-950/20" : "border-border"}`}>
-                  <input type="radio" name="restart-checkpoint" value="scratch" checked={restartCheckpointId === "scratch"} onChange={() => {
-                    setRestartCheckpointId("scratch");
-                    setError(null);
-                    setLastActionErrorCode(null);
-                  }} className="mt-1 h-4 w-4" />
-                  <span><span className="block text-sm font-semibold">Restart from scratch</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">Archive this route, save a recovery version, remove Episodes 2 onward, and keep Episode 1.</span></span>
-                </label>
-              </fieldset>
+            {thread.session ? <fieldset className="mt-4 space-y-2"><legend className="text-sm font-semibold">What do you want to restart?</legend>{(["pre_monet", "post_monet"] as const).map((candidate) => <label key={candidate} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 ${restartFlowType === candidate ? "border-red-500 bg-red-50/60 dark:bg-red-950/20" : "border-border"}`}><input type="radio" name="restart-flow" checked={restartFlowType === candidate} onChange={() => { setRestartFlowType(candidate); setError(null); setLastActionErrorCode(null); }} className="mt-1 h-4 w-4"/><span><span className="block text-sm font-semibold">{candidate === "pre_monet" ? "Reset the full series" : "Restart Post Monet"}</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{candidate === "pre_monet" ? "Keep Episode 1 and delete every later episode." : "Keep episodes through monetization and delete every later episode."}</span></span></label>)}</fieldset> : null}
+            {thread.session && restartFlowType === "post_monet" ? (
+              <div className="mt-3 space-y-3">
+                {!restartMonetizationEpisode ? <label className="block text-sm font-semibold">Which episode is the monetization episode?<select autoFocus value="" onChange={(event) => setRestartMonetizationEpisode(Number(event.target.value) || undefined)} className="mt-2 min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><option value="">Choose an episode</option>{restartCanonicalEpisodeNumbers.filter((episode) => episode >= 2).map((episode) => <option key={episode} value={episode}>Episode {episode}</option>)}</select></label> : <p className="text-sm font-semibold">Monetization episode: Episode {restartMonetizationEpisode}</p>}
+                {restartMonetizationEpisode ? <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm leading-6 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"><p><span className="font-semibold">Retained:</span> {formatEpisodeNumberRanges(restartCanonicalEpisodeNumbers.filter((episode) => episode <= restartMonetizationEpisode)) || "None"}</p><p><span className="font-semibold">Deleted:</span> {formatEpisodeNumberRanges(restartCanonicalEpisodeNumbers.filter((episode) => episode > restartMonetizationEpisode)) || "None"}</p><p><span className="font-semibold">New planning begins:</span> Episode {restartMonetizationEpisode + 1}</p></div> : null}
+              </div>
             ) : null}
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => {
@@ -1267,9 +1262,9 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
                 setError(null);
                 setLastActionErrorCode(null);
               }} disabled={mutating} className="min-h-10 rounded-md px-3 text-sm font-medium hover:bg-muted">Cancel</button>
-              <button type="button" onClick={() => void restartFromSelection()} disabled={mutating || restartPreflighting || Boolean(error) || (lastActionErrorCode === "SOURCE_CONFLICT" && restartCheckpointId !== "scratch")} className={`inline-flex min-h-10 items-center gap-2 rounded-md px-3 text-sm font-medium text-white disabled:opacity-50 ${restartCheckpointId === "scratch" ? "bg-red-600 hover:bg-red-500" : "bg-indigo-600 hover:bg-indigo-500"}`}>
+              <button type="button" onClick={() => void restartFromSelection()} disabled={mutating || restartPreflighting || Boolean(error) || (restartFlowType === "post_monet" && !restartMonetizationEpisode)} className="inline-flex min-h-10 items-center gap-2 rounded-md bg-red-600 px-3 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50">
                 {mutating ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCcw className="h-4 w-4" aria-hidden="true" />}
-                {restartCheckpointId === "scratch" ? "Restart from scratch" : "Archive & restart"}
+                {restartFlowType === "pre_monet" ? "Delete episodes and reset series" : "Delete episodes and restart Post Monet"}
               </button>
             </div>
           </div>

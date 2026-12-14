@@ -37,19 +37,19 @@ function presetSpine(boundary: number, endingEpisode: number): SeasonSpineMoveme
   for (let start = boundary + 1; start <= endingEpisode; start += movementSize) {
     futureRanges.push([start, Math.min(endingEpisode, start + movementSize - 1)]);
   }
-  const ranges: Array<[number, number]> = [[1, boundary], ...futureRanges];
+  const ranges: Array<[number, number]> = [...(boundary >= 1 ? [[1, boundary] as [number, number]] : []), ...futureRanges];
   const titles = ["Locked canon", "Immediate consequence", "Pressure reversal", "Season payoff"];
   return ranges.map(([start, end], index) => ({
     id: `preset-movement-${index + 1}`,
     order: index + 1,
-    title: titles[index] ?? `Season payoff ${index - 2}`,
-    dramaticPurpose: index === 0 ? "Preserve the accepted story exactly." : `Advance preset continuation movement ${index}.`,
-    whatChanges: index === 0 ? "The accepted canon establishes the live handoff." : `The protagonist makes a consequential choice in movement ${index}.`,
-    dramaticQuestion: index === 0 ? "What pressure remains unresolved?" : `Can the protagonist survive escalation ${index}?`,
-    irreversibleTurn: index === 0 ? "The latest canonical episode creates the continuation pressure." : `Preset movement ${index} ends with a concrete reversal.`,
+    title: boundary >= 1 ? (titles[index] ?? `Season payoff ${index - 2}`) : (titles[index + 1] ?? `Season payoff ${index - 1}`),
+    dramaticPurpose: boundary >= 1 && index === 0 ? "Preserve the accepted story exactly." : `Advance preset continuation movement ${index + 1}.`,
+    whatChanges: boundary >= 1 && index === 0 ? "The accepted canon establishes the live handoff." : `The protagonist makes a consequential choice in movement ${index + 1}.`,
+    dramaticQuestion: boundary >= 1 && index === 0 ? "What pressure remains unresolved?" : `Can the protagonist survive escalation ${index + 1}?`,
+    irreversibleTurn: boundary >= 1 && index === 0 ? "The latest canonical episode creates the continuation pressure." : `Preset movement ${index + 1} ends with a concrete reversal.`,
     approximateStartEpisode: start,
     approximateEndEpisode: end,
-    establishedByExistingEpisodes: index === 0,
+    establishedByExistingEpisodes: boundary >= 1 && index === 0,
     artifactVersion: 1,
   }));
 }
@@ -103,9 +103,15 @@ function presetPages(ideas: SeasonStoryIdea[]): SeasonIdeaPage[] {
   }));
 }
 
-export function presetStoryMap(source: SeasonPlanSourcePacket, approvedEndingEpisode?: number) {
-  const boundary = source.continuationAnchorEpisode || 1;
-  const spine = presetSpine(boundary, presetEndingEpisode(source, approvedEndingEpisode));
+export function presetStoryMap(source: SeasonPlanSourcePacket, approvedEndingEpisode?: number, flowType?: "pre_monet" | "post_monet", canonicalMonetizationEpisode?: number) {
+  const boundary = source.continuationAnchorEpisode;
+  const configuredMonetizationEpisode = Number(process.env.PLOT_LAB_PRESET_MONETIZATION_EPISODE || 8);
+  const monetizationEpisode = flowType === "post_monet"
+    ? canonicalMonetizationEpisode ?? source.monetizationEpisode
+    : configuredMonetizationEpisode;
+  if (typeof monetizationEpisode !== "number" || !Number.isInteger(monetizationEpisode) || monetizationEpisode < 2) throw new Error("Preset test mode requires a valid monetization episode.");
+  const endingEpisode = flowType === "pre_monet" ? monetizationEpisode : presetEndingEpisode(source, approvedEndingEpisode);
+  const spine = presetSpine(boundary, endingEpisode);
   const ideas = presetIdeas(spine);
   const storyState: SeasonStoryState = {
     audiencePromise: "A fast deterministic continuation used to test the Plot Lab workflow.",
@@ -122,7 +128,7 @@ export function presetStoryMap(source: SeasonPlanSourcePacket, approvedEndingEpi
     characterAnchors: [],
     behavioralRules: ["Continue from the exact canonical handoff."],
   };
-  return { storyState, spine, pages: presetPages(ideas), ideas, recommendedIdeaIds: ideas.slice(0, 3).map((idea) => idea.id), warnings: [PRESET_WARNING] };
+  return { storyState, spine, monetizationEpisode, pages: presetPages(ideas), ideas, recommendedIdeaIds: ideas.slice(0, 3).map((idea) => idea.id), warnings: [PRESET_WARNING] };
 }
 
 export function presetIdeaPortfolio(spine: SeasonSpineMovement[]) {

@@ -20,6 +20,7 @@ export async function GET(
       continuationEpisode: source.continuationEpisode,
       canonicalEpisodeNumbers: source.canonicalEpisodes.map((episode) => episode.number),
       canonicalPlotIssues: source.canonicalPlotIssues,
+      monetizationEpisode: source.monetizationEpisode,
       canonicalPlotsHash: source.receipt.canonicalPlotsHash,
     });
   } catch (error) {

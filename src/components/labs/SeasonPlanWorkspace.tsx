@@ -11,7 +11,6 @@ import {
   MessageSquare,
   Pencil,
   Plus,
-  RotateCcw,
   Sparkles,
   X,
 } from "lucide-react";
@@ -26,19 +25,19 @@ import {
   MAX_SELECTED_STORY_BEATS,
   MIN_SELECTED_STORY_BEATS,
   SEASON_BEAT_TYPES,
-  TARGET_SELECTED_STORY_BEATS,
   episodeNumbersForBatch,
   firstMissingEpisodeNumber,
+  firstMissingEpisodeNumberAtOrAfter,
   formatEpisodeNumberRanges,
   missingEpisodeNumbers,
   storyBeatSelectionMessage,
   type PlotLabSeasonPlanDraft,
   type SeasonPhaseVersion,
   type SeasonBeatActivationWindow,
-  type SeasonEpisodeReviewStatus,
   type SeasonEpisodeBatchId,
   type SeasonGeneratedBeatType,
   type SeasonPlanPhase,
+  type SeasonPlanFlowType,
   type SeasonSpineMovement,
   type SeasonStoryIdea,
 } from "@/lib/plot-lab-v2/season-plan-contracts";
@@ -108,48 +107,41 @@ const timingLabels: Record<SeasonBeatActivationWindow, string> = {
   pre_monetization: "Before / at paywall",
   post_monetization: "After paywall",
 };
-const episodeReviewLabels: Record<SeasonEpisodeReviewStatus, string> = {
-  unreviewed: "Unreviewed",
-  kept: "Kept",
-  discarded: "Discarded",
-  source_locked: "Locked from workbook",
-};
-
 type PlanningInstructionTemplate = {
   id: string;
   label: string;
   instruction: string;
 };
 
-const PLOTPIX_DEFAULT_INSTRUCTION = `Romance is a must.
-Episode 2 and 8 need banger cliffhangers.
-Resolve the tension of episode 8 till like episode 11-12. Then pivot to full on romance, cozy, lighthearted situations and emotional drama until episode 24-25. If there’s drama, it should be tied with romance. With foreshadowing of the oncoming danger/drama spread across episodes.
-24-25 onwards shit can get serious, super dramatic and/or dangerous.`;
 const PLANNING_TEMPLATE_STORAGE_KEY = "plot-lab-planning-instruction-templates-v1";
-const PLANNING_INSTRUCTION_TEMPLATES: PlanningInstructionTemplate[] = [
-  { id: "plotpix-default", label: "PlotPix default", instruction: PLOTPIX_DEFAULT_INSTRUCTION },
-];
+const PLANNING_INSTRUCTION_TEMPLATES: PlanningInstructionTemplate[] = [];
 const PRESET_TEST_MODE = process.env.NEXT_PUBLIC_PLOT_LAB_PRESET_GENERATION_ENABLED === "true";
-
-function episodeReviewBadge(status: SeasonEpisodeReviewStatus, regenerated = false) {
-  const tone = status === "kept" || status === "source_locked"
-    ? "border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300"
-    : status === "discarded" || regenerated
-      ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"
-      : "border-border bg-muted/40 text-muted-foreground";
-  const label = regenerated ? "Regenerated · review again" : episodeReviewLabels[status];
-  return <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${tone}`}>{label}</span>;
-}
 
 function BeatTimingControl({
   idea,
   disabled,
   onChange,
+  routeFlow,
 }: {
   idea: SeasonStoryIdea;
   disabled: boolean;
   onChange: (activationWindow: SeasonBeatActivationWindow) => void;
+  routeFlow?: SeasonPlanFlowType;
 }) {
+  const routeWindow: SeasonBeatActivationWindow | undefined = routeFlow === "post_monet"
+    ? "post_monetization"
+    : routeFlow === "pre_monet"
+      ? "pre_monetization"
+      : undefined;
+  if (routeWindow) {
+    return (
+      <div className="mt-3">
+        <p className="text-xs font-medium text-muted-foreground">
+          Route timing: {timingLabels[routeWindow]}
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="mt-3">
       <p className="text-xs font-medium text-muted-foreground">Activate this beat</p>
@@ -612,6 +604,12 @@ export default function SeasonPlanWorkspace({
   );
   const phaseContract = PHASES[phaseIndex];
   const [guidance, setGuidance] = useState("");
+  const [flowType, setFlowType] = useState<SeasonPlanFlowType | "">(draft?.flowType ?? "");
+  const [monetizationEpisodeInput, setMonetizationEpisodeInput] = useState(draft?.monetizationEpisode ? String(draft.monetizationEpisode) : "");
+  const [postRouteSetupOpen, setPostRouteSetupOpen] = useState(false);
+  const [postRestartReviewOpen, setPostRestartReviewOpen] = useState(false);
+  const [preResetReviewOpen, setPreResetReviewOpen] = useState(false);
+  const [savedMonetizationEpisode, setSavedMonetizationEpisode] = useState<number | undefined>(draft?.sourceReceipt?.monetizationEpisode);
   const [composerDrafts, setComposerDrafts] = useState<
     Partial<Record<SeasonPlanPhase, string>>
   >({});
@@ -635,7 +633,6 @@ export default function SeasonPlanWorkspace({
   const [customTitle, setCustomTitle] = useState("");
   const [customPromise, setCustomPromise] = useState("");
   const [customBeatType, setCustomBeatType] = useState<SeasonGeneratedBeatType | "">("");
-  const [customActivationWindow, setCustomActivationWindow] = useState<SeasonBeatActivationWindow>("pre_monetization");
   const [morePromptOpen, setMorePromptOpen] = useState(false);
   const [moreInstruction, setMoreInstruction] = useState("");
   const [showMoreBeats, setShowMoreBeats] = useState(false);
@@ -645,13 +642,11 @@ export default function SeasonPlanWorkspace({
   const [replacementCandidate, setReplacementCandidate] =
     useState<SeasonStoryIdea | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [regenerationInstruction, setRegenerationInstruction] = useState("");
-  const [regenerationReviewOpen, setRegenerationReviewOpen] = useState(false);
   const [remainingGenerationOpen, setRemainingGenerationOpen] = useState(false);
   const [canonicalEpisodeNumbersPreview, setCanonicalEpisodeNumbersPreview] = useState<number[] | null>(null);
   const [canonicalPreflightError, setCanonicalPreflightError] = useState<string | null>(null);
   const [publishReviewBatchId, setPublishReviewBatchId] = useState<SeasonEpisodeBatchId | null>(null);
-  const [copiedEpisodes, setCopiedEpisodes] = useState(false);
+  const [copiedAllEpisodes, setCopiedAllEpisodes] = useState(false);
   const [planningTemplateId, setPlanningTemplateId] = useState("");
   const [customPlanningTemplates, setCustomPlanningTemplates] = useState<PlanningInstructionTemplate[]>([]);
   const [templateSaveOpen, setTemplateSaveOpen] = useState(false);
@@ -671,10 +666,12 @@ export default function SeasonPlanWorkspace({
       try {
         await flushPendingSaveRef.current?.();
         const response = await fetch(`/api/documents/${documentId}/plot-lab/source`, { cache: "no-store" });
-        const body = await response.json() as { canonicalBoundary?: number; canonicalEpisodeNumbers?: number[]; canonicalPlotIssues?: string[]; error?: string };
+        const body = await response.json() as { canonicalBoundary?: number; canonicalEpisodeNumbers?: number[]; canonicalPlotIssues?: string[]; monetizationEpisode?: number; error?: string };
         if (!response.ok) throw new Error(body.error || "Could not read the latest Microdrama Plots canon.");
         if (cancelled) return;
         setCanonicalEpisodeNumbersPreview(body.canonicalEpisodeNumbers ?? []);
+        setSavedMonetizationEpisode(body.monetizationEpisode);
+        if (body.monetizationEpisode) setMonetizationEpisodeInput(String(body.monetizationEpisode));
         setCanonicalPreflightError(body.canonicalPlotIssues?.length ? body.canonicalPlotIssues.join(" ") : null);
       } catch (caught) {
         if (!cancelled) setCanonicalPreflightError(caught instanceof Error ? caught.message : "Could not sync the latest Microdrama Plots canon.");
@@ -761,8 +758,10 @@ export default function SeasonPlanWorkspace({
   const receiptCanonicalEpisodeNumbers = draft?.sourceReceipt?.canonicalEpisodes?.map((episode) => episode.episodeNumber) ?? [];
   const canonicalEpisodeNumbers = canonicalEpisodeNumbersPreview ?? receiptCanonicalEpisodeNumbers;
   const canonicalEpisodeNumberSet = new Set(canonicalEpisodeNumbers);
+  const hasCanonicalEpisodes = canonicalEpisodeNumbers.length > 0;
+  const postMonetCanonicalChoices = canonicalEpisodeNumbers.filter((episode) => episode >= 2).sort((left, right) => left - right);
   const continuationEpisode = firstMissingEpisodeNumber(canonicalEpisodeNumbers);
-  const latestLockedEpisode = Math.max(continuationEpisode - 1, 1);
+  const latestLockedEpisode = Math.max(continuationEpisode - 1, 0);
   const firstEpisodeBatch = draft?.episodeBatches.find((batch) => batch.id === "first");
   const remainingEpisodeBatch = draft?.episodeBatches.find((batch) => batch.id === "remaining");
   const generationBatch = firstEpisodeBatch?.status === "not_started"
@@ -771,10 +770,21 @@ export default function SeasonPlanWorkspace({
       ? remainingEpisodeBatch
       : undefined;
   const plannedEndingEpisode = draft?.endingEpisode ?? draft?.spine.at(-1)?.approximateEndEpisode;
-  const plannedMissingEpisodeNumbers = plannedEndingEpisode ? missingEpisodeNumbers(canonicalEpisodeNumbers, plannedEndingEpisode) : [];
+  const routeStartEpisode = draft?.routeStartEpisode ?? continuationEpisode;
+  const routeEndingEpisode = draft?.routeEndEpisode ?? plannedEndingEpisode;
+  const plannedMissingEpisodeNumbers = routeEndingEpisode ? missingEpisodeNumbers(canonicalEpisodeNumbers, routeEndingEpisode, routeStartEpisode) : [];
   const lockedCanonLabel = formatEpisodeNumberRanges(canonicalEpisodeNumbers) || "No canonical episodes";
-  const remainingEpisodeLabel = plannedEndingEpisode ? formatEpisodeNumberRanges(plannedMissingEpisodeNumbers) || "None" : `Episode ${continuationEpisode} onward`;
-  const planningOnly = !draft?.episodes.length && !["generating_episodes", "review", "saving"].includes(draft?.status ?? "idle");
+  const remainingEpisodeLabel = routeEndingEpisode ? formatEpisodeNumberRanges(plannedMissingEpisodeNumbers) || "None" : `Episode ${routeStartEpisode} onward`;
+  const planningOnly = !draft?.episodes.length && draft?.status !== "generating_episodes";
+  const progressMessage = draft?.status === "generating_spine"
+    ? `Planning the ${draft.flowType === "post_monet" ? "remaining-story" : "Pre Monet"} spine for ${remainingEpisodeLabel}`
+    : draft?.status === "generating_ideas"
+      ? `Creating ${draft.flowType === "post_monet" ? "Post Monet" : "Pre Monet"} Story beats for ${remainingEpisodeLabel}`
+      : draft?.status === "generating_arcs"
+        ? `Building the episode plan for ${remainingEpisodeLabel}`
+        : draft?.status === "generating_episodes"
+          ? `Generating ${remainingEpisodeLabel}`
+          : planningOnly ? "Planning only · no new episodes generated yet" : "Existing canon remains unchanged";
   const publishReviewBatch = draft?.episodeBatches.find((batch) => batch.id === publishReviewBatchId);
   const openingBatchFinalized = firstEpisodeBatch?.status === "published";
   const activeEpisodeBatch = openingBatchFinalized && remainingEpisodeBatch && remainingEpisodeBatch.status !== "not_started"
@@ -785,20 +795,44 @@ export default function SeasonPlanWorkspace({
   const activeBatchEpisodes = activeEpisodeBatch
     ? draft?.episodes.filter((episode) => activeBatchEpisodeNumberSet.has(episode.number)) ?? []
     : [];
-  const expectedBatchEpisodeCount = activeEpisodeBatch ? episodeNumbersForBatch(activeEpisodeBatch).length : 0;
-  const presentBatchEpisodeCount = new Set(activeBatchEpisodes.map((episode) => episode.number)).size;
-  const missingBatchEpisodeCount = Math.max(0, expectedBatchEpisodeCount - presentBatchEpisodeCount);
-  const reviewCounts = activeBatchEpisodes.reduce((counts, episode) => {
-    const status = draft?.episodeReviews[String(episode.number)]?.status ?? "unreviewed";
-    counts[status] += 1;
-    return counts;
-  }, { unreviewed: 0, kept: 0, discarded: 0, source_locked: 0 } as Record<SeasonEpisodeReviewStatus, number>);
-  const reviewedCount = reviewCounts.kept + reviewCounts.discarded + reviewCounts.source_locked;
+  const allPlannedEpisodes = [...(draft?.episodes ?? [])].sort((left, right) => left.number - right.number);
   const activeBatchIssues = activeEpisodeBatch
     ? draft?.episodeGenerationIssues.filter((issue) => activeBatchEpisodeNumberSet.has(issue.episodeNumber)) ?? []
     : [];
-  const keptBatchEpisodes = activeBatchEpisodes.filter((episode) => ["kept", "source_locked"].includes(draft?.episodeReviews[String(episode.number)]?.status ?? "unreviewed"));
-  const discardedBatchEpisodes = activeBatchEpisodes.filter((episode) => draft?.episodeReviews[String(episode.number)]?.status === "discarded");
+  const prepareRemainingGeneration = async () => {
+    if (!generationBatch || !routeEndingEpisode) return;
+    try {
+      setCanonicalPreflightError(null);
+      await onFlushPendingSave?.();
+      const response = await fetch(`/api/documents/${documentId}/plot-lab/source`, { cache: "no-store" });
+      const body = await response.json() as { canonicalEpisodeNumbers?: number[]; canonicalPlotIssues?: string[]; error?: string };
+      if (!response.ok) throw new Error(body.error || "Could not read the latest Microdrama Plots canon.");
+      if (body.canonicalPlotIssues?.length) throw new Error(body.canonicalPlotIssues.join(" "));
+      const refreshedNumbers = body.canonicalEpisodeNumbers ?? [];
+      setCanonicalEpisodeNumbersPreview(refreshedNumbers);
+      if (!missingEpisodeNumbers(refreshedNumbers, routeEndingEpisode, routeStartEpisode).length) return;
+      setRemainingGenerationOpen(true);
+    } catch (caught) {
+      setCanonicalPreflightError(caught instanceof Error ? caught.message : "Could not read the latest Microdrama Plots canon.");
+    }
+  };
+  const generateFromStoryBeats = async () => {
+    try {
+      setCanonicalPreflightError(null);
+      await onFlushPendingSave?.();
+      const response = await fetch(`/api/documents/${documentId}/plot-lab/source`, { cache: "no-store" });
+      const body = await response.json() as { canonicalEpisodeNumbers?: number[]; canonicalPlotIssues?: string[]; canonicalPlotsHash?: string; error?: string };
+      if (!response.ok) throw new Error(body.error || "Could not read the latest Microdrama Plots.");
+      if (body.canonicalPlotIssues?.length) throw new Error(body.canonicalPlotIssues.join(" "));
+      setCanonicalEpisodeNumbersPreview(body.canonicalEpisodeNumbers ?? []);
+      if (body.canonicalPlotsHash !== draft?.sourceReceipt?.canonicalPlotsHash) {
+        throw new Error("Microdrama Plots changed after this plan was created. Reopen Plot Lab from the latest episodes before generating.");
+      }
+      await sendAction({ kind: "generate_episodes_from_story_beats" });
+    } catch (caught) {
+      setCanonicalPreflightError(caught instanceof Error ? caught.message : "Could not verify the latest Microdrama Plots.");
+    }
+  };
   const waitingToBegin =
     phase === "story_spine" &&
     !draft?.spine.length &&
@@ -821,9 +855,13 @@ export default function SeasonPlanWorkspace({
     scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
   }, [phase, proposal?.id]);
   useEffect(() => {
-    if (!draft?.guidance) return;
+    if (!draft?.flowType || !draft.guidance) return;
     setGuidance((current) => current.trim() ? current : draft.guidance);
-  }, [draft?.guidance]);
+  }, [draft?.flowType, draft?.guidance]);
+  useEffect(() => {
+    if (draft?.flowType) setFlowType(draft.flowType);
+    if (draft?.monetizationEpisode) setMonetizationEpisodeInput(String(draft.monetizationEpisode));
+  }, [draft?.flowType, draft?.monetizationEpisode, draft?.routeEndEpisode]);
   useEffect(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem(PLANNING_TEMPLATE_STORAGE_KEY) ?? "[]") as unknown;
@@ -952,7 +990,31 @@ export default function SeasonPlanWorkspace({
     }
   };
 
-  if (!draft || waitingToBegin)
+  const selectedMonetizationEpisode = Number(monetizationEpisodeInput);
+  const preMonetNeedsReset = flowType === "pre_monet" && canonicalEpisodeNumbers.some((episode) => episode > 1);
+  const hasMonetizationEpisode = Number.isInteger(selectedMonetizationEpisode) && selectedMonetizationEpisode >= 2;
+  const postMonetHasCanonicalTarget = flowType !== "post_monet" || (hasMonetizationEpisode && canonicalEpisodeNumberSet.has(selectedMonetizationEpisode));
+  const routeChoiceValid = flowType === "pre_monet" || (flowType === "post_monet" && postMonetHasCanonicalTarget);
+  const selectedRouteStart = flowType === "post_monet"
+    ? firstMissingEpisodeNumberAtOrAfter(canonicalEpisodeNumbers, selectedMonetizationEpisode + 1)
+    : firstMissingEpisodeNumberAtOrAfter(canonicalEpisodeNumbers, canonicalEpisodeNumberSet.has(1) ? 2 : 1);
+  const selectedRouteMissingLabel = flowType === "post_monet" && routeChoiceValid ? `Episode ${selectedRouteStart} onward` : "Through the monetization turn Levi identifies";
+  const postRetainedEpisodeNumbers = hasMonetizationEpisode ? canonicalEpisodeNumbers.filter((episode) => episode <= selectedMonetizationEpisode) : [];
+  const postDeletedEpisodeNumbers = hasMonetizationEpisode ? canonicalEpisodeNumbers.filter((episode) => episode > selectedMonetizationEpisode) : [];
+  const postKnownGapNumbers = hasMonetizationEpisode && postDeletedEpisodeNumbers.length
+    ? missingEpisodeNumbers(canonicalEpisodeNumbers, Math.max(...postDeletedEpisodeNumbers), selectedMonetizationEpisode + 1)
+    : [];
+  const preResetDeletedEpisodeNumbers = canonicalEpisodeNumbers.filter((episode) => episode > 1);
+
+  const beginSelectedRoute = (mode: "direct" | "guided") => sendAction({
+    kind: "begin_season_plan",
+    mode,
+    guidance: guidance.trim(),
+    flowType: flowType as SeasonPlanFlowType,
+    ...(flowType === "post_monet" ? { monetizationEpisode: selectedMonetizationEpisode } : {}),
+  });
+
+  if (!draft || waitingToBegin || !draft.flowType)
     return (
       <section
         className="min-h-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable] sm:p-6"
@@ -962,11 +1024,46 @@ export default function SeasonPlanWorkspace({
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
             <Sparkles className="h-5 w-5" aria-hidden="true" />
           </div>
-          <h3 className="mt-4 text-xl font-semibold">Build the full story</h3>
+          <h3 className="mt-4 text-xl font-semibold">Choose the Plot Lab route</h3>
           <p className="mt-2 text-base leading-7 text-muted-foreground">
-            Add the Writer instruction once, then choose how you want to build.
-            Microdrama Plots is the source of truth. Locked canon: {lockedCanonLabel}. This three-step workflow plans only the missing episodes, beginning with Episode {continuationEpisode}. No new episodes are generated until you approve the plan.
+            Episodes in Microdrama Plots: {lockedCanonLabel}. Choose what you want to plan.
           </p>
+          <fieldset className="mt-6 grid gap-3 sm:grid-cols-2">
+            <legend className="mb-2 text-sm font-semibold">Planning route</legend>
+            {(["pre_monet", "post_monet"] as const).map((candidate) => {
+              const unavailable = candidate === "post_monet" && postMonetCanonicalChoices.length === 0;
+              return (
+              <label key={candidate} className={`rounded-xl border p-4 ${unavailable ? "cursor-not-allowed opacity-60" : "cursor-pointer"} ${flowType === candidate ? "border-indigo-500 bg-indigo-50/60 dark:bg-indigo-950/25" : "border-border"}`}>
+                <span className="flex items-start gap-3">
+                  <input type="radio" name="plot-lab-flow" disabled={unavailable} checked={flowType === candidate} onChange={() => {
+                    setFlowType(candidate);
+                    if (candidate === "post_monet") {
+                      if (savedMonetizationEpisode) setMonetizationEpisodeInput(String(savedMonetizationEpisode));
+                      setPostRouteSetupOpen(true);
+                    }
+                  }} className="mt-1 h-4 w-4" />
+                  <span>
+                    <span className="block font-semibold">{candidate === "pre_monet" ? "Pre Monet" : "Post Monet"}</span>
+                    <span className="mt-1 block text-sm leading-5 text-muted-foreground">{candidate === "pre_monet" ? "Build the opening through the monetization episode." : unavailable ? "Add the monetization episode to Microdrama Plots before continuing after it." : "Continue after the monetization episode without changing existing episodes."}</span>
+                  </span>
+                </span>
+              </label>
+              );
+            })}
+          </fieldset>
+          {flowType === "pre_monet" ? (
+            <p className="mt-4 text-sm leading-6 text-muted-foreground">
+              Levi will choose the strongest earned monetization episode and label it in Microdrama Plots. You do not need to enter a number.
+            </p>
+          ) : flowType === "post_monet" ? (
+            <button type="button" onClick={() => setPostRouteSetupOpen(true)} className={`${buttonBase} mt-4 w-full border border-border bg-background`}>
+              {routeChoiceValid ? `Post Monet starts at Episode ${selectedRouteStart}` : "Set Post Monet start"}
+            </button>
+          ) : null}
+          {flowType === "post_monet" && routeChoiceValid ? <p className="mt-3 text-sm text-muted-foreground">Planning starts at {selectedRouteMissingLabel}. Existing episodes stay unchanged.</p> : null}
+          {flowType === "post_monet" && hasMonetizationEpisode && !postMonetHasCanonicalTarget ? <p role="alert" className="mt-3 text-sm font-medium text-red-600">Episode {selectedMonetizationEpisode} must exist in Microdrama Plots before Post Monet can start.</p> : null}
+          {preMonetNeedsReset ? <div className="mt-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"><p><span className="font-semibold">Pre Monet already exists.</span> Resetting Pre Monet restarts the full series: Episode 1 stays and every later episode is removed.</p><button type="button" disabled={mutating} onClick={() => setPreResetReviewOpen(true)} className={`${buttonBase} mt-3 bg-red-600 text-white`}>Reset Pre Monet episodes</button></div> : null}
+          {!preMonetNeedsReset ? <>
           <label htmlFor="planning-template" className="mt-6 block text-sm font-semibold">
             Instruction template
           </label>
@@ -996,7 +1093,7 @@ export default function SeasonPlanWorkspace({
             Writer instruction
           </label>
           <p className="mt-1 text-sm text-muted-foreground">
-            What should Plot Lab protect, emphasize, or change?
+             {flowType === "post_monet" ? `What should happen next? Focus only on ${routeChoiceValid ? selectedRouteMissingLabel : "the remaining story"}.` : "What should Plot Lab establish and protect on the way to monetization?"}
           </p>
           <div className="mt-2 grid grid-cols-[1fr_auto] items-end gap-2">
             <textarea
@@ -1069,14 +1166,8 @@ export default function SeasonPlanWorkspace({
           ) : null}
           <button
             type="button"
-            disabled={mutating || !guidance.trim()}
-            onClick={() =>
-              void sendAction({
-                kind: "begin_season_plan",
-                mode: "direct",
-                guidance: guidance.trim(),
-              })
-            }
+            disabled={mutating || !guidance.trim() || !routeChoiceValid || preMonetNeedsReset}
+            onClick={() => void beginSelectedRoute("direct")}
             className={`${buttonBase} mt-6 w-full justify-start border border-indigo-500 bg-indigo-600 px-4 text-left text-white`}
           >
             <span>
@@ -1091,14 +1182,8 @@ export default function SeasonPlanWorkspace({
           </button>
           <button
             type="button"
-            disabled={mutating || !guidance.trim()}
-            onClick={() =>
-              void sendAction({
-                kind: "begin_season_plan",
-                mode: "guided",
-                guidance: guidance.trim(),
-              })
-            }
+            disabled={mutating || !guidance.trim() || !routeChoiceValid || preMonetNeedsReset}
+            onClick={() => void beginSelectedRoute("guided")}
             className={`${buttonBase} mt-3 w-full justify-start border border-border bg-background px-4 text-left hover:bg-muted`}
           >
             <span>
@@ -1108,7 +1193,78 @@ export default function SeasonPlanWorkspace({
               </span>
             </span>
           </button>
+          </> : null}
         </div>
+        {postRouteSetupOpen ? (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="post-monet-range-title">
+            <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 id="post-monet-range-title" className="text-lg font-semibold">Choose the monetization episode</h3>
+                  <p className="mt-1 text-sm leading-6 text-muted-foreground">Post Monet starts after this episode. Existing episodes will stay unchanged unless you choose to restart Post Monet.</p>
+                </div>
+                <button type="button" autoFocus={Boolean(savedMonetizationEpisode)} onClick={() => setPostRouteSetupOpen(false)} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Close Post Monet range">
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="mt-4">
+                {savedMonetizationEpisode ? (
+                  <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
+                    <p className="font-semibold">Monetization episode: Episode {savedMonetizationEpisode}</p>
+                    <p className="mt-1">Saved in Microdrama Plots when Pre Monet was finalized.</p>
+                  </div>
+                ) : (
+                  <label className="block text-sm font-semibold">
+                    Which episode is the monetization episode?
+                    <select autoFocus value={monetizationEpisodeInput} onChange={(event) => setMonetizationEpisodeInput(event.target.value)} className="mt-2 min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base font-normal outline-none focus:ring-2 focus:ring-indigo-500">
+                      <option value="">Choose an episode</option>
+                      {postMonetCanonicalChoices.map((episode) => <option key={episode} value={episode}>Episode {episode}</option>)}
+                    </select>
+                    <span className="mt-2 block text-xs font-normal text-muted-foreground">Plot Lab asks only because these episodes do not have a saved monetization label.</span>
+                  </label>
+                )}
+              </div>
+              {hasMonetizationEpisode && !postMonetHasCanonicalTarget ? <p role="alert" className="mt-3 text-sm font-medium text-red-600">Episode {selectedMonetizationEpisode} is not in Microdrama Plots. Choose one of the existing episodes.</p> : null}
+              {routeChoiceValid ? (
+                <div className="mt-4 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-100">
+                  <p className="font-semibold">Keep existing episodes and continue</p>
+                  <p>Kept: {lockedCanonLabel}</p>
+                  {postKnownGapNumbers.length ? <p>Missing before later episodes: {formatEpisodeNumberRanges(postKnownGapNumbers)}.</p> : null}
+                  <p>Planning begins at the first missing episode after the turn: Episode {selectedRouteStart}.</p>
+                </div>
+              ) : null}
+              <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button type="button" onClick={() => setPostRouteSetupOpen(false)} className={`${buttonBase} border border-border bg-background`}>Cancel</button>
+                {postDeletedEpisodeNumbers.length ? <button type="button" disabled={!routeChoiceValid} onClick={() => { setPostRouteSetupOpen(false); setPostRestartReviewOpen(true); }} className={`${buttonBase} border border-red-400 bg-background text-red-700 dark:text-red-300`}>Review Post Monet restart</button> : null}
+                <button type="button" disabled={!routeChoiceValid} onClick={() => setPostRouteSetupOpen(false)} className={`${buttonBase} bg-indigo-600 text-white`}>Keep episodes and continue</button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+        {postRestartReviewOpen ? (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="post-monet-restart-title">
+            <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-red-300 bg-background p-5 shadow-2xl dark:border-red-900">
+              <h3 id="post-monet-restart-title" className="text-lg font-semibold">Restart Post Monet?</h3>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">A recoverable version is saved first. Review exactly what will stay and what will be deleted.</p>
+              <dl className="mt-4 space-y-3 text-sm">
+                <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 dark:border-emerald-900 dark:bg-emerald-950/30"><dt className="font-semibold text-emerald-800 dark:text-emerald-200">Retained</dt><dd className="mt-1">{formatEpisodeNumberRanges(postRetainedEpisodeNumbers) || "None"}</dd></div>
+                <div className="rounded-lg border border-red-300 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950/30"><dt className="font-semibold text-red-800 dark:text-red-200">Deleted from Microdrama Plots</dt><dd className="mt-1">{formatEpisodeNumberRanges(postDeletedEpisodeNumbers) || "None"}</dd></div>
+                <div><dt className="font-semibold">New planning begins</dt><dd>Episode {selectedMonetizationEpisode + 1}</dd></div>
+              </dl>
+              <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setPostRestartReviewOpen(false)} className={`${buttonBase} border border-border bg-background`}>Go back</button><button type="button" disabled={mutating || !postDeletedEpisodeNumbers.length} onClick={async () => { if (await sendAction({ kind: "restart_post_monet_flow", monetizationEpisode: selectedMonetizationEpisode, confirmDeleteEpisodes: true })) setPostRestartReviewOpen(false); }} className={`${buttonBase} bg-red-600 text-white`}>Delete and restart Post Monet</button></div>
+            </div>
+          </div>
+        ) : null}
+        {preResetReviewOpen ? (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="pre-monet-reset-title">
+            <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-red-300 bg-background p-5 shadow-2xl dark:border-red-900">
+              <h3 id="pre-monet-reset-title" className="text-lg font-semibold">Reset the full series?</h3>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">Resetting Pre Monet also removes every Post Monet episode. A recoverable version is saved first.</p>
+              <dl className="mt-4 space-y-3 text-sm"><div className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 dark:border-emerald-900 dark:bg-emerald-950/30"><dt className="font-semibold text-emerald-800 dark:text-emerald-200">Retained</dt><dd className="mt-1">Episode 1</dd></div><div className="rounded-lg border border-red-300 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950/30"><dt className="font-semibold text-red-800 dark:text-red-200">Deleted from Microdrama Plots</dt><dd className="mt-1">{formatEpisodeNumberRanges(preResetDeletedEpisodeNumbers)}</dd></div><div><dt className="font-semibold">New planning begins</dt><dd>Episode 2, through the monetization turn Levi identifies</dd></div></dl>
+              <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={() => setPreResetReviewOpen(false)} className={`${buttonBase} border border-border bg-background`}>Go back</button><button type="button" disabled={mutating} onClick={async () => { if (await sendAction({ kind: "restart" })) setPreResetReviewOpen(false); }} className={`${buttonBase} bg-red-600 text-white`}>Delete episodes and reset series</button></div>
+            </div>
+          </div>
+        ) : null}
       </section>
     );
 
@@ -1124,7 +1280,14 @@ export default function SeasonPlanWorkspace({
       });
   };
   const renderSpine = () => {
-    const monetizationEpisode = draft.monetizationPlan?.targetEpisode ?? 8;
+    const monetizationEpisode = draft.monetizationEpisode ?? draft.monetizationPlan?.targetEpisode;
+    const existingBeforeMonetization = monetizationEpisode
+      ? canonicalEpisodeNumbers.filter((episode) => episode < monetizationEpisode)
+      : [];
+    const existingAfterMonetization = monetizationEpisode
+      ? canonicalEpisodeNumbers.filter((episode) => episode > monetizationEpisode)
+      : [];
+    const isPostMonetSpine = draft.flowType === "post_monet" && Boolean(monetizationEpisode);
     return (
     <div>
       <ArtifactHeader
@@ -1133,11 +1296,34 @@ export default function SeasonPlanWorkspace({
         revised={Boolean(proposal?.parentVersionId)}
         meta={`${lockedCanonLabel} locked · Missing: ${remainingEpisodeLabel}`}
       />
+      {monetizationEpisode && !isPostMonetSpine ? (
+        <div className="mb-3 flex flex-wrap gap-2 text-xs font-semibold" aria-label="Story spine color key">
+          <span className="rounded-full bg-sky-100 px-2.5 py-1 text-sky-800 dark:bg-sky-950/50 dark:text-sky-200">Before monetization</span>
+          <span className="rounded-full bg-amber-100 px-2.5 py-1 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">Monetization episode {monetizationEpisode}</span>
+        </div>
+      ) : null}
+      {isPostMonetSpine ? (
+        <div className="mb-4 overflow-hidden rounded-xl border border-border" aria-label="Full story spine boundary">
+          <div className="border-l-4 border-sky-400 bg-sky-50 px-4 py-3 dark:bg-sky-950/25">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold text-sky-950 dark:text-sky-100">Pre Monet story · Episodes {formatEpisodeNumberRanges([...existingBeforeMonetization, monetizationEpisode!])}</p>
+              <span className="rounded-full border border-amber-400 bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-950 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-100">Episode {monetizationEpisode} · Monetization</span>
+            </div>
+            <p className="mt-1 text-sm text-sky-800 dark:text-sky-200">Already in Microdrama Plots and unchanged.</p>
+          </div>
+          <div className="border-l-4 border-violet-500 border-t-4 border-t-amber-400 bg-violet-50 px-4 py-3 dark:border-t-amber-700 dark:bg-violet-950/25">
+            <p className="font-semibold text-violet-950 dark:text-violet-100">Post Monet spine · Episodes {remainingEpisodeLabel}</p>
+            <p className="mt-1 text-sm text-violet-800 dark:text-violet-200">{existingAfterMonetization.length ? `Later existing episodes ${formatEpisodeNumberRanges(existingAfterMonetization)} stay unchanged; Plot Lab fills the gaps around them.` : "The movements below plan the remaining story."}</p>
+          </div>
+        </div>
+      ) : null}
       <div>
-        {spine.map((movement) => {
-          const ownsMonetization =
+        {spine.map((movement, movementIndex) => {
+          const ownsMonetization = monetizationEpisode !== undefined &&
             movement.approximateStartEpisode <= monetizationEpisode &&
             movement.approximateEndEpisode >= monetizationEpisode;
+          const afterMonetization = monetizationEpisode !== undefined && movement.approximateStartEpisode > monetizationEpisode;
+          const firstAfterMonetization = !isPostMonetSpine && afterMonetization && (movementIndex === 0 || spine[movementIndex - 1].approximateStartEpisode <= monetizationEpisode);
           const movementEpisodeNumbers = Array.from({ length: movement.approximateEndEpisode - movement.approximateStartEpisode + 1 }, (_, index) => movement.approximateStartEpisode + index);
           const lockedMovementEpisodes = movementEpisodeNumbers.filter((number) => canonicalEpisodeNumberSet.has(number));
           const locked = lockedMovementEpisodes.length > 0;
@@ -1154,8 +1340,22 @@ export default function SeasonPlanWorkspace({
           const editing =
             editor?.phase === "story_spine" && editor.id === movement.id;
           return (
-            <CompactRow
+            <div
               key={movement.id}
+              className={ownsMonetization
+                ? "my-2 rounded-lg border-l-4 border-amber-400 bg-amber-50/60 px-3 dark:bg-amber-950/20"
+                : afterMonetization
+                  ? "border-l-4 border-violet-400 bg-violet-50/40 px-3 dark:bg-violet-950/15"
+                  : monetizationEpisode
+                    ? "border-l-4 border-sky-300 bg-sky-50/30 px-3 dark:bg-sky-950/10"
+                    : ""}
+            >
+              {firstAfterMonetization ? (
+                <div className="-mx-3 border-y border-violet-300 bg-violet-100 px-3 py-2 text-sm font-semibold text-violet-900 dark:border-violet-800 dark:bg-violet-950/50 dark:text-violet-100">
+                  Post Monet begins after Episode {monetizationEpisode}
+                </div>
+              ) : null}
+              <CompactRow
               id={movement.id}
               open={openRows.has(movement.id)}
               onToggle={() => toggle(movement.id)}
@@ -1191,15 +1391,16 @@ export default function SeasonPlanWorkspace({
                   />
                 ) : null
               }
-            >
-              <BulletDetails
-                items={[
-                  movement.dramaticPurpose,
-                  movement.dramaticQuestion,
-                  movement.irreversibleTurn,
-                ]}
-              />
-            </CompactRow>
+              >
+                <BulletDetails
+                  items={[
+                    movement.dramaticPurpose,
+                    movement.dramaticQuestion,
+                    movement.irreversibleTurn,
+                  ]}
+                />
+              </CompactRow>
+            </div>
           );
         })}
       </div>
@@ -1227,11 +1428,11 @@ export default function SeasonPlanWorkspace({
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          Choose{" "}
+          Levi preselected {selectedIdeas.length} recommendation{selectedIdeas.length === 1 ? "" : "s"}. Keep or change them, with{" "}
           <span className="font-semibold text-foreground">
             {MIN_SELECTED_STORY_BEATS}–{MAX_SELECTED_STORY_BEATS}
           </span>{" "}
-          additive threads. {TARGET_SELECTED_STORY_BEATS} is recommended.
+          selected before continuing.
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -1329,6 +1530,7 @@ export default function SeasonPlanWorkspace({
                         {selected ? (
                           <BeatTimingControl
                             idea={idea}
+                            routeFlow={draft.flowType}
                             disabled={mutating || isBusy || readOnly}
                             onChange={(activationWindow) => void sendAction({ kind: "set_story_beat_timing", ideaId: idea.id, activationWindow })}
                           />
@@ -1433,22 +1635,9 @@ export default function SeasonPlanWorkspace({
               {SEASON_BEAT_TYPES.map((beatType) => <option key={beatType} value={beatType}>{beatTypeLabels[beatType]}</option>)}
             </select>
           </label>
-          <div>
-            <p className="text-sm font-medium">Activate this beat</p>
-            <div role="group" className="mt-1.5 grid w-full max-w-sm grid-cols-1 rounded-lg border border-border bg-background p-1 sm:grid-cols-2" aria-label="Timing for the new Story beat">
-              {(Object.keys(timingLabels) as SeasonBeatActivationWindow[]).map((window) => (
-                <button
-                  key={window}
-                  type="button"
-                  aria-pressed={customActivationWindow === window}
-                  onClick={() => setCustomActivationWindow(window)}
-                  className={`min-h-11 rounded-md px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${customActivationWindow === window ? "bg-indigo-600 text-white" : "text-muted-foreground hover:bg-muted"}`}
-                >
-                  {timingLabels[window]}
-                </button>
-              ))}
-            </div>
-          </div>
+          <p className="text-sm font-medium text-muted-foreground">
+            Route timing: {draft.flowType === "post_monet" ? timingLabels.post_monetization : timingLabels.pre_monetization}
+          </p>
           {selectedIdeas.length >= MAX_SELECTED_STORY_BEATS ? (
             <p className="text-sm text-amber-700 dark:text-amber-300">
               This will be added as an option. Choose it afterward to replace
@@ -1479,14 +1668,13 @@ export default function SeasonPlanWorkspace({
                     title: customTitle.trim(),
                     promise: customPromise.trim(),
                     beatType: customBeatType as SeasonGeneratedBeatType,
-                    activationWindow: customActivationWindow,
+                    activationWindow: draft.flowType === "post_monet" ? "post_monetization" : "pre_monetization",
                   })
                 ) {
                   setCustomOpen(false);
                   setCustomTitle("");
                   setCustomPromise("");
                   setCustomBeatType("");
-                  setCustomActivationWindow("pre_monetization");
                 }
               }}
               className={`${buttonBase} bg-indigo-600 text-white`}
@@ -1535,6 +1723,7 @@ export default function SeasonPlanWorkspace({
                   {selected ? (
                     <BeatTimingControl
                       idea={idea}
+                      routeFlow={draft.flowType}
                       disabled={mutating || isBusy || readOnly}
                       onChange={(activationWindow) => void sendAction({ kind: "set_story_beat_timing", ideaId: idea.id, activationWindow })}
                     />
@@ -1571,8 +1760,8 @@ export default function SeasonPlanWorkspace({
         return openingMovement ? (
           <section className="mt-5 rounded-xl border border-indigo-300/70 bg-indigo-50/50 p-4 dark:border-indigo-900 dark:bg-indigo-950/20" aria-labelledby="opening-brief-title">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 id="opening-brief-title" className="text-sm font-semibold">Canon handoff after Episode {latestLockedEpisode}</h3>
-              <span className="text-xs text-muted-foreground">Approve this before episode planning</span>
+              <h3 id="opening-brief-title" className="text-sm font-semibold">{hasCanonicalEpisodes ? `Canon handoff after Episode ${latestLockedEpisode}` : "Story opening"}</h3>
+              <span className="text-xs text-muted-foreground">These choices will shape the generated episodes</span>
             </div>
             <p className="mt-3 text-sm leading-6">{openingMovement.whatChanges || openingMovement.irreversibleTurn}</p>
             <div className="mt-3 space-y-2 border-t border-indigo-200 pt-3 dark:border-indigo-900">
@@ -1590,6 +1779,44 @@ export default function SeasonPlanWorkspace({
 
   const renderEpisodes = () => (
     <div>
+      {allPlannedEpisodes.length ? (
+        <div className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-900 dark:bg-indigo-950/20">
+          <p className="text-sm font-semibold">Episodes are ready</p>
+          <p className="mt-1 text-sm text-muted-foreground">Copy every generated episode, or move the complete generated batch to Microdrama Plots.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={mutating || isBusy}
+              onClick={async () => {
+                const text = allPlannedEpisodes
+                  .map((episode) => `Episode ${episode.number}${episode.title ? `: ${episode.title}` : ""}\n\n${episode.plot}`)
+                  .join("\n\n");
+                await navigator.clipboard.writeText(text);
+                setCopiedAllEpisodes(true);
+                window.setTimeout(() => setCopiedAllEpisodes(false), 2000);
+              }}
+              className={`${buttonBase} border border-border bg-background`}
+            >
+              <ClipboardCopy className="mr-2 h-4 w-4" aria-hidden="true" />
+              {copiedAllEpisodes ? "All episodes copied" : `Copy all episodes (${formatEpisodeNumberRanges(allPlannedEpisodes.map((episode) => episode.number))})`}
+            </button>
+            {draft.episodeBatches.filter((batch) => batch.status === "approved").map((batch) => (
+              <button
+                key={batch.id}
+                type="button"
+                disabled={mutating || isBusy}
+                onClick={() => setPublishReviewBatchId(batch.id)}
+                className={`${buttonBase} bg-indigo-600 text-white`}
+              >
+                Move {formatEpisodeNumberRanges(episodeNumbersForBatch(batch))} to Microdrama Plots
+              </button>
+            ))}
+          </div>
+          {draft.episodeBatches.filter((batch) => batch.status === "published").map((batch) => (
+            <p key={batch.id} className="mt-2 text-sm font-medium text-indigo-800 dark:text-indigo-200" role="status">{formatEpisodeNumberRanges(episodeNumbersForBatch(batch))} are in Microdrama Plots.</p>
+          ))}
+        </div>
+      ) : null}
       <div className="space-y-3">
         {[...activeBatchEpisodes].sort((a, b) => a.number - b.number).map((episode) => {
                 const editItem: EditableItem = {
@@ -1601,13 +1828,11 @@ export default function SeasonPlanWorkspace({
                   editor?.phase === "episode_plan" &&
                   editor.id === String(episode.number);
                 const episodeBatch = draft.episodeBatches.find((batch) => episodeNumbersForBatch(batch).includes(episode.number));
-                const reviewStatus = draft.episodeReviews[String(episode.number)]?.status ?? "unreviewed";
-                const regenerated = reviewStatus === "unreviewed" && episode.artifactVersion > 1 && !episode.writerEdited;
-                const reviewOpen = episodeBatch?.status === "review" && reviewStatus !== "source_locked";
+                const spineMovement = spine.find((movement) => episode.number >= movement.approximateStartEpisode && episode.number <= movement.approximateEndEpisode);
                 return (
                   <div
                     key={episode.number}
-                    className={`rounded-xl border px-3 transition-colors ${reviewStatus === "discarded" || regenerated ? "border-amber-500 bg-amber-50/50 dark:border-amber-700 dark:bg-amber-950/25" : "border-border bg-background"}`}
+                    className="rounded-xl border border-border bg-background px-3"
                   >
                   <CompactRow
                     id={`episode-${episode.number}`}
@@ -1629,10 +1854,10 @@ export default function SeasonPlanWorkspace({
                         Episode {episode.number}
                         {episode.title ? ` · ${episode.title}` : ""}
                       </span>
-                      {episodeReviewBadge(reviewStatus, regenerated)}
+                      {spineMovement ? <span className="rounded-full border border-violet-300 bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-200">Spine {spineMovement.order}: {spineMovement.title}</span> : null}
                       </>
                     }
-                    meta={null}
+                    meta={spineMovement ? `Spine range · Episodes ${spineMovement.approximateStartEpisode}–${spineMovement.approximateEndEpisode}` : "Spine section unavailable"}
                     subtitle={episode.openingResponse || episode.changedState}
                     editing={editing}
                     editor={
@@ -1646,30 +1871,6 @@ export default function SeasonPlanWorkspace({
                         />
                       ) : null
                     }
-                    reviewControls={reviewOpen ? (
-                      <div role="group" aria-label={`Review Episode ${episode.number}`} className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
-                        <button
-                          type="button"
-                          disabled={mutating || isBusy || readOnly}
-                          aria-pressed={reviewStatus === "kept"}
-                          onClick={() => void sendAction({ kind: "set_episode_review_status", episodeNumber: episode.number, status: "kept", expectedArtifactVersion: episode.artifactVersion })}
-                          className={`${buttonBase} gap-2 border ${reviewStatus === "kept" ? "border-indigo-500 bg-indigo-600 text-white" : "border-border bg-background hover:bg-muted"}`}
-                        >
-                          <Check className="h-4 w-4" aria-hidden="true" />
-                          Keep
-                        </button>
-                        <button
-                          type="button"
-                          disabled={mutating || isBusy || readOnly}
-                          aria-pressed={reviewStatus === "discarded"}
-                          onClick={() => void sendAction({ kind: "set_episode_review_status", episodeNumber: episode.number, status: "discarded", expectedArtifactVersion: episode.artifactVersion })}
-                          className={`${buttonBase} gap-2 border ${reviewStatus === "discarded" ? "border-amber-500 bg-amber-100 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200" : "border-border bg-background hover:bg-muted"}`}
-                        >
-                          <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                          Discard
-                        </button>
-                      </div>
-                    ) : null}
                   >
                     <p className="text-muted-foreground"><span className="font-medium text-foreground">Full summary:</span> {episode.plot}</p>
                   </CompactRow>
@@ -1702,72 +1903,8 @@ export default function SeasonPlanWorkspace({
       </div>
       {!readOnly && (generationBatch || draft.episodeBatches.some((batch) => ["approved", "published"].includes(batch.status))) ? (
         <div className="mt-6 grid gap-3">
-          {draft.episodeBatches.some((batch) => ["approved", "published"].includes(batch.status)) ? <button
-            type="button"
-            disabled={mutating || isBusy}
-            onClick={async () => {
-              const text = [...activeBatchEpisodes]
-                .sort((a, b) => a.number - b.number)
-                .map((episode) => `Episode ${episode.number}${episode.title ? `: ${episode.title}` : ""}\n\n${episode.plot}`)
-                .join("\n\n");
-              await navigator.clipboard.writeText(text);
-              setCopiedEpisodes(true);
-              window.setTimeout(() => setCopiedEpisodes(false), 2000);
-            }}
-            className={`${buttonBase} border border-border bg-background`}
-          >
-            <ClipboardCopy className="mr-2 h-4 w-4" aria-hidden="true" />
-            {copiedEpisodes ? "Copied" : `Copy ${formatEpisodeNumberRanges(activeBatchEpisodeNumbers)}`}
-          </button> : null}
-          {draft.episodeBatches.filter((batch) => batch.status === "approved").map((batch) => (
-            <button
-              key={batch.id}
-              type="button"
-              disabled={mutating || isBusy}
-              onClick={() => setPublishReviewBatchId(batch.id)}
-              className={`${buttonBase} bg-indigo-600 text-white`}
-            >
-              Move {formatEpisodeNumberRanges(episodeNumbersForBatch(batch))} to Microdrama Plots
-            </button>
-          ))}
-          {draft.episodeBatches.filter((batch) => batch.status === "published").map((batch) => (
-            <p key={batch.id} className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-800 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-200" role="status">
-              {formatEpisodeNumberRanges(episodeNumbersForBatch(batch))} are in Microdrama Plots.
-            </p>
-          ))}
-          {generationBatch ? (
-            plannedMissingEpisodeNumbers.length === 0 ? (
-              <p className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground" role="status">All planned episodes already exist in Microdrama Plots.</p>
-            ) : (
-              <div className="space-y-1">
-                <button
-                  type="button"
-                  disabled={mutating || isBusy}
-                  onClick={async () => {
-                    try {
-                      setCanonicalPreflightError(null);
-                      await onFlushPendingSave?.();
-                      const response = await fetch(`/api/documents/${documentId}/plot-lab/source`, { cache: "no-store" });
-                      const body = await response.json() as { canonicalBoundary?: number; canonicalEpisodeNumbers?: number[]; canonicalPlotIssues?: string[]; error?: string };
-                      if (!response.ok) throw new Error(body.error || "Could not read the latest Microdrama Plots canon.");
-                      if (body.canonicalPlotIssues?.length) throw new Error(body.canonicalPlotIssues.join(" "));
-                      setCanonicalEpisodeNumbersPreview(body.canonicalEpisodeNumbers ?? []);
-                      const refreshedNumbers = body.canonicalEpisodeNumbers ?? canonicalEpisodeNumbers;
-                      if (!missingEpisodeNumbers(refreshedNumbers, generationBatch.endEpisode).length) return;
-                      setRemainingGenerationOpen(true);
-                    } catch (caught) {
-                      setCanonicalPreflightError(caught instanceof Error ? caught.message : "Could not read the latest Microdrama Plots canon.");
-                    }
-                  }}
-                  className={`${buttonBase} border border-border bg-background`}
-                >
-                  Generate remaining episodes
-                </button>
-                <p className="text-sm font-medium text-foreground">Locked canon: {lockedCanonLabel} · Missing: {formatEpisodeNumberRanges(plannedMissingEpisodeNumbers)}</p>
-                <p className="text-xs text-muted-foreground">This generates only the missing episode numbers. Existing canon will not be changed.</p>
-                {canonicalPreflightError ? <p className="text-xs text-red-600" role="alert">{canonicalPreflightError}</p> : null}
-              </div>
-            )
+          {generationBatch && plannedMissingEpisodeNumbers.length === 0 ? (
+            <p className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground" role="status">All planned episodes already exist in Microdrama Plots.</p>
           ) : null}
           {draft.episodeBatches.length > 0 && draft.episodeBatches.every((batch) => batch.status === "published") ? (
             <button
@@ -1867,9 +2004,11 @@ export default function SeasonPlanWorkspace({
       </div>
     ) : phase === "story_beats" ? (
       <div className="flex flex-wrap items-center gap-3">
-        <p className="min-w-48 flex-1 text-sm text-muted-foreground">
-          {storyBeatSelectionMessage(selectedIdeas.length)}
-        </p>
+        <div className="min-w-48 flex-1 text-sm text-muted-foreground">
+          <p>{storyBeatSelectionMessage(selectedIdeas.length)}</p>
+          <p className="mt-1">This generates all missing episodes directly. You can then copy them or move them to Microdrama Plots.</p>
+          {canonicalPreflightError ? <p role="alert" className="mt-1 font-medium text-red-600 dark:text-red-300">{canonicalPreflightError}</p> : null}
+        </div>
         <button
           type="button"
           disabled={mutating || readOnly}
@@ -1882,10 +2021,27 @@ export default function SeasonPlanWorkspace({
         <button
           type="button"
           disabled={mutating || readOnly || !selectionValid}
-          onClick={() => void sendAction({ kind: "build_story_arcs" })}
+          onClick={() => void generateFromStoryBeats()}
           className={`${buttonBase} bg-indigo-600 text-white`}
         >
-          Lock canon & finish the remaining-story plan
+          Generate {formatEpisodeNumberRanges(plannedMissingEpisodeNumbers)}
+        </button>
+      </div>
+    ) : phase === "episode_plan" && generationBatch && plannedMissingEpisodeNumbers.length > 0 ? (
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-48 flex-1 text-sm">
+          <p className="font-semibold">Ready to generate {formatEpisodeNumberRanges(plannedMissingEpisodeNumbers)}</p>
+          <p className="mt-1 text-muted-foreground">Existing episodes stay unchanged. This generates only the missing episode numbers.</p>
+          {draft.warnings.length ? <p className="mt-1 text-amber-700 dark:text-amber-300">{draft.warnings.length} review note{draft.warnings.length === 1 ? "" : "s"} will remain visible.</p> : null}
+          {canonicalPreflightError ? <p role="alert" className="mt-1 font-medium text-red-600 dark:text-red-300">{canonicalPreflightError}</p> : null}
+        </div>
+        <button
+          type="button"
+          disabled={mutating || readOnly}
+          onClick={() => void prepareRemainingGeneration()}
+          className={`${buttonBase} bg-indigo-600 text-white`}
+        >
+          Generate {formatEpisodeNumberRanges(plannedMissingEpisodeNumbers)}
         </button>
       </div>
     ) : draft.warnings.length ? (
@@ -1940,10 +2096,11 @@ export default function SeasonPlanWorkspace({
       <div className="border-b border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-sm text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-100" role="status">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-3 gap-y-1">
           {PRESET_TEST_MODE ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">Preset test mode · no AI calls</span> : null}
-          <span className="font-semibold">Locked canon: {lockedCanonLabel}</span>
+          <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-bold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">{draft.flowType === "post_monet" ? "Post Monet" : "Pre Monet"}</span>
+          <span className="font-semibold">Existing episodes: {lockedCanonLabel}</span>
           <span>Missing: {remainingEpisodeLabel}</span>
-          <span className="text-xs text-indigo-700 dark:text-indigo-300">{planningOnly ? "Planning only · no new episodes generated yet" : "Existing canon remains unchanged"}</span>
-          {canonicalPreflightError ? <span className="w-full font-medium text-red-700 dark:text-red-300">Canon needs attention: {canonicalPreflightError}</span> : null}
+          <span className="w-full text-xs font-medium text-indigo-700 dark:text-indigo-300">{progressMessage}</span>
+          {canonicalPreflightError ? <span className="w-full font-medium text-red-700 dark:text-red-300">Microdrama Plots needs attention: {canonicalPreflightError}</span> : null}
         </div>
       </div>
       <div
@@ -2006,38 +2163,7 @@ export default function SeasonPlanWorkspace({
           </div>
         </div>
       </div>
-      {!readOnly && phase === "episode_plan" && activeEpisodeBatch?.status === "review" ? (
-        <footer className="sticky bottom-0 z-10 border-t border-border bg-background/95 px-4 py-3 shadow-[0_-8px_24px_rgba(0,0,0,0.08)] backdrop-blur sm:px-6" aria-label={`Finalize ${formatEpisodeNumberRanges(activeBatchEpisodeNumbers)}`}>
-          <div className="mx-auto flex max-w-4xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <p className="font-semibold">Review the remaining episodes</p>
-              <p className="mt-1 text-sm text-muted-foreground" aria-live="polite">
-                {formatEpisodeNumberRanges(activeBatchEpisodeNumbers)} · {reviewedCount} of {expectedBatchEpisodeCount} reviewed · {reviewCounts.kept + reviewCounts.source_locked} kept · {reviewCounts.discarded} discarded
-              </p>
-              {error ? <p role="alert" className="mt-1 text-sm font-medium text-red-600 dark:text-red-300">{error}</p> : null}
-            </div>
-            <button
-              type="button"
-              disabled={mutating || isBusy || (missingBatchEpisodeCount === 0 && (reviewCounts.unreviewed > 0 || activeBatchIssues.length > 0 || activeBatchEpisodes.length === 0))}
-              onClick={() => {
-                if (missingBatchEpisodeCount > 0) void sendAction({ kind: "retry_missing_episodes" });
-                else if (reviewCounts.discarded > 0) setRegenerationReviewOpen(true);
-                else void sendAction({ kind: "approve_episode_batch", batchId: activeEpisodeBatch.id });
-              }}
-              className={`${buttonBase} min-w-52 shrink-0 bg-indigo-600 text-white disabled:bg-muted disabled:text-muted-foreground`}
-            >
-              {missingBatchEpisodeCount > 0
-                ? `Generate ${missingBatchEpisodeCount} missing episode${missingBatchEpisodeCount === 1 ? "" : "s"}`
-                : reviewCounts.unreviewed > 0
-                ? `Review ${reviewCounts.unreviewed} more episode${reviewCounts.unreviewed === 1 ? "" : "s"}`
-                : reviewCounts.discarded > 0
-                  ? `Regenerate (${reviewCounts.discarded})`
-                  : `Finalize ${formatEpisodeNumberRanges(activeBatchEpisodeNumbers)}`}
-            </button>
-          </div>
-        </footer>
-      ) : null}
-      {!readOnly && !isBusy && !(phase === "episode_plan" && activeEpisodeBatch?.status === "review") ? (
+      {!readOnly && !isBusy ? (
         <footer className="border-t border-border bg-background p-3">
           <div className="mx-auto max-w-4xl">
             {error ? (
@@ -2103,73 +2229,6 @@ export default function SeasonPlanWorkspace({
           </div>
         </footer>
       ) : null}
-      {regenerationReviewOpen && activeEpisodeBatch ? (
-        <div
-          className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="regeneration-review-title"
-        >
-          <div className="max-h-[85dvh] w-full max-w-xl overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl">
-            <h3 id="regeneration-review-title" className="text-lg font-semibold">
-              Regenerate {discardedBatchEpisodes.length} episode{discardedBatchEpisodes.length === 1 ? "" : "s"}?
-            </h3>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Review exactly what will stay and what Levi will rewrite before generation starts.
-            </p>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <section className="rounded-lg border border-indigo-200 bg-indigo-50/70 p-3 dark:border-indigo-900 dark:bg-indigo-950/20">
-                <h4 className="text-sm font-semibold">Will stay unchanged · {keptBatchEpisodes.length}</h4>
-                <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
-                  {keptBatchEpisodes.map((episode) => <li key={episode.number}>E{episode.number} · {episode.title || "Untitled"}</li>)}
-                </ul>
-              </section>
-              <section className="rounded-lg border border-amber-300 bg-amber-50/70 p-3 dark:border-amber-900 dark:bg-amber-950/20">
-                <h4 className="text-sm font-semibold">Will be regenerated · {discardedBatchEpisodes.length}</h4>
-                <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
-                  {discardedBatchEpisodes.map((episode) => <li key={episode.number}>E{episode.number} · {episode.title || "Untitled"}</li>)}
-                </ul>
-              </section>
-            </div>
-            <div className="mt-4 rounded-lg border border-border p-3 text-sm">
-              <p className="font-semibold">Writer instruction for this plan</p>
-              <p className="mt-1 whitespace-pre-wrap leading-6 text-muted-foreground">{draft.guidance || "No additional instruction."}</p>
-            </div>
-            <label htmlFor="regeneration-instruction" className="mt-4 block text-sm font-semibold">
-              What should change in the regenerated episodes?
-            </label>
-            <textarea
-              id="regeneration-instruction"
-              value={regenerationInstruction}
-              onChange={(event) => setRegenerationInstruction(event.target.value)}
-              rows={4}
-              autoFocus
-              className="mt-2 w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-base leading-7 outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-            <p className="mt-2 text-sm text-muted-foreground">Kept episodes remain locked. Replacement episodes return with an amber background until you review them again.</p>
-            <div className="mt-5 flex flex-wrap justify-end gap-2">
-              <button type="button" onClick={() => setRegenerationReviewOpen(false)} className={`${buttonBase} border border-border bg-background`}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={mutating || !regenerationInstruction.trim()}
-                onClick={async () => {
-                  const expectedArtifactVersions = Object.fromEntries(discardedBatchEpisodes.map((episode) => [String(episode.number), episode.artifactVersion]));
-                  if (await sendAction({ kind: "regenerate_discarded_episodes", batchId: activeEpisodeBatch.id, instruction: regenerationInstruction.trim(), expectedArtifactVersions })) {
-                    setRegenerationInstruction("");
-                    setRegenerationReviewOpen(false);
-                  }
-                }}
-                className={`${buttonBase} gap-2 bg-indigo-600 text-white`}
-              >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                Regenerate E{discardedBatchEpisodes.map((episode) => episode.number).join(", E")}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
       {publishReviewBatch ? (
         <div
           className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-4"
@@ -2182,10 +2241,10 @@ export default function SeasonPlanWorkspace({
               Move {formatEpisodeNumberRanges(episodeNumbersForBatch(publishReviewBatch))} to Microdrama Plots?
             </h3>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Microdrama Plots becomes the single source of truth for these episodes. Plot Lab will recheck canon before publishing.
+              Microdrama Plots becomes the single source of truth for these episodes. Plot Lab will recheck the latest episodes before publishing.
             </p>
             <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50/70 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
-              If any target episode now exists in Microdrama Plots, publishing will stop so the canonical version is never overwritten silently.
+              If any target episode now exists in Microdrama Plots, publishing will stop so an existing episode is never overwritten silently.
             </div>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button type="button" onClick={() => setPublishReviewBatchId(null)} className={`${buttonBase} border border-border bg-background`}>
@@ -2217,7 +2276,7 @@ export default function SeasonPlanWorkspace({
               Generate {formatEpisodeNumberRanges(plannedMissingEpisodeNumbers)}?
             </h3>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Locked canon: {lockedCanonLabel}. Levi will refresh story state from Microdrama Plots and generate only {formatEpisodeNumberRanges(plannedMissingEpisodeNumbers)}. Canonical episodes before or after a gap remain unchanged. This starts generation now.
+              Existing episodes: {lockedCanonLabel}. Levi will refresh the story from Microdrama Plots and generate only {formatEpisodeNumberRanges(plannedMissingEpisodeNumbers)}. Episodes before or after a gap remain unchanged. This starts generation now.
             </p>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button
@@ -2236,7 +2295,7 @@ export default function SeasonPlanWorkspace({
                 }}
                 className={`${buttonBase} bg-indigo-600 text-white`}
               >
-                Generate remaining episodes
+                Generate {formatEpisodeNumberRanges(plannedMissingEpisodeNumbers)}
               </button>
             </div>
           </div>
