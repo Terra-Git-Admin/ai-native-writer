@@ -9,6 +9,7 @@ import type {
   SeasonIdeaPage,
   SeasonMonetizationPlan,
   SeasonOpeningBrief,
+  SeasonPlanFlowType,
   SeasonSpineMovement,
   SeasonSpineRevisionPreview,
   SeasonStoryIdea,
@@ -177,13 +178,15 @@ const storyMapOutput = Output.object({
   schema: jsonSchema<{
     storyState: SeasonStoryState;
     spine: SeasonSpineMovement[];
+    monetizationEpisode: number;
     pages: Array<{ id: string; title: string; lens: SeasonIdeaLens; ideas: SeasonStoryIdea[] }>;
     recommendedIdeaIds: string[];
   }>({
-    type: "object", additionalProperties: false, required: ["storyState", "spine", "pages", "recommendedIdeaIds"],
+    type: "object", additionalProperties: false, required: ["storyState", "spine", "monetizationEpisode", "pages", "recommendedIdeaIds"],
     properties: {
       storyState: storyStateSchema,
       spine: { type: "array", minItems: 1, items: spineMovementSchema },
+      monetizationEpisode: { type: "integer", minimum: 2 },
       pages: { type: "array", minItems: 4, maxItems: 4, items: { type: "object", additionalProperties: false, required: ["id", "title", "lens", "ideas"], properties: { id: { type: "string" }, title: { type: "string" }, lens: { type: "string", enum: ["roles", "relationships", "power", "cinematic"] }, ideas: { type: "array", minItems: 2, maxItems: 2, items: ideaSchema } } } },
       recommendedIdeaIds: { type: "array", minItems: 3, maxItems: 3, items: { type: "string" } },
     },
@@ -326,16 +329,19 @@ function beatCreativeContext(storyState: SeasonStoryState) {
   };
 }
 
-export async function mapSeasonStory(input: { source: SeasonPlanSourcePacket; model: SeasonPlanGemini; guidance?: string }): Promise<{ storyState: SeasonStoryState; spine: SeasonSpineMovement[]; pages: SeasonIdeaPage[]; ideas: SeasonStoryIdea[]; recommendedIdeaIds: string[]; warnings: string[] }> {
+export async function mapSeasonStory(input: { source: SeasonPlanSourcePacket; model: SeasonPlanGemini; guidance?: string; flowType?: SeasonPlanFlowType; monetizationEpisode?: number; routeStartEpisode?: number }): Promise<{ storyState: SeasonStoryState; spine: SeasonSpineMovement[]; monetizationEpisode: number; pages: SeasonIdeaPage[]; ideas: SeasonStoryIdea[]; recommendedIdeaIds: string[]; warnings: string[] }> {
   const mapped = await call<{
     storyState: SeasonStoryState;
     spine: SeasonSpineMovement[];
+    monetizationEpisode: number;
     pages: Array<{ id: string; title: string; lens: SeasonIdeaLens; ideas: SeasonStoryIdea[] }>;
     recommendedIdeaIds: string[];
-  }>(input.model.model, SEASON_MAPPER_PROMPT, { source: formatSeasonPlanSource(input.source), writerGuidance: input.guidance }, storyMapOutput);
+  }>(input.model.model, SEASON_MAPPER_PROMPT, { source: formatSeasonPlanSource(input.source), writerGuidance: input.guidance, flowType: input.flowType, canonicalMonetizationEpisode: input.monetizationEpisode, routeStartEpisode: input.routeStartEpisode }, storyMapOutput);
   const spine = validatedSpine(mapped.spine);
+  const monetizationEpisode = input.flowType === "post_monet" ? input.monetizationEpisode : mapped.monetizationEpisode;
+  if (!monetizationEpisode || monetizationEpisode < Math.max(2, input.routeStartEpisode ?? 1)) throw new Error("Levi returned an invalid monetization episode for this route.");
   const portfolio = normalizeIdeaPortfolio({ pages: mapped.pages, recommendedIdeaIds: mapped.recommendedIdeaIds, storyState: mapped.storyState, spine });
-  return { storyState: mapped.storyState, spine, ...portfolio };
+  return { storyState: mapped.storyState, spine, monetizationEpisode, ...portfolio };
 }
 
 export async function previewSpineRevision(input: { source: SeasonPlanSourcePacket; storyState: SeasonStoryState; spine: SeasonSpineMovement[]; instruction: string; targetMovementId?: string; model: SeasonPlanGemini }): Promise<SeasonSpineRevisionPreview> {
@@ -609,10 +615,14 @@ export async function planSeasonArcs(input: {
   guidance: string;
   writerDirectives?: SeasonWriterDirective[];
   openingBrief?: SeasonOpeningBrief;
+  flowType?: SeasonPlanFlowType;
+  monetizationEpisode?: number;
+  routeStartEpisode?: number;
+  routeEndEpisode?: number;
   model: SeasonPlanGemini;
 }): Promise<{ result: SeasonArcPlanResult; warnings: string[] }> {
-  const startEpisode = Math.max(2, input.source.continuationEpisode);
-  const generated = await call<SeasonArcPlanResult>(input.model.model, SEASON_ARC_PLANNER_PROMPT, {
+  const startEpisode = input.routeStartEpisode ?? Math.max(1, input.source.continuationEpisode);
+  const request = {
     storyState: input.storyState,
     approvedProvisionalSpine: input.spine,
     storyBeats: input.ideas,
@@ -621,11 +631,28 @@ export async function planSeasonArcs(input: {
     writerDirectiveLedger: input.writerDirectives ?? [],
     approvedOpeningBrief: input.openingBrief,
     requiredStartEpisode: startEpisode,
-    lockedThroughEpisode: startEpisode - 1,
+    planningFlow: input.flowType,
+    configuredMonetizationEpisode: input.monetizationEpisode,
+    requiredEndingEpisode: input.routeEndEpisode,
     immutableCanonicalEpisodeNumbers: input.source.canonicalEpisodes.map((episode) => episode.number),
-    targetEndingRange: [32, 35],
-    episodeCountRule: "This is a creative target, not a hard limit. Choose the ending the approved story needs.",
-  }, arcPlanOutput);
+    episodeCountRule: input.routeEndEpisode ? `End exactly at Episode ${input.routeEndEpisode}.` : `Choose a natural ending no earlier than Episode ${Math.max(30, startEpisode)}. Episodes 33-35 are typical only when they are after the required start; extend farther when the story or existing canon needs it. Do not fail because the ending exceeds that typical range.`,
+  };
+  let generated = await call<SeasonArcPlanResult>(input.model.model, SEASON_ARC_PLANNER_PROMPT, request, arcPlanOutput);
+  const canonical = new Set(input.source.canonicalEpisodes.map((episode) => episode.number));
+  const violations = (result: SeasonArcPlanResult) => [...new Set([
+    ...result.threadPlan.flatMap((thread) => [...(thread.setupEpisodeNumbers ?? []), thread.activationEpisode, thread.turnEpisode, thread.payoffEpisode]),
+    ...result.characterThreads.flatMap((thread) => [thread.introductionEpisode, ...(thread.returnEpisodes ?? [])]),
+    ...(input.flowType === "post_monet" ? [] : result.monetizationPlan.setupSteps.map((step) => step.episodeNumber)),
+  ].filter((episode): episode is number => typeof episode === "number" && canonical.has(episode)))].sort((left, right) => left - right);
+  let lockedTargets = violations(generated);
+  if (lockedTargets.length) {
+    generated = await call<SeasonArcPlanResult>(input.model.model, SEASON_ARC_PLANNER_PROMPT, {
+      ...request,
+      validationCorrection: `Your previous plan targeted immutable canonical ${lockedTargets.map((episode) => `Episode ${episode}`).join(", ")}. Move every generated setup, activation, turn, payoff, and character-thread episode into an unlocked missing episode.`,
+    }, arcPlanOutput);
+    lockedTargets = violations(generated);
+  }
+  if (lockedTargets.length) throw new Error(`The episode architecture still targets locked canonical ${lockedTargets.map((episode) => `Episode ${episode}`).join(", ")}.`);
   // Writer-approved selections are application state, not model-authored output.
   const result = input.selectedIdeaIds?.length ? { ...generated, selectedIdeaIds: [...new Set(input.selectedIdeaIds)] } : generated;
   return normalizeArcPlan({ result, nextEpisode: startEpisode, ideas: input.ideas, spine: input.spine.length ? input.spine : undefined });
@@ -642,6 +669,7 @@ export async function writeSeasonArcEpisodes(input: {
   existingEpisodes?: SeasonEpisodePlot[];
   threadPlan?: SeasonThreadPlan[];
   monetizationPlan?: SeasonMonetizationPlan;
+  monetizationEpisode?: number;
   characterThreads?: SeasonCharacterThread[];
   revisionInstruction?: string;
   requestedEpisodeNumbers?: number[];
@@ -650,7 +678,7 @@ export async function writeSeasonArcEpisodes(input: {
 }): Promise<{ episodes: SeasonEpisodePlot[]; missingEpisodeNumbers: number[] }> {
   const expected = input.requestedEpisodeNumbers?.length ? [...new Set(input.requestedEpisodeNumbers)].sort((a, b) => a - b) : input.arcs.flatMap((arc) => Array.from({ length: arc.endEpisode - arc.startEpisode + 1 }, (_, index) => arc.startEpisode + index));
   const selectedIdeas = input.ideas.filter((idea) => idea.preference === "up");
-  const monetizationEpisode = input.monetizationPlan?.targetEpisode ?? 8;
+  const monetizationEpisode = input.monetizationEpisode ?? input.monetizationPlan?.targetEpisode ?? Number.MAX_SAFE_INTEGER;
   const beatEligibilityByEpisode = expected.map((episodeNumber) => ({
     episodeNumber,
     eligibleIdeaIds: selectedIdeas.filter((idea) => idea.activationWindow === "pre_monetization" || episodeNumber > monetizationEpisode).map((idea) => idea.id),

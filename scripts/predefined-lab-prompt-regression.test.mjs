@@ -22,7 +22,26 @@ const iterate = block("PREDEFINED_LAB_ITERATE_PROMPT", "// Predefined Lab Dialog
 const dialoguePass = block("PREDEFINED_LAB_DIALOGUE_PASS_PROMPT", "// Predefined Lab Visual Enhancer prompt");
 const visualPass = block("PREDEFINED_LAB_VISUAL_PASS_PROMPT", "// ─── Entity Extraction");
 
-assert.match(beats, /beat planner v1\.3/);
+assert.match(prompts, /KEY REVEAL SEQUENCE MARKER \(sparse downstream signal\)/);
+assert.match(prompts, /first on-screen introduction in the series of the ML, FL, or primary antagonist/);
+assert.match(prompts, /major plot revelation that materially changes/);
+assert.match(prompts, /Do NOT mark routine entrances/);
+assert.match(prompts, /Most episodes should have zero markers/);
+assert.match(prompts, /Seq N — Location \| time of day \| characters \(reveal\)/);
+assert.match(prompts, /Never put \(reveal\) on an episode heading, Visual beat, dialogue, V\.O\./);
+assert.match(prompts, /Do not rewrite dialogue, visuals, staging, beat order, or any other episode content merely to add the marker/);
+assert.match(prompts, /senior microdrama scriptwriter v1\.7/);
+assert.match(prompts, /senior microdrama scriptwriter v1\.2, writing one of the first three Predefined Episodes/);
+assert.match(prompts, /DRAMA LINE \(mandatory once per sequence\)/);
+assert.match(prompts, /Drama = the sequence's central pressure, how the focal character handles it, and the emotional or narrative turn it causes/);
+assert.match(prompts, /Immediately below every Seq heading, write exactly one Drama line/);
+assert.match(prompts, /normally 15-30 words/);
+assert.match(prompts, /Do not add blocking, gestures, body mechanics/);
+assert.match(prompts, /not a raw video-generation prompt/);
+assert.match(prompts, /If an older draft has no Drama lines, add one per sequence without making any other change/);
+
+assert.match(beats, /beat planner v1\.5/);
+assert.match(beats, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(beats, /Specific Current Turn Instruction from the writer/);
 assert.match(beats, /Remove every earlier detail the feedback contradicts/);
 assert.match(beats, /immediate continuation/);
@@ -31,7 +50,8 @@ assert.match(beats, /Active business/);
 assert.match(beats, /stimulus, involuntary response, attempted control/);
 assert.match(beats, /setting-native props/);
 
-assert.match(dialogue, /dialogue designer v1\.7/);
+assert.match(dialogue, /dialogue designer v1\.9/);
+assert.match(dialogue, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(dialogue, /Human response-chain design/);
 assert.match(dialogue, /10-16 dialogue turns for dialogue-led episodes/);
 assert.match(dialogue, /never propose V\.O\. to reach a band/);
@@ -49,7 +69,9 @@ assert.match(dialogue, /Preserve specificity boundaries/);
 assert.match(dialogue, /Never propose a bracketed placeholder/);
 assert.doesNotMatch(dialogue, /Source Speech Ledger/);
 
-assert.match(draft, /episode writer v1\.5/);
+assert.match(draft, /episode writer v1\.8/);
+assert.match(draft, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
+assert.match(draft, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(draft, /No character waits neutrally/);
 assert.match(draft, /setting-native props/);
 assert.match(draft, /slight extension allowed/);
@@ -70,13 +92,17 @@ assert.match(draft, /blocks a path, body, or prop/);
 assert.match(draft, /major revelation, betrayal, recognition, threat, or reversal/);
 assert.doesNotMatch(draft, /closed Source Speech Ledger/);
 
-assert.match(iterate, /draft reviser v1\.4/);
+assert.match(iterate, /draft reviser v1\.7/);
+assert.match(iterate, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
+assert.match(iterate, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(iterate, /replace neutral waiting/);
 assert.match(iterate, /Preserve approximate duration, not a dialogue quota/);
 assert.match(iterate, /segmented monologue/);
 assert.match(iterate, /blocked action/);
 
-assert.match(dialoguePass, /Dialogue Enhancer v1\.6/);
+assert.match(dialoguePass, /Dialogue Enhancer v1\.9/);
+assert.match(dialoguePass, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
+assert.match(dialoguePass, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(dialoguePass, /No character waits neutrally/);
 assert.match(dialoguePass, /listener reveal something visible/);
 assert.match(dialoguePass, /meaning ledger/);
@@ -90,7 +116,9 @@ assert.match(dialoguePass, /segmented monologue with a token listener/);
 assert.match(dialoguePass, /Audit relationship distance/);
 assert.match(dialoguePass, /return the Current Draft unchanged/);
 
-assert.match(visualPass, /Visual Enhancer v1\.2/);
+assert.match(visualPass, /Visual Enhancer v1\.5/);
+assert.match(visualPass, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
+assert.match(visualPass, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(visualPass, /Hard dialogue lock/);
 assert.match(visualPass, /stimulus -> involuntary leak -> attempted control -> chosen tactic/);
 assert.match(visualPass, /characters standing idle/);
@@ -142,11 +170,11 @@ assert.match(route, /## Final-Export Performance Guide/);
 assert.match(route, /gemini-3\.1-pro-preview/);
 assert.match(route, /thinkingLevel: "high"/);
 
-assert.match(seeds, /Predefined Lab: Build Key Beats v1\.3/);
-assert.match(seeds, /Predefined Lab: Dialogue Design v1\.7/);
-assert.match(seeds, /Predefined Lab: Write Episode Draft v1\.5/);
-assert.match(seeds, /Predefined Lab: Iterate Draft v1\.4/);
-assert.match(seeds, /Predefined Lab: Dialogue Enhancer v1\.6/);
-assert.match(seeds, /Predefined Lab: Visual Enhancer v1\.2/);
+assert.match(seeds, /Predefined Lab: Build Key Beats v1\.5/);
+assert.match(seeds, /Predefined Lab: Dialogue Design v1\.9/);
+assert.match(seeds, /Predefined Lab: Write Episode Draft v1\.8/);
+assert.match(seeds, /Predefined Lab: Iterate Draft v1\.7/);
+assert.match(seeds, /Predefined Lab: Dialogue Enhancer v1\.9/);
+assert.match(seeds, /Predefined Lab: Visual Enhancer v1\.5/);
 
 console.log("Predefined Lab prompt regression checks passed.");

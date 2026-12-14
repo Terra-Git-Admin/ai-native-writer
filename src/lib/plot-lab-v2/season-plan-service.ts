@@ -3,7 +3,7 @@ import { and, desc, eq, ne } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "@/lib/db/schema";
 import { db } from "@/lib/db";
-import { aiJobs, contentLineages, contentTextSnapshots, documents, plotLabActions, plotLabMessages, plotLabSessions, storySpineRevisions, storySpines, tabs } from "@/lib/db/schema";
+import { aiJobs, contentLineages, contentTextSnapshots, documents, documentVersions, plotLabActions, plotLabMessages, plotLabSessions, storySpineRevisions, storySpines, tabs } from "@/lib/db/schema";
 import { captureMicrodramaPlotSpines, captureTextSnapshot } from "@/lib/lineage/content-lineage";
 import { extractEpisodeSections, removeEpisodeSections } from "@/lib/editor/episode-sections";
 import type { PlotLabSessionState } from "@/lib/plot-lab-v2/contracts";
@@ -15,6 +15,7 @@ import {
   episodeBatchById,
   episodeBatchForNumber,
   episodeNumbersForBatch,
+  firstMissingEpisodeNumberAtOrAfter,
   missingEpisodeNumbers,
   hydrateSeasonPlanDraft,
   isSeasonPlanAction,
@@ -32,6 +33,7 @@ import {
   type SeasonPlanConflict,
   type SeasonPlanCheckpoint,
   type SeasonPlanStep,
+  type SeasonPlanFlowType,
   type SeasonWriterDirective,
 } from "@/lib/plot-lab-v2/season-plan-contracts";
 import { resolveSeasonPlanGemini } from "@/lib/plot-lab-v2/season-plan-ai";
@@ -44,6 +46,7 @@ import {
   managedTaggedBlock,
   removeLegacyCandidateSections,
   removeManagedSections,
+  unwrapAllManagedSections,
   upsertManagedSection,
 } from "@/lib/plot-lab-v2/season-plan-managed-content";
 import { SEASON_PLAN_PROMPT_VERSION } from "@/lib/plot-lab-v2/season-plan-prompts";
@@ -94,6 +97,9 @@ function writerDirective(input: {
   voiceTakeId?: string;
   confirmedLockedChange?: boolean;
   target?: { artifactType?: string; artifactId?: string };
+  flowType?: SeasonPlanFlowType;
+  scopeStartEpisode?: number;
+  scopeEndEpisode?: number;
 }): SeasonWriterDirective {
   const targetEpisodes = [...new Set([...input.instruction.matchAll(/episode\s*(\d+)/gi)].map((match) => Number(match[1])).filter((number) => Number.isInteger(number) && number > 0))];
   const targetEpisode = targetEpisodes[0];
@@ -118,8 +124,35 @@ function writerDirective(input: {
     targetArtifactType: input.target?.artifactType as SeasonWriterDirective["targetArtifactType"], targetArtifactId: input.target?.artifactId,
     targetEpisode, targetEpisodes, targetTransitions, directiveKind, scope,
     persistsDownstream: input.sourcePhase !== "episode_plan" || !targetEpisode || durableCharacterOrCanonNote,
+    flowType: input.flowType, status: "active", scopeStartEpisode: input.scopeStartEpisode, scopeEndEpisode: input.scopeEndEpisode,
     confirmedLockedChange: input.confirmedLockedChange === true,
     voiceTakeId: input.voiceTakeId, createdAt: input.now.toISOString(),
+  };
+}
+
+function directiveScope(draft: Pick<PlotLabSeasonPlanDraft, "flowType" | "routeStartEpisode" | "routeEndEpisode">) {
+  return { flowType: draft.flowType, scopeStartEpisode: draft.routeStartEpisode, scopeEndEpisode: draft.routeEndEpisode };
+}
+
+function activeRouteDirectives(draft: PlotLabSeasonPlanDraft): SeasonWriterDirective[] {
+  const canonical = new Set(draft.sourceReceipt?.canonicalEpisodes?.map((episode) => episode.episodeNumber) ?? []);
+  return draft.writerDirectives.filter((directive) => {
+    if (directive.status === "archived") return false;
+    if (directive.flowType && draft.flowType && directive.flowType !== draft.flowType) return false;
+    if (directive.targetEpisodes?.some((episode) => canonical.has(episode))) return false;
+    return true;
+  });
+}
+
+function sourceForRoute(source: SeasonPlanSourcePacket, draft: PlotLabSeasonPlanDraft): SeasonPlanSourcePacket {
+  const routeStartEpisode = draft.routeStartEpisode ?? source.continuationEpisode;
+  const preceding = source.canonicalEpisodes.filter((episode) => episode.number < routeStartEpisode).at(-1);
+  return {
+    ...source,
+    continuationEpisode: routeStartEpisode,
+    continuationAnchorEpisode: preceding?.number ?? Math.max(0, routeStartEpisode - 1),
+    latestAcceptedEpisode: preceding ? { number: preceding.number, text: preceding.text } : undefined,
+    latestAcceptedEpisodes: source.canonicalEpisodes.filter((episode) => episode.number < routeStartEpisode).slice(-3),
   };
 }
 
@@ -136,7 +169,7 @@ export function parseSeasonPlanEnvelope(value: unknown): SeasonPlanEnvelope | nu
       if (!(["direct", "guided"] as unknown[]).includes(action.mode) || !nonEmpty(action.guidance, 5_000)) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose how you want to build and give Levi at least one priority.");
       break;
     case "begin_season_plan":
-      if (!(["direct", "guided"] as unknown[]).includes(action.mode) || (action.guidance != null && typeof action.guidance !== "string")) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose how you want to build the story.");
+      if (!(["direct", "guided"] as unknown[]).includes(action.mode) || !["pre_monet", "post_monet"].includes(String(action.flowType)) || (action.flowType === "post_monet" && (!Number.isInteger(action.monetizationEpisode) || Number(action.monetizationEpisode) < 2)) || (action.guidance != null && typeof action.guidance !== "string")) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose a valid Plot Lab route and Post Monet boundary.");
       break;
     case "preview_spine_revision":
       if (!nonEmpty(action.instruction, 5_000)) throw new SeasonPlanServiceError("INVALID_ACTION", "Describe how the story spine should change.");
@@ -210,8 +243,8 @@ export function parseSeasonPlanEnvelope(value: unknown): SeasonPlanEnvelope | nu
     case "cancel_locked_decision_change":
       if (!nonEmpty(action.impactId, 200)) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose a valid locked-decision change to cancel.");
       break;
-    case "restart_season_from_checkpoint":
-      if (!nonEmpty(action.checkpointId, 200)) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose a valid Plot Lab checkpoint.");
+    case "restart_post_monet_flow":
+      if (!Number.isInteger(action.monetizationEpisode) || Number(action.monetizationEpisode) < 2 || action.confirmDeleteEpisodes !== true) throw new SeasonPlanServiceError("INVALID_ACTION", "Review and confirm the Post Monet deletion before restarting.");
       break;
     case "approve_phase_version":
     case "reject_phase_version":
@@ -267,10 +300,10 @@ function episodeSectionUid(sessionId: string, episodeNumber: number): string {
   return `${sessionId}:episode:${episodeNumber}`;
 }
 
-function episodeTagged(sessionId: string, episode: PlotLabSeasonPlanDraft["episodes"][number]): string {
+function episodeTagged(sessionId: string, episode: PlotLabSeasonPlanDraft["episodes"][number], monetizationTurn = false): string {
   void sessionId;
   return [
-    `[H3] Episode ${episode.number}${episode.title ? `: ${episode.title}` : ""}`,
+    `[H3] Episode ${episode.number}${monetizationTurn ? " · Monetization turn" : ""}${episode.title ? `: ${episode.title}` : ""}`,
     `[P] ${episode.plot}`,
   ].join("\n");
 }
@@ -420,6 +453,7 @@ function jobMode(action: PlotLabSeasonPlanAction, failedStage?: string): "spine"
   if (action.kind === "approve_story_spine") return "ideas";
   if (action.kind === "preview_spine_revision") return "spine_revision";
   if (action.kind === "build_story_arcs") return "arcs";
+  if (action.kind === "generate_episodes_from_story_beats") return "full";
   if (action.kind === "retry_missing_episodes") return "episodes";
   if (action.kind === "regenerate_discarded_episodes" || action.kind === "generate_remaining_episodes") return "episodes";
   if (action.kind === "apply_season_revision") return "revision";
@@ -443,43 +477,8 @@ function statusFor(mode: NonNullable<ReturnType<typeof jobMode>>): PlotLabSeason
 
 const SEASON_STEPS: SeasonPlanStep[] = ["story_spine", "story_beats", "episode_plan"];
 
-function stepJobMode(step: SeasonPlanStep, mode: PlotLabSeasonPlanDraft["mode"]): NonNullable<ReturnType<typeof jobMode>> {
-  if (mode === "direct") return "full";
-  return step === "story_spine" ? "spine" : step === "story_beats" ? "ideas" : "arcs";
-}
-
 function checkpointForStep(draft: PlotLabSeasonPlanDraft, step: SeasonPlanStep): SeasonPlanCheckpoint | undefined {
   return [...draft.checkpoints].reverse().find((checkpoint) => checkpoint.step === step);
-}
-
-function restoreCheckpoint(draft: PlotLabSeasonPlanDraft, checkpoint: SeasonPlanCheckpoint, now: Date, instruction?: string, sourcePhase?: SeasonPlanPhase): PlotLabSeasonPlanDraft {
-  const snapshot = checkpoint.snapshot;
-  const directive = instruction?.trim() ? writerDirective({ instruction, sourcePhase: sourcePhase ?? checkpoint.step, now, confirmedLockedChange: true }) : undefined;
-  const stepIndex = SEASON_STEPS.indexOf(checkpoint.step);
-  const checkpoints = draft.checkpoints.filter((item) => SEASON_STEPS.indexOf(item.step) <= stepIndex);
-  return {
-    ...createEmptySeasonPlanDraft(checkpoint.mode, now.toISOString()),
-    mode: checkpoint.mode,
-    guidance: snapshot.guidance,
-    writerDirectives: directive ? [...snapshot.writerDirectives, directive] : snapshot.writerDirectives,
-    storyState: checkpoint.step === "story_spine" ? undefined : snapshot.storyState,
-    spine: checkpoint.step === "story_spine" ? [] : snapshot.spine,
-    ideaPages: checkpoint.step === "episode_plan" ? snapshot.ideaPages : [],
-    ideas: checkpoint.step === "episode_plan" ? snapshot.ideas : [],
-    openingBrief: checkpoint.step === "episode_plan" ? snapshot.openingBrief : undefined,
-    phaseVersions: snapshot.phaseVersions,
-    checkpoints,
-    lockedDecisions: snapshot.lockedDecisions,
-    sourceReceipt: draft.sourceReceipt,
-    sourceBaseline: draft.sourceBaseline,
-    endingEpisode: draft.endingEpisode,
-    recommendedEndingEpisode: draft.recommendedEndingEpisode,
-    endingExtensionRationale: draft.endingExtensionRationale,
-    activePhase: checkpoint.step,
-    routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} },
-    version: draft.version + 1,
-    updatedAt: now.toISOString(),
-  };
 }
 
 function compactBriefSentence(value: string, maxWords = 26): string {
@@ -657,6 +656,26 @@ function mentionsLockedEpisode(instruction: string, canonicalEpisodeNumbers: Ite
     .filter((episode) => Number.isFinite(episode) && canonical.has(episode));
 }
 
+function lockedCanonInstructionMismatch(instruction: string, canonicalEpisodeNumbers: number[]): number[] | "canon" | null {
+  const text = instruction.trim();
+  if (!text) return null;
+  const asksForCanonChange = /\b(?:change|rewrite|revise|redo|replace|remove|delete|retcon|alter|override)\b.{0,40}\b(?:canon|canonical|locked|existing)\b|\b(?:canon|canonical|locked)\b.{0,40}\b(?:change|rewrite|revise|redo|replace|remove|delete|retcon|alter|override)\b/i.test(text);
+  const mutationLanguage = /\b(?:change|rewrite|revise|redo|replace|remove|delete|retcon|alter|override|fix|add|make|give|move|turn|needs?|should|must)\b/i;
+  const preservationOnly = /\b(?:preserve|keep|respect|unchanged|do not change|don't change|continue from|build (?:on|from))\b/i;
+  const locked = new Set(canonicalEpisodeNumbers);
+  const affected = text
+    .split(/(?<=[.!?\n])\s*/)
+    .flatMap((sentence) => {
+      if (!mutationLanguage.test(sentence) || (preservationOnly.test(sentence) && !/\b(?:but|instead|except)\b/i.test(sentence))) return [];
+      return [...sentence.matchAll(/episode\s*(\d+)/gi)]
+        .map((match) => Number(match[1]))
+        .filter((episode) => locked.has(episode));
+    });
+  const unique = [...new Set(affected)].sort((left, right) => left - right);
+  if (unique.length) return unique;
+  return asksForCanonChange ? "canon" : null;
+}
+
 async function ensureSession(database: Database, input: { documentId: string; userId: string; isAdmin: boolean; expectedRevision: number; action: PlotLabSeasonPlanAction }): Promise<PlotLabSessionState> {
   const repository = new DrizzlePlotLabRepository(database);
   const existing = await repository.getActiveSession(input.documentId, input.userId, input.isAdmin);
@@ -828,6 +847,16 @@ export async function executeSeasonPlanAction(input: {
   const currentSource = await compileSeasonPlanSource(database, input.documentId);
   const now = new Date();
   let draft = session.seasonPlanDraft ? hydrateSeasonPlanDraft(session.seasonPlanDraft, now.toISOString()) : createEmptySeasonPlanDraft(envelope.action.kind === "begin_season_plan" || envelope.action.kind === "prepare_season_plan" ? envelope.action.mode : "guided", now.toISOString());
+  const actionText = envelope.action as unknown as { instruction?: unknown; guidance?: unknown; text?: unknown };
+  const candidateInstruction = [actionText.instruction, actionText.guidance, envelope.action.kind === "season_chat" ? actionText.text : undefined]
+    .find((value): value is string => typeof value === "string" && value.trim().length > 0);
+  if (candidateInstruction) {
+    const mismatch = lockedCanonInstructionMismatch(candidateInstruction, currentSource.canonicalEpisodes.map((episode) => episode.number));
+    if (mismatch) {
+      const target = mismatch === "canon" ? "locked canon" : `locked ${mismatch.map((episode) => `Episode ${episode}`).join(", ")}`;
+      throw new SeasonPlanServiceError("SOURCE_CONFLICT", `This instruction asks Plot Lab to change ${target}. Update those episodes in Microdrama Plots first, or revise the instruction so canon stays unchanged.`, 409);
+    }
+  }
   const invalidatesOpeningBrief = ["edit_established_spine_summary", "apply_spine_revision", "set_story_idea", "set_story_beat_timing", "replace_story_idea_selection", "add_story_idea", "resolve_idea_variant", "submit_phase_feedback"].includes(envelope.action.kind)
     || (envelope.action.kind === "edit_phase_item" && ["story_spine", "story_beats"].includes(envelope.action.phase));
   if (invalidatesOpeningBrief && draft.openingBrief) draft = { ...draft, openingBrief: undefined };
@@ -841,10 +870,14 @@ export async function executeSeasonPlanAction(input: {
     draft.sourceReceipt?.sourceHash &&
     draft.sourceReceipt.sourceHash !== currentSource.receipt.sourceHash
   ) {
-    throw new SeasonPlanServiceError("SOURCE_CONFLICT", "The Writer source changed after this Plot Lab run started. Restart Plot Lab from scratch so Levi uses the current episodes instead of an outdated snapshot.", 409);
+    throw new SeasonPlanServiceError("SOURCE_CONFLICT", "Microdrama Plots changed after this route started. Restart the current Pre or Post Monet flow so Plot Lab uses the latest locked canon.", 409);
   }
   const source = currentSource;
-  let startAt: SeasonPlanStep | undefined = envelope.action.kind === "begin_season_plan" ? "story_spine" : undefined;
+  let startAt: SeasonPlanStep | undefined = envelope.action.kind === "begin_season_plan"
+    ? "story_spine"
+    : envelope.action.kind === "generate_episodes_from_story_beats"
+      ? "episode_plan"
+      : undefined;
   let saveCandidate = false;
   let promoteMaster = false;
   let publishBatchId: SeasonEpisodeBatchId | undefined;
@@ -861,7 +894,7 @@ export async function executeSeasonPlanAction(input: {
       const episode = draft.episodes.find((candidate) => candidate.number === episodeNumber);
       if (!episode || episode.artifactVersion !== impact.expectedArtifactVersions?.[String(episodeNumber)]) throw new SeasonPlanServiceError("SESSION_STALE", `Episode ${episodeNumber} changed before regeneration was confirmed.`, 409);
     }
-    const confirmedDirective = writerDirective({ instruction: impact.instruction, sourcePhase: "episode_plan", now, confirmedLockedChange: true });
+    const confirmedDirective = writerDirective({ instruction: impact.instruction, sourcePhase: "episode_plan", now, confirmedLockedChange: true, ...directiveScope(draft) });
     draft = {
       ...draft,
       writerDirectives: [...draft.writerDirectives, { ...confirmedDirective, targetEpisode: impact.targetEpisodeNumbers[0], targetEpisodes: impact.targetEpisodeNumbers, scope: "target", persistsDownstream: false }],
@@ -874,50 +907,45 @@ export async function executeSeasonPlanAction(input: {
     handledRegenerationConfirmation = true;
   }
 
-  if (envelope.action.kind === "restart_season_from_checkpoint" || (envelope.action.kind === "confirm_locked_decision_change" && !handledRegenerationConfirmation)) {
-    const impact = envelope.action.kind === "confirm_locked_decision_change" ? draft.pendingDecisionImpact : undefined;
-    if (envelope.action.kind === "confirm_locked_decision_change") {
-      if (!impact || impact.id !== envelope.action.impactId) throw new SeasonPlanServiceError("INVALID_ACTION", "That locked-decision preview is no longer current.");
-      if (impact.requiresSourceRetcon && envelope.action.confirmSourceRetcon !== true) throw new SeasonPlanServiceError("LOCKED_CHANGE_CONFIRMATION_REQUIRED", "Confirm that you understand this changes already accepted story facts before rebuilding this route.", 409);
-    }
-    const checkpointId = envelope.action.kind === "restart_season_from_checkpoint" ? envelope.action.checkpointId : impact!.checkpointId;
-    const checkpoint = draft.checkpoints.find((item) => item.id === checkpointId);
-    if (!checkpoint) throw new SeasonPlanServiceError("INVALID_ACTION", "That checkpoint is no longer available.");
+  if (envelope.action.kind === "confirm_locked_decision_change" && !handledRegenerationConfirmation) {
+    throw new SeasonPlanServiceError("INVALID_ACTION", "Locked canon cannot be rebuilt from an intermediate checkpoint. Edit Microdrama Plots or restart the complete Pre or Post Monet flow.", 409);
+  }
+
+  if (envelope.action.kind === "restart_post_monet_flow") {
+    const monetizationEpisode = envelope.action.monetizationEpisode;
+    const canonicalEpisodeNumbers = currentSource.canonicalEpisodes.map((episode) => episode.number);
+    if (!canonicalEpisodeNumbers.includes(monetizationEpisode)) throw new SeasonPlanServiceError("INVALID_ACTION", `Episode ${monetizationEpisode} must exist in Microdrama Plots before Post Monet can start.`);
     assertUsableCanonicalSource(currentSource);
-    startAt = checkpoint.step;
-    const branchMode = stepJobMode(checkpoint.step, checkpoint.mode);
-    let replacementDraft = adoptCurrentCanon(restoreCheckpoint(draft, checkpoint, now, impact?.instruction, impact?.sourcePhase), currentSource, now);
-    if (impact) {
-      const affected = new Set(impact.conflictingDecisionIds);
-      const retainedDecisions = replacementDraft.lockedDecisions.filter((item) => !affected.has(item.id));
-      const supersededDecisions = draft.lockedDecisions
-        .filter((item) => affected.has(item.id))
-        .map((item) => ({ ...item, status: "superseded" as const, supersededBy: "writer-confirmed-change" }));
-      replacementDraft = { ...replacementDraft, lockedDecisions: [...retainedDecisions, ...supersededDecisions], pendingDecisionImpact: undefined };
-    }
-    const model = await resolveSeasonPlanModel();
+    const deletedEpisodeNumbers = canonicalEpisodeNumbers.filter((episode) => episode > monetizationEpisode);
     const replacementSessionId = randomUUID();
-    const branchJobId = randomUUID();
-    const branchStatus: PlotLabSeasonPlanDraft["status"] = checkpoint.step === "story_spine" ? "generating_spine" : checkpoint.step === "story_beats" ? "generating_ideas" : "generating_arcs";
-    replacementDraft = { ...replacementDraft, status: branchStatus, activeJobId: branchJobId, updatedAt: now.toISOString() };
     database.transaction((tx) => {
       assertSourceStillMatches(currentSource, compileSeasonPlanSource(tx as unknown as Database, input.documentId));
       const row = tx.select().from(plotLabSessions).where(and(eq(plotLabSessions.id, session.sessionId), eq(plotLabSessions.revision, envelope.expectedRevision), eq(plotLabSessions.status, "active"))).get();
-      if (!row) throw new SeasonPlanServiceError("SESSION_STALE", "The story route changed before it could restart.", 409);
+      if (!row) throw new SeasonPlanServiceError("SESSION_STALE", "The Post Monet route changed before it could restart.", 409);
       const archived = tx.update(plotLabSessions).set({ status: "archived", archivedAt: now, revision: row.revision + 1, updatedAt: now }).where(and(eq(plotLabSessions.id, row.id), eq(plotLabSessions.revision, row.revision))).run();
-      if (archived.changes !== 1) throw new SeasonPlanServiceError("SESSION_STALE", "The story route changed before it could restart.", 409);
+      if (archived.changes !== 1) throw new SeasonPlanServiceError("SESSION_STALE", "The Post Monet route changed before it could restart.", 409);
+      const plots = tx.select().from(tabs).where(and(eq(tabs.documentId, input.documentId), eq(tabs.type, "microdrama_plots"))).get();
+      if (!plots?.content) throw new SeasonPlanServiceError("INVALID_ACTION", "The Microdrama Plots tab is missing.");
+      tx.insert(documentVersions).values({ id: randomUUID(), documentId: input.documentId, tabId: plots.id, content: plots.content, createdBy: input.userId, createdAt: now }).run();
+      const retainedPlots = removeEpisodeSections(unwrapAllManagedSections(plots.content), deletedEpisodeNumbers);
+      tx.update(tabs).set({ content: retainedPlots, updatedAt: now }).where(eq(tabs.id, plots.id)).run();
+      const retainedSource = compileSeasonPlanSource(tx as unknown as Database, input.documentId);
+      const replacementDraft = {
+        ...createEmptySeasonPlanDraft(draft.mode, now.toISOString(), "post_monet", monetizationEpisode),
+        routeStartEpisode: monetizationEpisode + 1,
+        sourceReceipt: retainedSource.receipt,
+        sourceBaseline: retainedSource,
+      };
       const routeCount = tx.select({ id: plotLabSessions.id }).from(plotLabSessions).where(eq(plotLabSessions.documentId, input.documentId)).all().length;
       tx.insert(plotLabSessions).values({
-        ...row, id: replacementSessionId, status: "active", phase: "queued", revision: 0, activeJobId: branchJobId,
+        ...row, id: replacementSessionId, status: "active", phase: "complete", revision: 0, activeJobId: null,
         pendingSyncActionId: null, failedStage: null, seasonPlanDraftJson: JSON.stringify(replacementDraft), seasonRouteDisposition: "draft",
-        seasonRouteLabel: `Story route ${routeCount + 1}`, seasonRouteParentSessionId: row.id, seasonRouteForkPhase: checkpoint.step,
-        seasonRouteForkVersionId: checkpoint.id, seasonRouteMasteredAt: null, seasonRouteMasteredBy: null,
+        seasonRouteLabel: `Post Monet route ${routeCount + 1}`, seasonRouteParentSessionId: row.id, seasonRouteForkPhase: null,
+        seasonRouteForkVersionId: null, seasonRouteMasteredAt: null, seasonRouteMasteredBy: null,
         createdAt: now, updatedAt: now, archivedAt: null,
       }).run();
-      tx.insert(aiJobs).values({ id: branchJobId, documentId: input.documentId, promptKind: "plot_lab_season_plan", status: "pending", modelId: model.modelId, thinking: true, createdBy: input.userId, plotLabSessionId: replacementSessionId, concurrencyKey: `plot-lab-season:${replacementSessionId}`, sessionRevision: 0, inputSnapshotJson: JSON.stringify({ mode: branchMode, startAt: checkpoint.step, source, draft: replacementDraft, actionId: envelope.actionId, instruction: impact?.instruction, refreshCanon: checkpoint.step !== "story_spine" }), currentStage: checkpoint.step === "story_spine" ? "season_mapping" : checkpoint.step === "story_beats" ? "season_ideation" : "season_arc_planning", createdAt: now }).run();
-      tx.insert(plotLabActions).values({ id: envelope.actionId, actionId: envelope.actionId, documentId: input.documentId, sessionId: row.id, createdBy: input.userId, requestHash: hash, actionKind: envelope.action.kind, baseRevision: envelope.expectedRevision, status: "queued", requestJson: JSON.stringify(envelope), responseJson: JSON.stringify({ replacementSessionId }), jobId: branchJobId, createdAt: now, completedAt: null }).run();
+      tx.insert(plotLabActions).values({ id: envelope.actionId, actionId: envelope.actionId, documentId: input.documentId, sessionId: row.id, createdBy: input.userId, requestHash: hash, actionKind: envelope.action.kind, baseRevision: envelope.expectedRevision, status: "completed", requestJson: JSON.stringify(envelope), responseJson: JSON.stringify({ replacementSessionId }), jobId: null, createdAt: now, completedAt: now }).run();
     });
-    startSeasonPlanJob(branchJobId);
     return new DrizzlePlotLabRepository(database).getSessionThread({ documentId: input.documentId, userId: input.userId, isAdmin: input.isAdmin, sessionId: replacementSessionId, limit: 50 });
   }
 
@@ -935,9 +963,24 @@ export async function executeSeasonPlanAction(input: {
       throw new SeasonPlanServiceError("SOURCE_CONFLICT", "The story changed after scope confirmation. Review the updated locked episodes before generating.", 409);
     }
     const guidance = envelope.action.guidance?.trim() ?? "";
+    const flowType = envelope.action.flowType;
+    const monetizationEpisode = flowType === "post_monet" ? envelope.action.monetizationEpisode : undefined;
+    const canonicalEpisodeNumbers = currentSource.canonicalEpisodes.map((episode) => episode.number);
+    if (flowType === "pre_monet" && canonicalEpisodeNumbers.some((episode) => episode > 1)) {
+      throw new SeasonPlanServiceError("INVALID_ACTION", "Pre Monet starts from Episode 1. Use Restart Pre Monet to preview and remove later canonical episodes first.", 409);
+    }
+    if (flowType === "post_monet" && (!monetizationEpisode || !canonicalEpisodeNumbers.includes(monetizationEpisode))) {
+      throw new SeasonPlanServiceError("INVALID_ACTION", `Episode ${monetizationEpisode} must exist in Microdrama Plots before Post Monet can start.`, 409);
+    }
+    const routeStartEpisode = flowType === "pre_monet"
+      ? firstMissingEpisodeNumberAtOrAfter(canonicalEpisodeNumbers, canonicalEpisodeNumbers.includes(1) ? 2 : 1)
+      : firstMissingEpisodeNumberAtOrAfter(canonicalEpisodeNumbers, monetizationEpisode! + 1);
+    const routeEndEpisode = undefined;
+    const empty = createEmptySeasonPlanDraft(envelope.action.mode, now.toISOString(), flowType, monetizationEpisode);
     draft = upsertSeasonCheckpoint({
-      ...createEmptySeasonPlanDraft(envelope.action.mode, now.toISOString()), guidance,
-      writerDirectives: guidance ? [writerDirective({ instruction: guidance, sourcePhase: "start", now })] : [],
+      ...empty, guidance, routeStartEpisode, routeEndEpisode,
+      endingEpisode: routeEndEpisode, recommendedEndingEpisode: routeEndEpisode,
+      writerDirectives: guidance ? [writerDirective({ instruction: guidance, sourcePhase: "start", now, flowType, scopeStartEpisode: routeStartEpisode, scopeEndEpisode: routeEndEpisode })] : [],
       sourceReceipt: currentSource.receipt, sourceBaseline: currentSource,
     }, "story_spine", now.toISOString());
   } else if (envelope.action.kind === "approve_story_spine") {
@@ -953,8 +996,7 @@ export async function executeSeasonPlanAction(input: {
     if (action.baseVersionId && approved?.id !== action.baseVersionId) throw new SeasonPlanServiceError("SESSION_STALE", "That phase changed before your feedback was submitted.", 409);
     const canonicalEpisodeNumbers = draft.sourceReceipt?.canonicalEpisodes?.map((episode) => episode.episodeNumber) ?? [];
     const lockedEpisodes = mentionsLockedEpisode(action.instruction, canonicalEpisodeNumbers);
-    const changesLockedSpine = action.phase === "story_spine" && canonicalEpisodeNumbers.length > 0;
-    if (approved || changesLockedSpine || lockedEpisodes.length) {
+    if (approved || lockedEpisodes.length) {
       draft = { ...draft, pendingDecisionImpact: buildDecisionImpact(draft, action.phase, action.instruction, now), updatedAt: now.toISOString() };
       mode = null;
     } else {
@@ -962,7 +1004,7 @@ export async function executeSeasonPlanAction(input: {
         ...draft,
         activePhase: action.phase,
         guidance: [draft.guidance, `[${action.phase.replaceAll("_", " ")} feedback] ${action.instruction.trim()}`].filter(Boolean).join("\n"),
-        writerDirectives: [...draft.writerDirectives, writerDirective({ instruction: action.instruction, sourcePhase: action.phase, now, voiceTakeId: action.voiceTakeId })],
+        writerDirectives: [...draft.writerDirectives, writerDirective({ instruction: action.instruction, sourcePhase: action.phase, now, voiceTakeId: action.voiceTakeId, ...directiveScope(draft) })],
         revisionPreview: action.phase === "episode_plan" ? revisionPreview(draft, action.instruction) : draft.revisionPreview,
         updatedAt: now.toISOString(),
       };
@@ -1056,6 +1098,8 @@ export async function executeSeasonPlanAction(input: {
     const { ideaId, activationWindow } = envelope.action;
     if (draft.status !== "ideas_ready") throw new SeasonPlanServiceError("INVALID_ACTION", "Wait until the story ideas are ready.");
     if (!draft.ideas.some((idea) => idea.id === ideaId)) throw new SeasonPlanServiceError("INVALID_ACTION", "That Story beat no longer exists.");
+    const requiredWindow = draft.flowType === "post_monet" ? "post_monetization" : draft.flowType === "pre_monet" ? "pre_monetization" : undefined;
+    if (requiredWindow && activationWindow !== requiredWindow) throw new SeasonPlanServiceError("INVALID_ACTION", `This ${draft.flowType === "post_monet" ? "Post Monet" : "Pre Monet"} route only accepts ${requiredWindow === "post_monetization" ? "after-paywall" : "before/at-paywall"} beats.`);
     const ideas = draft.ideas.map((idea) => idea.id === ideaId ? { ...idea, activationWindow, artifactVersion: idea.artifactVersion + 1 } : idea);
     draft = { ...draft, ideas, ideaPages: draft.ideaPages.map((page) => ({ ...page, ideas: page.ideas.map((idea) => ideas.find((item) => item.id === idea.id) ?? idea) })), updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "replace_story_idea_selection") {
@@ -1104,7 +1148,8 @@ export async function executeSeasonPlanAction(input: {
   } else if (envelope.action.kind === "add_story_idea") {
     const shouldShortlist = selectedStoryBeatIds(draft).length < MAX_SELECTED_STORY_BEATS;
     const firstMovement = draft.spine[0]?.id; const lastMovement = draft.spine.at(-1)?.id;
-    const idea = { id: `writer-${randomUUID()}`, title: envelope.action.title.trim(), promise: envelope.action.promise.trim(), characters: [], canonBridge: "Added by the writer.", exampleEscalation: "Levi will develop this across the approved spine.", possiblePayoff: "Levi will close this by the ending.", episodeReach: "Across multiple spine movements.", origin: "writer" as const, boldness: "grounded" as const, beatType: envelope.action.beatType, recommendedActivationWindow: envelope.action.activationWindow, activationWindow: envelope.action.activationWindow, spineJourney: { introducedMovementIds: firstMovement ? [firstMovement] : [], developedMovementIds: draft.spine.slice(1, -1).map((movement) => movement.id), turnMovementIds: draft.spine.length > 2 ? [draft.spine[Math.floor(draft.spine.length / 2)].id] : [], payoffMovementIds: lastMovement ? [lastMovement] : [], aftermathMovementIds: [] }, characterAnchorUses: [], selected: shouldShortlist, preference: shouldShortlist ? "up" as const : "neutral" as const, whyItWorks: "This is an explicit writer priority.", watchout: "Levi should connect it to existing canon rather than bolt it on.", artifactVersion: 1 };
+    const activationWindow = draft.flowType === "post_monet" ? "post_monetization" as const : draft.flowType === "pre_monet" ? "pre_monetization" as const : envelope.action.activationWindow;
+    const idea = { id: `writer-${randomUUID()}`, title: envelope.action.title.trim(), promise: envelope.action.promise.trim(), characters: [], canonBridge: "Added by the writer.", exampleEscalation: "Levi will develop this across the approved spine.", possiblePayoff: "Levi will close this by the ending.", episodeReach: "Across multiple spine movements.", origin: "writer" as const, boldness: "grounded" as const, beatType: envelope.action.beatType, recommendedActivationWindow: activationWindow, activationWindow, spineJourney: { introducedMovementIds: firstMovement ? [firstMovement] : [], developedMovementIds: draft.spine.slice(1, -1).map((movement) => movement.id), turnMovementIds: draft.spine.length > 2 ? [draft.spine[Math.floor(draft.spine.length / 2)].id] : [], payoffMovementIds: lastMovement ? [lastMovement] : [], aftermathMovementIds: [] }, characterAnchorUses: [], selected: shouldShortlist, preference: shouldShortlist ? "up" as const : "neutral" as const, whyItWorks: "This is an explicit writer priority.", watchout: "Levi should connect it to existing canon rather than bolt it on.", artifactVersion: 1 };
     const pageIndex = draft.ideaPages.findIndex((page) => page.lens === "writer");
     const ideaPages = pageIndex >= 0 ? draft.ideaPages.map((page, index) => index === pageIndex ? { ...page, ideas: [...page.ideas, idea] } : page) : [...draft.ideaPages, { id: "writer-ideas", title: "My ideas", lens: "writer" as const, ideas: [idea], generatedAt: now.toISOString() }];
     draft = { ...draft, ideas: [...draft.ideas, idea], ideaPages, updatedAt: now.toISOString() };
@@ -1117,18 +1162,22 @@ export async function executeSeasonPlanAction(input: {
       spine: draft.spine,
       ideas: draft.ideas,
       selectedIdeaIds: selectedStoryBeatIds(draft),
-      nextEpisode: Math.max(2, currentSource.continuationEpisode),
+      nextEpisode: draft.routeStartEpisode ?? Math.max(2, currentSource.continuationEpisode),
     });
+    const recoveredArcs = recovered.arcs
+      .filter((arc) => arc.endEpisode >= (draft.routeStartEpisode ?? 1) && (!draft.routeEndEpisode || arc.startEpisode <= draft.routeEndEpisode))
+      .map((arc) => ({ ...arc, startEpisode: Math.max(arc.startEpisode, draft.routeStartEpisode ?? arc.startEpisode), endEpisode: draft.routeEndEpisode ? Math.min(arc.endEpisode, draft.routeEndEpisode) : arc.endEpisode }))
+      .filter((arc) => arc.endEpisode >= arc.startEpisode);
     draft = syncSeasonEpisodeWorkflow({
       ...draft,
-      arcs: recovered.arcs,
+      arcs: recoveredArcs,
       threadPlan: recovered.threadPlan,
       characterThreads: recovered.characterThreads,
-      monetizationPlan: recovered.monetizationPlan,
+      monetizationPlan: draft.flowType === "post_monet" ? undefined : recovered.monetizationPlan,
       seasonPromise: recovered.seasonPromise,
-      startEpisode: Math.max(2, currentSource.continuationEpisode),
-      endingEpisode: recovered.endingEpisode,
-      recommendedEndingEpisode: recovered.endingEpisode,
+      startEpisode: draft.routeStartEpisode ?? Math.max(2, currentSource.continuationEpisode),
+      endingEpisode: draft.routeEndEpisode ?? recovered.endingEpisode,
+      recommendedEndingEpisode: draft.routeEndEpisode ?? recovered.endingEpisode,
       warnings: [...new Set([...draft.warnings.filter((warning) => !warning.includes("complete major-arc map")), ...recovered.warnings])],
       failure: undefined,
       failedStage: undefined,
@@ -1147,9 +1196,14 @@ export async function executeSeasonPlanAction(input: {
       return { ...arc, writerGuidance: nextGuidance, contractVersion: changed ? (arc.contractVersion ?? 1) + 1 : (arc.contractVersion ?? 1) };
     }), activePhase: "episode_plan", updatedAt: now.toISOString() };
   } else if (envelope.action.kind === "season_chat") {
-    draft = { ...draft, guidance: [draft.guidance, envelope.action.text.trim()].filter(Boolean).join("\n"), writerDirectives: [...draft.writerDirectives, writerDirective({ instruction: envelope.action.text, sourcePhase: "chat", now, target: envelope.action.target })], updatedAt: now.toISOString() };
-  } else if (envelope.action.kind === "build_story_arcs") {
-    if (envelope.action.instruction?.trim()) draft = { ...draft, guidance: [draft.guidance, envelope.action.instruction.trim()].filter(Boolean).join("\n"), writerDirectives: [...draft.writerDirectives, writerDirective({ instruction: envelope.action.instruction, sourcePhase: "story_beats", now, target: envelope.action.target })], updatedAt: now.toISOString() };
+    draft = { ...draft, guidance: [draft.guidance, envelope.action.text.trim()].filter(Boolean).join("\n"), writerDirectives: [...draft.writerDirectives, writerDirective({ instruction: envelope.action.text, sourcePhase: "chat", now, target: envelope.action.target, ...directiveScope(draft) })], updatedAt: now.toISOString() };
+  } else if (envelope.action.kind === "build_story_arcs" || envelope.action.kind === "generate_episodes_from_story_beats") {
+    if (envelope.action.kind === "generate_episodes_from_story_beats" && draft.sourceReceipt?.canonicalPlotsHash !== currentSource.receipt.canonicalPlotsHash) {
+      throw new SeasonPlanServiceError("SOURCE_CONFLICT", "Microdrama Plots changed after this plan was created. Reopen Plot Lab from the latest episodes before generating.", 409);
+    }
+    const actionInstruction = "instruction" in envelope.action ? envelope.action.instruction?.trim() : undefined;
+    const actionTarget = "target" in envelope.action ? envelope.action.target : undefined;
+    if (actionInstruction) draft = { ...draft, guidance: [draft.guidance, actionInstruction].filter(Boolean).join("\n"), writerDirectives: [...draft.writerDirectives, writerDirective({ instruction: actionInstruction, sourcePhase: "story_beats", now, target: actionTarget, ...directiveScope(draft) })], updatedAt: now.toISOString() };
     draft = { ...draft, openingBrief: approveOpeningBrief(draft, currentSource, now), updatedAt: now.toISOString() };
     draft = lockSeasonPhaseDecisions(draft, "story_beats", now.toISOString());
     draft = upsertSeasonCheckpoint(draft, "episode_plan", now.toISOString());
@@ -1186,7 +1240,7 @@ export async function executeSeasonPlanAction(input: {
       draft = { ...draft, pendingDecisionImpact: impact, updatedAt: now.toISOString() };
       mode = null;
     } else {
-      const directive = writerDirective({ instruction: envelope.action.instruction, sourcePhase: "episode_plan", now });
+      const directive = writerDirective({ instruction: envelope.action.instruction, sourcePhase: "episode_plan", now, ...directiveScope(draft) });
       draft = {
         ...draft,
         writerDirectives: [...draft.writerDirectives, { ...directive, targetEpisode: discardedNumbers[0], targetEpisodes: discardedNumbers, scope: "target", persistsDownstream: false }],
@@ -1213,12 +1267,14 @@ export async function executeSeasonPlanAction(input: {
     }
     publishBatchId = batch.id;
   } else if (envelope.action.kind === "generate_remaining_episodes") {
-    if (!draft.arcs.length || !draft.endingEpisode) throw new SeasonPlanServiceError("INVALID_ACTION", "Finish the three planning steps before generating the remaining episodes.");
+    const generationEndEpisode = draft.routeEndEpisode ?? draft.endingEpisode;
+    const generationStartEpisode = draft.routeStartEpisode ?? draft.startEpisode;
+    if (!draft.flowType || !draft.arcs.length || !generationEndEpisode || !generationStartEpisode) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose Pre or Post Monet and finish the three planning steps before generating episodes.");
     assertUsableCanonicalSource(currentSource);
     const canonicalEpisodeNumbers = currentSource.canonicalEpisodes.map((episode) => episode.number);
-    const missingNumbers = missingEpisodeNumbers(canonicalEpisodeNumbers, draft.endingEpisode);
+    const missingNumbers = missingEpisodeNumbers(canonicalEpisodeNumbers, generationEndEpisode, generationStartEpisode);
     if (!missingNumbers.length) {
-      draft = { ...adoptCurrentCanon(draft, currentSource, now), startEpisode: draft.endingEpisode + 1, episodeBatches: [], status: "review", updatedAt: now.toISOString() };
+      draft = { ...adoptCurrentCanon(draft, currentSource, now), startEpisode: generationEndEpisode + 1, episodeBatches: [], status: "review", updatedAt: now.toISOString() };
       mode = null;
     } else {
       draft = syncSeasonEpisodeWorkflow(adoptCurrentCanon({ ...draft, startEpisode: missingNumbers[0] }, currentSource, now), now.toISOString());
@@ -1281,7 +1337,7 @@ export async function executeSeasonPlanAction(input: {
     draft = { ...draft, conflicts: draft.conflicts.map((conflict) => conflict.id === conflictId ? { ...conflict, resolution } : conflict), updatedAt: now.toISOString() };
   }
 
-  if (envelope.action.kind === "build_story_arcs") {
+  if (envelope.action.kind === "build_story_arcs" || envelope.action.kind === "generate_episodes_from_story_beats") {
     const selected = selectedStoryBeatIds(draft).length;
     if (selected < MIN_SELECTED_STORY_BEATS || selected > MAX_SELECTED_STORY_BEATS) throw new SeasonPlanServiceError("INVALID_ACTION", `Shortlist ${MIN_SELECTED_STORY_BEATS}–${MAX_SELECTED_STORY_BEATS} Story beats before finishing the remaining-story plan.`);
   }
@@ -1378,6 +1434,8 @@ export async function executeSeasonPlanAction(input: {
     const nextStatus = mode === "full" && startAt === "story_spine" ? "generating_spine" : statusFor(mode);
     draft = { ...draft, status: nextStatus, activeJobId: jobId, failedStage: undefined, updatedAt: now.toISOString() };
   }
+  const jobDraft = { ...draft, writerDirectives: activeRouteDirectives(draft) };
+  const jobSource = sourceForRoute(source, jobDraft);
 
   database.transaction((tx) => {
     if (envelope.action.kind === "generate_remaining_episodes") {
@@ -1428,7 +1486,7 @@ export async function executeSeasonPlanAction(input: {
         const managedPlotSectionHashes = { ...draft.routeProjection.managedPlotSectionHashes };
         for (const episode of batchEpisodes) {
           const uid = episodeSectionUid(session.sessionId, episode.number);
-          const result = upsertManagedSection(nextPlots, uid, episodeTagged(session.sessionId, episode));
+          const result = upsertManagedSection(nextPlots, uid, episodeTagged(session.sessionId, episode, draft.flowType === "pre_monet" && episode.number === draft.monetizationEpisode));
           nextPlots = result.content;
           managedPlotSectionUids.push(uid);
           managedPlotSectionHashes[uid] = result.hash;
@@ -1458,7 +1516,7 @@ export async function executeSeasonPlanAction(input: {
         const managedPlotSectionHashes: Record<string, string> = {};
         for (const episode of draft.episodes) {
           const uid = episodeSectionUid(session.sessionId, episode.number);
-          const result = upsertManagedSection(nextPlots, uid, episodeTagged(session.sessionId, episode));
+          const result = upsertManagedSection(nextPlots, uid, episodeTagged(session.sessionId, episode, draft.flowType === "pre_monet" && episode.number === draft.monetizationEpisode));
           nextPlots = result.content;
           managedPlotSectionUids.push(uid);
           managedPlotSectionHashes[uid] = result.hash;
@@ -1469,7 +1527,7 @@ export async function executeSeasonPlanAction(input: {
       }
     }
     if (jobId && mode) {
-      tx.insert(aiJobs).values({ id: jobId, documentId: input.documentId, promptKind: "plot_lab_season_plan", status: "pending", modelId, thinking: true, createdBy: input.userId, plotLabSessionId: session.sessionId, concurrencyKey: `plot-lab-season:${session.sessionId}`, sessionRevision: envelope.expectedRevision + 1, inputSnapshotJson: JSON.stringify({ mode, startAt, source, draft, actionId: envelope.actionId, instruction: "instruction" in envelope.action ? envelope.action.instruction : handledRegenerationConfirmation ? draft.writerDirectives.at(-1)?.instruction : undefined, voiceTakeId: envelope.action.kind === "submit_phase_feedback" ? envelope.action.voiceTakeId : undefined, targetIdeaId: envelope.action.kind === "request_idea_variant" ? envelope.action.ideaId : undefined, targetEpisodeNumbers, batchId: jobBatchId, target: "target" in envelope.action ? envelope.action.target : undefined, refreshCanon: envelope.action.kind === "generate_remaining_episodes" }), currentStage: mode === "arcs" ? "season_arc_planning" : mode === "episodes" || mode === "revision" ? "season_episode_writing" : mode === "ideas" || mode === "additional_page" || mode === "variant" ? "season_ideation" : "season_mapping", createdAt: now }).run();
+      tx.insert(aiJobs).values({ id: jobId, documentId: input.documentId, promptKind: "plot_lab_season_plan", status: "pending", modelId, thinking: true, createdBy: input.userId, plotLabSessionId: session.sessionId, concurrencyKey: `plot-lab-season:${session.sessionId}`, sessionRevision: envelope.expectedRevision + 1, inputSnapshotJson: JSON.stringify({ mode, startAt, source: jobSource, draft: jobDraft, actionId: envelope.actionId, instruction: "instruction" in envelope.action ? envelope.action.instruction : handledRegenerationConfirmation ? draft.writerDirectives.at(-1)?.instruction : undefined, voiceTakeId: envelope.action.kind === "submit_phase_feedback" ? envelope.action.voiceTakeId : undefined, targetIdeaId: envelope.action.kind === "request_idea_variant" ? envelope.action.ideaId : undefined, targetEpisodeNumbers, batchId: jobBatchId, target: "target" in envelope.action ? envelope.action.target : undefined, refreshCanon: false }), currentStage: mode === "arcs" || (mode === "full" && startAt === "episode_plan") ? "season_arc_planning" : mode === "episodes" || mode === "revision" ? "season_episode_writing" : mode === "ideas" || mode === "additional_page" || mode === "variant" ? "season_ideation" : "season_mapping", createdAt: now }).run();
     }
     tx.insert(plotLabActions).values({ id: envelope.actionId, actionId: envelope.actionId, documentId: input.documentId, sessionId: session.sessionId, createdBy: input.userId, requestHash: hash, actionKind: envelope.action.kind, baseRevision: envelope.expectedRevision, status: jobId ? "queued" : "completed", requestJson: JSON.stringify(envelope), responseJson: jobId ? null : JSON.stringify({ seasonPlan: true }), jobId: jobId ?? null, createdAt: now, completedAt: jobId ? null : now }).run();
     const messageText = envelope.action.kind === "season_chat" ? envelope.action.text : envelope.action.kind === "request_idea_page" || envelope.action.kind === "request_idea_variant" || envelope.action.kind === "preview_spine_revision" || envelope.action.kind === "build_story_arcs" || envelope.action.kind === "preview_season_revision" || envelope.action.kind === "submit_phase_feedback" || envelope.action.kind === "regenerate_discarded_episodes" ? envelope.action.instruction : envelope.action.kind === "rate_story_idea" || envelope.action.kind === "rate_season_artifact" || envelope.action.kind === "rate_season_session" ? envelope.action.note : undefined;

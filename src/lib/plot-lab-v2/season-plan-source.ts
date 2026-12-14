@@ -24,6 +24,7 @@ export interface SeasonPlanSourcePacket {
   continuationEpisode: number;
   continuationAnchorEpisode: number;
   latestScriptedEpisode?: number;
+  monetizationEpisode?: number;
   latestAcceptedEpisode?: { number: number; text: string };
   latestAcceptedEpisodes: Array<{ number: number; label: string; text: string; contentHash: string }>;
   canonicalEpisodes: Array<{ number: number; label: string; text: string; contentHash: string }>;
@@ -44,7 +45,7 @@ function normalizedEpisodeText(value: string): string {
   return value.replace(/\r\n?/g, "\n").split("\n").map((line) => line.trim()).join("\n").trim();
 }
 
-export function analyzeSeasonPlanEpisodeContext(content: string | null, fullLimit: number): { text: string; latest?: number; continuationEpisode: number; continuationAnchorEpisode: number; latestEpisode?: { number: number; text: string }; snapshots: Array<{ number: number; label: string; text: string; contentHash: string }>; tail: Array<{ number: number; label: string; text: string; contentHash: string }>; issues: string[] } {
+export function analyzeSeasonPlanEpisodeContext(content: string | null, fullLimit: number): { text: string; latest?: number; continuationEpisode: number; continuationAnchorEpisode: number; monetizationEpisode?: number; latestEpisode?: { number: number; text: string }; snapshots: Array<{ number: number; label: string; text: string; contentHash: string }>; tail: Array<{ number: number; label: string; text: string; contentHash: string }>; issues: string[] } {
   const sections = extractEpisodeSections(content);
   if (sections.length === 0) return { text: "", continuationEpisode: 1, continuationAnchorEpisode: 0, snapshots: [], tail: [], issues: [] };
   const counts = new Map<number, number>();
@@ -52,9 +53,12 @@ export function analyzeSeasonPlanEpisodeContext(content: string | null, fullLimi
   const duplicates = [...counts].filter(([, count]) => count > 1).map(([number]) => number).sort((a, b) => a - b);
   const numbers = [...counts.keys()].sort((a, b) => a - b);
   const empty = sections.filter((section) => normalizedEpisodeText(section.text).split("\n").slice(1).join("\n").trim().length === 0).map((section) => section.number);
+  const monetizationTags = sections.filter((section) => /\bmonetization turn\b/i.test(section.label)).map((section) => section.number);
   const issues = [
+    numbers.length && !numbers.includes(1) ? "Episode 1 is missing while later canonical episodes exist." : "",
     duplicates.length ? `Duplicate canonical episode numbers: ${duplicates.join(", ")}.` : "",
     empty.length ? `Empty canonical episodes: ${[...new Set(empty)].join(", ")}.` : "",
+    monetizationTags.length > 1 ? `Multiple canonical monetization turns: ${monetizationTags.join(", ")}. Keep exactly one.` : "",
   ].filter(Boolean);
   const latest = Math.max(...sections.map((section) => section.number));
   const continuationEpisode = firstMissingEpisodeNumber(numbers);
@@ -67,6 +71,7 @@ export function analyzeSeasonPlanEpisodeContext(content: string | null, fullLimi
     latest,
     continuationEpisode,
     continuationAnchorEpisode,
+    monetizationEpisode: monetizationEpisodeFromLabels(snapshots),
     latestEpisode: latestSection ? { number: latestSection.number, text: latestSection.text } : undefined,
     snapshots,
     tail: snapshots.slice(-2),
@@ -76,6 +81,11 @@ export function analyzeSeasonPlanEpisodeContext(content: string | null, fullLimi
       ...full.map((section) => section.text),
     ].filter(Boolean).join("\n\n"),
   };
+}
+
+function monetizationEpisodeFromLabels(episodes: Array<{ number: number; label: string }>): number | undefined {
+  const tagged = episodes.filter((episode) => /\bmonetization turn\b/i.test(episode.label));
+  return tagged.length === 1 ? tagged[0].number : undefined;
 }
 
 export function compileSeasonPlanSource(
@@ -139,6 +149,7 @@ export function compileSeasonPlanSource(
     continuationEpisode: canonicalPlots.continuationEpisode,
     continuationAnchorEpisode: canonicalPlots.continuationAnchorEpisode,
     latestScriptedEpisode: scripts.latest,
+    monetizationEpisode: canonicalPlots.monetizationEpisode,
     latestAcceptedEpisode: canonicalPlots.snapshots.find((episode) => episode.number === canonicalPlots.continuationAnchorEpisode),
     latestAcceptedEpisodes: canonicalPlots.snapshots.filter((episode) => episode.number <= canonicalPlots.continuationAnchorEpisode).slice(-2),
     canonicalEpisodes: canonicalPlots.snapshots,
@@ -173,6 +184,7 @@ export function compileSeasonPlanSource(
       continuationAnchorEpisode: canonicalPlots.continuationAnchorEpisode,
       latestPlottedEpisode: canonicalPlots.latest,
       latestScriptedEpisode: scripts.latest,
+      monetizationEpisode: packet.monetizationEpisode,
       sections,
     },
   };
