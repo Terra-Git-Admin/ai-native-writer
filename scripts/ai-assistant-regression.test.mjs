@@ -74,8 +74,8 @@ includes(promptsRoute, "!RETIRED_PROMPT_IDS.has(row.id)", "Retired prompts shoul
 includes(promptsRoute, "status: 410", "Retired prompts should not be updateable.");
 excludes(seedPrompts, 'id: "prepare_character_questionnaire"', "Retired questionnaire prompt should not be seeded.");
 includes(seedPrompts, 'label: "Workbook Chat Mode v1.3"', "The revised Workbook chat prompt should carry a new version label.");
-includes(seedPrompts, 'label: "Predefined Lab: Write Episode Draft v1.5"', "The predefined draft prompt should carry the current version.");
-includes(seedPrompts, 'label: "Predefined Lab: Iterate Draft v1.4"', "The predefined revision prompt should carry the current version.");
+includes(seedPrompts, 'label: "Predefined Lab: Write Episode Draft v1.8"', "The predefined draft prompt should carry the current version.");
+includes(seedPrompts, 'label: "Predefined Lab: Iterate Draft v1.7"', "The predefined revision prompt should carry the current version.");
 includes(prompts, "Whenever the episode changes to a different location", "Predefined drafts should establish every actual location change visually.");
 includes(prompts, "If a location change lacks one, add it before action or dialogue", "Predefined revisions should restore missing location-establishing visuals.");
 
