@@ -959,9 +959,8 @@ export async function executeSeasonPlanAction(input: {
     }, "story_spine", now.toISOString());
   } else if (envelope.action.kind === "begin_season_plan") {
     assertUsableCanonicalSource(currentSource);
-    if (draft.sourceReceipt?.sourceHash && draft.sourceReceipt.sourceHash !== currentSource.receipt.sourceHash) {
-      throw new SeasonPlanServiceError("SOURCE_CONFLICT", "The story changed after scope confirmation. Review the updated locked episodes before generating.", 409);
-    }
+    // Begin is the intake reconciliation point: the fresh route below pins the
+    // latest saved canon. Source-drift guards remain active after generation starts.
     const guidance = envelope.action.guidance?.trim() ?? "";
     const flowType = envelope.action.flowType;
     const monetizationEpisode = flowType === "post_monet" ? envelope.action.monetizationEpisode : undefined;
