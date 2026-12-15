@@ -763,6 +763,7 @@ export async function createOrReuseGenerationRun(input: {
   targetPlotSectionUid?: string | null;
   targetPlotSpineId?: string | null;
   targetPlotSpineRevisionId?: string | null;
+  baseTargetPlotSpineRevisionId?: string | null;
   targetEpisodeNumber?: number | null;
   targetTitle?: string | null;
   selectedContext?: unknown;
@@ -816,7 +817,11 @@ export async function createOrReuseGenerationRun(input: {
       textRaw: input.targetPlotText,
       snapshotKind: "plot_selected",
       createdBy: input.createdBy,
-      metadata: { source: "predefined_lab_generation_run" },
+      metadata: {
+        source: "predefined_lab_generation_run",
+        workingCopy: true,
+        baseTargetPlotSpineRevisionId: input.baseTargetPlotSpineRevisionId ?? null,
+      },
     });
   }
 

@@ -34,7 +34,7 @@
     "test:document-organization": "node --experimental-strip-types scripts/document-organization.test.mjs",
     "test:ad-lab": "node --experimental-strip-types scripts/ad-lab-regression.test.mjs",
     "test:ads-library": "node --experimental-strip-types scripts/ads-library.test.mjs",
-    "test:predefined-lab-prompts": "node scripts/predefined-lab-prompt-regression.test.mjs",
+    "test:predefined-lab-prompts": "node scripts/predefined-lab-prompt-regression.test.mjs && node --experimental-strip-types scripts/predefined-lab-working-source.test.mjs",
     "test:voice-context": "node --experimental-strip-types scripts/voice-context-analyzer.test.mjs",
     "test:predefined-bulk": "node --experimental-strip-types scripts/predefined-bulk-regression.test.mjs",
     "test:predefined-bulk:v2-smoke": "tsx scripts/predefined-bulk-workflow-v2.smoke.ts",
