@@ -102,3 +102,10 @@ Failed approaches and what worked instead. Check before trying similar approache
 - **What worked:** Reuse the established same-project encryption configuration without emitting its value, save the provider key into the worktree-local database through the normal admin settings API, restart the server, then verify provider status, intended model availability, and `/docs` independently. This restored Google/Gemini availability without a paid generation.
 - **Note for next time:** Before handing over ANW localhost, verify the exact worktree and port: auth/bypass works, documents are visible, target feature flags are active, `ENCRYPTION_KEY` is valid, at least one provider is configured and decryptable, `/api/ai/models` contains the intended model, and errors are actionable. Never ask Vikas to rediscover this prerequisite from the UI.
 
+## 2026-12-15 - Session documentation diverged across Git worktrees
+
+- **What failed:** Start-session reported stale release state even though end-session had run after most releases. The canonical checkout remained dirty and far behind upstream, while many feature worktrees carried different uncommitted `MEMORY.md`/`ERRORS.md` entries.
+- **Root cause:** End-session wrote repository docs relative to the active worktree, but start-session read only the canonical project path. There was no reconciliation step, no clean-tree invariant, and older writes did not always force UTF-8. Project status/backlog/runbook files were also outside the end-session update contract.
+- **What worked:** `D:/plotpix/BACKLOG.md` and `C:/Users/vikas/.codex/claude-project-context/global-sessions.md` retained the reliable cross-worktree release history. Reconcile those central sources into curated repository docs on a current-upstream docs branch.
+- **Note for next time:** End-session must never append repository state into an arbitrary post-commit worktree. Update durable repo docs before release on the owning branch, or use an explicit docs branch. Start-session must compare central session state, upstream/canonical Git state, and repo docs and surface any divergence.
+

@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "dev:levi": "next dev -p 3012",
+    "local:check": "node scripts/local-readiness.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -36,6 +37,7 @@
     "test:ads-library": "node --experimental-strip-types scripts/ads-library.test.mjs",
     "test:predefined-lab-prompts": "node scripts/predefined-lab-prompt-regression.test.mjs && node --experimental-strip-types scripts/predefined-lab-working-source.test.mjs",
     "test:voice-context": "node --experimental-strip-types scripts/voice-context-analyzer.test.mjs",
+    "test:local-readiness": "node --test scripts/local-readiness.test.mjs",
     "test:predefined-bulk": "node --experimental-strip-types scripts/predefined-bulk-regression.test.mjs",
     "test:predefined-bulk:v2-smoke": "tsx scripts/predefined-bulk-workflow-v2.smoke.ts",
     "test:predefined-bulk:v2-migration": "node scripts/predefined-bulk-workflow-v2-migration.test.mjs",
