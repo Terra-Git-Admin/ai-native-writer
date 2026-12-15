@@ -8,6 +8,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "release:job-gate": "node scripts/anw-release-job-gate.cjs",
+    "test:release-job-gate": "node --test scripts/anw-release-job-gate.test.cjs",
     "lineage:export-report": "node scripts/lineage-export-report.cjs",
     "lineage:plot-lab-training": "node scripts/plot-lab-training-run.cjs",
     "lineage:plot-lab-preflight": "node scripts/plot-lab-live-preflight.cjs",
