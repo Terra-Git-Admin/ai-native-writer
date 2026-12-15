@@ -117,6 +117,7 @@ interface EditorProps {
   onCommentMarkClick?: (commentMarkId: string) => void;
   onHeadingsChange?: (headings: HeadingItem[]) => void;
   onCommentMarkPositions?: (positions: Record<string, number>) => void;
+  onSaved?: (saved: { tabId: string; content: string; updatedAt: string | null }) => void;
   initialUpdatedAt?: string | null;
 }
 
@@ -160,6 +161,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(
     onCommentMarkClick,
     onHeadingsChange,
     onCommentMarkPositions,
+    onSaved,
     initialUpdatedAt,
   },
   ref
@@ -990,6 +992,11 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(
           setSaveError(null);
           setConflictDetected(false);
           setPendingServerContent(null);
+          onSaved?.({
+            tabId,
+            content: contentStr,
+            updatedAt: typeof data.updatedAt === "string" ? data.updatedAt : null,
+          });
           trace("client.save.ok", {
             reqId,
             status: res.status,
@@ -1050,7 +1057,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(
         }
       }
     },
-    [documentId, tabId, isOwner, matchesLastSavedContent]
+    [documentId, tabId, isOwner, matchesLastSavedContent, onSaved]
   );
 
   // Poll for tab updates (picks up comment marks added by reviewers).

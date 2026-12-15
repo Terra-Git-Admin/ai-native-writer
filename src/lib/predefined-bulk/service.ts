@@ -249,7 +249,7 @@ export async function createPredefinedBulkRun(input: {
         plotSectionUid: episode.sectionUid,
         plotText: episode.content,
         plotHash: episode.hash,
-        promptText: buildPredefinedPromptBoxValue(episode, parseDocumentOrientation(doc.orientation)),
+        promptText: buildPredefinedPromptBoxValue(parseDocumentOrientation(doc.orientation)),
         status: "pending" as const,
         currentStage: "pending" as const,
         attemptCount: 0,
@@ -900,8 +900,8 @@ async function processItem(run: BulkRun, item: BulkItem, signal: AbortSignal) {
     beats = await generateStage({
       mode: "predef_lab_beats", modelId: run.modelId, orientation, signal,
       context: buildPredefinedLabContext({
-        mode: "predef_lab_beats", selectedPredefs: previous, promptText: item.promptText,
-        turnInstruction: "Build key beats from the editable prompt source.", beatPlan: "", dialogueDesign: "", draft: "",
+        mode: "predef_lab_beats", selectedPredefs: previous, savedPlotText: item.plotText, guidanceText: item.promptText,
+        turnInstruction: "Build key beats from the saved plot snapshot.", beatPlan: "", dialogueDesign: "", draft: "",
       }),
     });
     await db.update(predefinedBulkRunItems).set({ beatsOutput: beats, updatedAt: new Date() }).where(eq(predefinedBulkRunItems.id, item.id));
@@ -911,7 +911,7 @@ async function processItem(run: BulkRun, item: BulkItem, signal: AbortSignal) {
     dialogue = await generateStage({
       mode: "predef_lab_dialogue_design", modelId: run.modelId, orientation, signal,
       context: buildPredefinedLabContext({
-        mode: "predef_lab_dialogue_design", selectedPredefs: previous, promptText: item.promptText,
+        mode: "predef_lab_dialogue_design", selectedPredefs: previous, savedPlotText: item.plotText, guidanceText: item.promptText,
         turnInstruction: DEFAULT_DIALOGUE_DESIGN_INSTRUCTION, beatPlan: beats, dialogueDesign: "", draft: "",
       }),
     });
@@ -922,7 +922,7 @@ async function processItem(run: BulkRun, item: BulkItem, signal: AbortSignal) {
     draft = await generateStage({
       mode: "predef_lab_draft", modelId: run.modelId, orientation, signal,
       context: buildPredefinedLabContext({
-        mode: "predef_lab_draft", selectedPredefs: previous, promptText: item.promptText,
+        mode: "predef_lab_draft", selectedPredefs: previous, savedPlotText: item.plotText, guidanceText: item.promptText,
         turnInstruction: "Write episode draft from finalized key beats and approved dialogue design.", beatPlan: beats, dialogueDesign: dialogue, draft: "",
       }),
     });
@@ -967,7 +967,8 @@ async function processFeedbackItem(run: BulkRun, item: BulkItem, signal: AbortSi
     context: buildPredefinedLabContext({
       mode: "predef_lab_iterate",
       selectedPredefs: previous,
-      promptText: item.promptText,
+      savedPlotText: item.plotText,
+      guidanceText: item.promptText,
       turnInstruction: run.feedbackText,
       beatPlan: item.beatsOutput ?? "",
       dialogueDesign: item.dialogueOutput ?? "",
@@ -1091,7 +1092,8 @@ async function processEnhancementItem(run: BulkRun, item: BulkItem, signal: Abor
       context: buildPredefinedLabContext({
         mode: "predef_lab_dialogue_pass",
         selectedPredefs: previous,
-        promptText: item.promptText,
+        savedPlotText: item.plotText,
+        guidanceText: item.promptText,
         turnInstruction: "Enhance dialogue rhythm and human response without changing meaning, facts, knowledge, order, outcome, or ending.",
         beatPlan: "",
         dialogueDesign: "",
@@ -1121,7 +1123,8 @@ async function processEnhancementItem(run: BulkRun, item: BulkItem, signal: Abor
       context: buildPredefinedLabContext({
         mode: "predef_lab_visual_pass",
         selectedPredefs: previous,
-        promptText: item.promptText,
+        savedPlotText: item.plotText,
+        guidanceText: item.promptText,
         turnInstruction: "Enhance visual performance while preserving every dialogue word, speaker, modality, and turn.",
         beatPlan: "",
         dialogueDesign: "",

@@ -761,6 +761,8 @@ export async function createOrReuseGenerationRun(input: {
   labRunId?: string | null;
   targetPlotText?: string | null;
   targetPlotSectionUid?: string | null;
+  targetPlotSpineId?: string | null;
+  targetPlotSpineRevisionId?: string | null;
   targetEpisodeNumber?: number | null;
   targetTitle?: string | null;
   selectedContext?: unknown;
@@ -780,7 +782,24 @@ export async function createOrReuseGenerationRun(input: {
 
   let spineId: string | null = null;
   let spineRevisionId: string | null = null;
-  if (input.targetPlotText?.trim()) {
+  if (input.targetPlotSpineId && input.targetPlotSpineRevisionId) {
+    const exactRevision = await db
+      .select({ id: storySpineRevisions.id })
+      .from(storySpineRevisions)
+      .where(
+        and(
+          eq(storySpineRevisions.id, input.targetPlotSpineRevisionId),
+          eq(storySpineRevisions.spineId, input.targetPlotSpineId),
+          eq(storySpineRevisions.documentId, input.documentId)
+        )
+      )
+      .limit(1);
+    if (!exactRevision[0]) {
+      throw new Error("Selected plot lineage revision does not belong to this document.");
+    }
+    spineId = input.targetPlotSpineId;
+    spineRevisionId = input.targetPlotSpineRevisionId;
+  } else if (input.targetPlotText?.trim()) {
     spineId = await findOrCreateSpine({
       documentId: input.documentId,
       sectionUid: input.targetPlotSectionUid ?? null,

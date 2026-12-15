@@ -19,7 +19,7 @@ export interface PredefinedLabWriterInstruction {
 }
 
 export const DEFAULT_DIALOGUE_DESIGN_INSTRUCTION =
-  "Build a source-bound dialogue plan from the finalized key beats and editable prompt source. Preserve the prompt facts and order; plan reciprocal participation and source-responsive dialogue density without adding new characters, conflicts, revelations, or scene events.";
+  "Build a source-bound dialogue plan from the finalized key beats and saved plot snapshot. Preserve the plot facts and order; plan reciprocal participation and source-responsive dialogue density without adding new characters, conflicts, revelations, or scene events.";
 
 const PORTRAIT_PROMPT_BOX_INSTRUCTION =
   "Convert the selected plot into an approximately 1-1.5 minute playable microdrama episode. Preserve its causal events, character knowledge, relationships, order, and ending. Begin every scene already in motion. Use clear location geography, active character business, expressive blocking, setting-native props, stimulus-linked microexpressions, and emotionally responsive dialogue. Match dialogue density to whether the episode is dialogue-led, mixed, or action-led. Do not collapse a plot-specified conversation, argument, confrontation, or revelation into one character speaking at length while the other contributes only a token response. The episode may extend slightly when a meaningful reaction or exchange needs room.";
@@ -28,22 +28,22 @@ const LANDSCAPE_PROMPT_BOX_INSTRUCTION =
   "Write this approximately 2-minute story milestone in the established landscape format. Follow the selected plot faithfully and move the chapter forward through cinematic action, spatially clear staging, environment, dialogue, and internal voice where useful. Escalate toward the chapter's eventual monetization cliffhanger without forcing this milestone to end on its own cliffhanger.";
 
 export function buildPredefinedPromptBoxValue(
-  selectedPlot: { content: string },
   orientation: DocumentOrientation
 ): string {
-  const unitLabel = orientation === "landscape" ? "Target Milestone" : "Target Episode";
   const instruction =
     orientation === "landscape" ? LANDSCAPE_PROMPT_BOX_INSTRUCTION : PORTRAIT_PROMPT_BOX_INSTRUCTION;
-  return `${unitLabel}:\n${selectedPlot.content.trim()}\n\nInstruction:\n${instruction}`;
+  return instruction;
 }
 
 export function buildEpisodeSourceContract({
-  promptText,
+  savedPlotText,
+  guidanceText,
   turnInstruction,
   writerInstructionHistory = [],
   currentInstructionCanonOverrideConfirmed = false,
 }: {
-  promptText: string;
+  savedPlotText: string;
+  guidanceText: string;
   turnInstruction: string;
   writerInstructionHistory?: PredefinedLabWriterInstruction[];
   currentInstructionCanonOverrideConfirmed?: boolean;
@@ -54,8 +54,8 @@ export function buildEpisodeSourceContract({
 - An instruction may change established continuity, participants, relationships, causal events, revelations, character knowledge, explicit order, or the ending only when the application marks it CANON OVERRIDE CONFIRMED. Without that confirmation, preserve those locked truths and apply the feedback only within them.
 - A confirmed canon override remains authoritative for all downstream stages. Selected previous episodes remain continuity evidence for everything the confirmed override does not change.
 - Generic workflow commands such as "Build key beats" or "Generate episode" do not change story facts.
-- The editable Prompt box is source truth. It contains the target episode outline plus any writer edits, emphasis, skips, or focus notes for this Lab run.
-- Do not use the saved Microdrama Plot text as a hidden override. The selected dropdown episode is provenance only after the Prompt box is populated.
+- The saved Microdrama Plot snapshot below is source truth for this Lab run.
+- Additional Writer Guidance may add emphasis, skips, focus notes, or confirmed canon changes, but it never replaces the saved plot implicitly.
 - Earlier generated Key Beats, Dialogue Design, and Draft are revisable working artifacts, not canon. Never retain a detail merely because an earlier artifact introduced it.
 
 Current Writer Instruction:
@@ -93,14 +93,18 @@ Permitted Dramatization:
 - Text visible on a phone, calendar, note, sign, document, or screen must come from the source or selected continuity; a prop cannot smuggle in a new factual event.
 - Every scene begins already in motion. No character waits neutrally for another character, line, or plot event. Physical stillness must be an active emotional or tactical response.
 
-Editable Prompt:
-${promptText.trim() || "(none)"}`;
+Saved Microdrama Plot Snapshot:
+${savedPlotText.trim() || "(none)"}
+
+Additional Writer Guidance:
+${guidanceText.trim() || "(none)"}`;
 }
 
 export function buildPredefinedLabContext({
   mode,
   selectedPredefs,
-  promptText,
+  savedPlotText,
+  guidanceText,
   turnInstruction,
   beatPlan,
   dialogueDesign,
@@ -110,7 +114,8 @@ export function buildPredefinedLabContext({
 }: {
   mode: PredefinedLabMode;
   selectedPredefs: PredefinedLabContextEpisode[];
-  promptText: string;
+  savedPlotText: string;
+  guidanceText: string;
   turnInstruction: string;
   beatPlan: string;
   dialogueDesign: string;
@@ -119,7 +124,8 @@ export function buildPredefinedLabContext({
   currentInstructionCanonOverrideConfirmed?: boolean;
 }): string {
   const sourceContract = buildEpisodeSourceContract({
-    promptText,
+    savedPlotText,
+    guidanceText,
     turnInstruction,
     writerInstructionHistory,
     currentInstructionCanonOverrideConfirmed,

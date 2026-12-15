@@ -57,6 +57,8 @@ export async function POST(
     turnIndex?: unknown;
     targetPlotText?: unknown;
     targetPlotSectionUid?: unknown;
+    targetPlotSpineId?: unknown;
+    targetPlotSpineRevisionId?: unknown;
     selectedPreviousEpisodes?: unknown;
     writerInstruction?: unknown;
     modelId?: unknown;
@@ -91,6 +93,10 @@ export async function POST(
       targetPlotText: typeof data.targetPlotText === "string" ? data.targetPlotText : null,
       targetPlotSectionUid:
         typeof data.targetPlotSectionUid === "string" ? data.targetPlotSectionUid : null,
+      targetPlotSpineId:
+        typeof data.targetPlotSpineId === "string" ? data.targetPlotSpineId : null,
+      targetPlotSpineRevisionId:
+        typeof data.targetPlotSpineRevisionId === "string" ? data.targetPlotSpineRevisionId : null,
       targetEpisodeNumber: safeEpisodeNumber,
       targetTitle: episodeTitle,
       selectedContext: data.selectedPreviousEpisodes ?? null,
@@ -126,6 +132,10 @@ export async function POST(
         selectedPreviousEpisodes: data.selectedPreviousEpisodes ?? null,
         targetPlotSectionUid:
           typeof data.targetPlotSectionUid === "string" ? data.targetPlotSectionUid : null,
+        targetPlotSpineId:
+          typeof data.targetPlotSpineId === "string" ? data.targetPlotSpineId : null,
+        targetPlotSpineRevisionId:
+          typeof data.targetPlotSpineRevisionId === "string" ? data.targetPlotSpineRevisionId : null,
         targetPlot: inputTextFingerprint(data.targetPlotText),
         enhancementStage:
           typeof data.enhancementStage === "string" ? data.enhancementStage : null,

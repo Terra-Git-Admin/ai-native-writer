@@ -134,6 +134,23 @@ async function runChild(): Promise<void> {
     promptMode: "predef_lab_draft",
   });
   assert.ok(generated.spineRevisionId);
+  const pinnedGeneration = await createOrReuseGenerationRun({
+    documentId: successDocument,
+    createdBy: "lineage-user",
+    labRunId: "predefined-pinned-lineage-run",
+    targetPlotText: "This text must not create a replacement plot revision.",
+    targetPlotSectionUid: `${successSession}:episode:2`,
+    targetPlotSpineId: generated.spineId,
+    targetPlotSpineRevisionId: generated.spineRevisionId,
+    targetEpisodeNumber: 2,
+    targetTitle: successDraft.episodes[0].title,
+    selectedContext: { source: "pinned_fixture" },
+    writerInstruction: "Use the exact saved revision.",
+    modelId: "fixture-model",
+    promptMode: "predef_lab_draft",
+  });
+  assert.equal(pinnedGeneration.spineId, generated.spineId);
+  assert.equal(pinnedGeneration.spineRevisionId, generated.spineRevisionId);
   const predefinedContent = JSON.stringify({
     type: "doc",
     content: [
