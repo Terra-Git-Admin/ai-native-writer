@@ -59,6 +59,7 @@ export async function POST(
     targetPlotSectionUid?: unknown;
     targetPlotSpineId?: unknown;
     targetPlotSpineRevisionId?: unknown;
+    baseTargetPlotSpineRevisionId?: unknown;
     selectedPreviousEpisodes?: unknown;
     writerInstruction?: unknown;
     modelId?: unknown;
@@ -97,6 +98,10 @@ export async function POST(
         typeof data.targetPlotSpineId === "string" ? data.targetPlotSpineId : null,
       targetPlotSpineRevisionId:
         typeof data.targetPlotSpineRevisionId === "string" ? data.targetPlotSpineRevisionId : null,
+      baseTargetPlotSpineRevisionId:
+        typeof data.baseTargetPlotSpineRevisionId === "string"
+          ? data.baseTargetPlotSpineRevisionId
+          : null,
       targetEpisodeNumber: safeEpisodeNumber,
       targetTitle: episodeTitle,
       selectedContext: data.selectedPreviousEpisodes ?? null,
@@ -136,6 +141,10 @@ export async function POST(
           typeof data.targetPlotSpineId === "string" ? data.targetPlotSpineId : null,
         targetPlotSpineRevisionId:
           typeof data.targetPlotSpineRevisionId === "string" ? data.targetPlotSpineRevisionId : null,
+        baseTargetPlotSpineRevisionId:
+          typeof data.baseTargetPlotSpineRevisionId === "string"
+            ? data.baseTargetPlotSpineRevisionId
+            : null,
         targetPlot: inputTextFingerprint(data.targetPlotText),
         enhancementStage:
           typeof data.enhancementStage === "string" ? data.enhancementStage : null,

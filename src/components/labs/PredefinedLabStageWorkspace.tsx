@@ -11,6 +11,7 @@ import {
   buildEpisodeSourceContract,
   buildPredefinedLabContext,
   buildPredefinedPromptBoxValue,
+  parsePredefinedPromptBoxValue,
   type PredefinedLabMode,
   type PredefinedLabWriterInstruction,
 } from "@/lib/ai/predefined-lab-runtime";
@@ -45,6 +46,8 @@ interface RunSourceSnapshot {
   selectedPlot: SectionOption;
   selectedPreviousEpisodes: SectionOption[];
   allPredefinedEpisodes: SectionOption[];
+  effectiveTargetEpisode: string;
+  targetWasEdited: boolean;
   writerGuidance: string;
 }
 
@@ -74,6 +77,7 @@ interface LabTurn {
     selectedPlot: SectionOption;
     selectedPreviousEpisodes: SectionOption[];
     editablePrompt: string;
+    effectiveTargetEpisode: string;
     writerGuidance: string;
     beatPlan: string;
     dialogueDesign: string;
@@ -325,6 +329,7 @@ export default function PredefinedLabStageWorkspace({
   const [sourceRefreshError, setSourceRefreshError] = useState<string | null>(null);
   const predefPickerRef = useRef<HTMLDivElement | null>(null);
   const runSourceRef = useRef<RunSourceSnapshot | null>(null);
+  const promptLoadedPlotIdRef = useRef<string | null>(null);
   const labRunIdRef = useRef(newLabRunId());
   const writerInstructionHistoryRef = useRef<PredefinedLabWriterInstruction[]>([]);
 
@@ -371,6 +376,7 @@ export default function PredefinedLabStageWorkspace({
     setSourceRefreshError(null);
     labRunIdRef.current = newLabRunId();
     writerInstructionHistoryRef.current = [];
+    promptLoadedPlotIdRef.current = null;
     setSelectedPlotId(nextPlotId);
   }
 
@@ -476,10 +482,13 @@ export default function PredefinedLabStageWorkspace({
   useEffect(() => {
     if (!selectedPlotId) {
       setInstruction("");
+      promptLoadedPlotIdRef.current = null;
       return;
     }
-    setInstruction(buildPredefinedPromptBoxValue(orientation));
-  }, [orientation, selectedPlotId]);
+    if (!selectedPlot || promptLoadedPlotIdRef.current === selectedPlotId) return;
+    setInstruction(buildPredefinedPromptBoxValue(orientation, selectedPlot.content));
+    promptLoadedPlotIdRef.current = selectedPlotId;
+  }, [orientation, selectedPlot, selectedPlotId]);
 
   function nextVersion(turnStage: TurnStage) {
     return turns.filter((turn) => turn.stage === turnStage && turn.status === "complete").length + 1;
@@ -503,6 +512,11 @@ export default function PredefinedLabStageWorkspace({
     }
 
     const selectedPlotBeforeRefresh = selectedPlot;
+    const parsedWorkingSource = parsePredefinedPromptBoxValue(instruction);
+    if (parsedWorkingSource.error) {
+      setSourceRefreshError(parsedWorkingSource.error);
+      return null;
+    }
     const selectedPredefsBeforeRefresh = predefOptions.filter((episode) =>
       selectedPredefIds.includes(episode.id)
     );
@@ -532,7 +546,10 @@ export default function PredefinedLabStageWorkspace({
         selectedPlot: activeSelectedPlot,
         selectedPreviousEpisodes: activeSelectedPredefs,
         allPredefinedEpisodes: freshPredefOptions,
-        writerGuidance: instruction,
+        effectiveTargetEpisode: parsedWorkingSource.targetEpisode,
+        targetWasEdited:
+          parsedWorkingSource.targetEpisode.trim() !== activeSelectedPlot.content.trim(),
+        writerGuidance: parsedWorkingSource.instruction,
       };
       runSourceRef.current = snapshot;
       if (activeSelectedPlot.id !== selectedPlotId) {
@@ -564,6 +581,17 @@ export default function PredefinedLabStageWorkspace({
           : tabs;
       if (refreshedTabs.length === 0) {
         throw new Error("Could not load the latest saved plots.");
+      }
+      if (selectedPlot) {
+        const refreshedPlot = resolveFreshOption(getSections(refreshedTabs, "microdrama_plots"), selectedPlot);
+        const parsedWorkingSource = parsePredefinedPromptBoxValue(instruction);
+        if (
+          refreshedPlot &&
+          !parsedWorkingSource.error &&
+          parsedWorkingSource.targetEpisode.trim() === selectedPlot.content.trim()
+        ) {
+          setInstruction(buildPredefinedPromptBoxValue(orientation, refreshedPlot.content));
+        }
       }
     } catch (error) {
       setSourceRefreshError(
@@ -614,9 +642,11 @@ export default function PredefinedLabStageWorkspace({
       labRunId: labRunIdRef.current,
       orientation,
       source: {
-        plot: runSource.selectedPlot,
-        sourceAuthority: "saved_plot_snapshot",
-        editablePrompt: runSource.writerGuidance,
+        baselinePlot: runSource.selectedPlot,
+        effectiveTargetEpisode: runSource.effectiveTargetEpisode,
+        targetWasEdited: runSource.targetWasEdited,
+        sourceAuthority: "editable_target_episode",
+        editablePrompt: instruction,
         writerGuidance: runSource.writerGuidance,
         selectedPreviousEpisodes: runSource.selectedPreviousEpisodes,
         writerInstructionHistory: writerInstructionHistoryRef.current,
@@ -746,7 +776,7 @@ export default function PredefinedLabStageWorkspace({
     const context = buildPredefinedLabContext({
       mode,
       selectedPredefs: activeSelectedPredefs,
-      savedPlotText: activeSelectedPlot.content,
+      savedPlotText: runSource.effectiveTargetEpisode,
       guidanceText: runSource.writerGuidance,
       turnInstruction: userInstruction,
       beatPlan: priorBeatPlan,
@@ -761,7 +791,8 @@ export default function PredefinedLabStageWorkspace({
       turnStage,
       plotTitle: cleanHeading(activeSelectedPlot.title),
       plotEpisodeNumber: activeSelectedPlot.episodeNumber,
-      plotChars: activeSelectedPlot.content.length,
+      plotChars: runSource.effectiveTargetEpisode.length,
+      targetWasEdited: runSource.targetWasEdited,
       selectedPredefs: activeSelectedPredefs.map((episode) => ({
         title: cleanHeading(episode.title),
         episodeNumber: episode.episodeNumber,
@@ -772,7 +803,7 @@ export default function PredefinedLabStageWorkspace({
       beatPlanChars: priorBeatPlan.length,
       dialogueDesignChars: priorDialogueDesign.length,
       sourceContractChars: buildEpisodeSourceContract({
-        savedPlotText: activeSelectedPlot.content,
+        savedPlotText: runSource.effectiveTargetEpisode,
         guidanceText: runSource.writerGuidance,
         turnInstruction: userInstruction,
         writerInstructionHistory,
@@ -797,7 +828,8 @@ export default function PredefinedLabStageWorkspace({
     const contextSnapshot: NonNullable<LabTurn["contextSnapshot"]> = {
       selectedPlot: activeSelectedPlot,
       selectedPreviousEpisodes: activeSelectedPredefs,
-      editablePrompt: runSource.writerGuidance,
+      editablePrompt: instruction,
+      effectiveTargetEpisode: runSource.effectiveTargetEpisode,
       writerGuidance: runSource.writerGuidance,
       beatPlan: priorBeatPlan,
       dialogueDesign: priorDialogueDesign,
@@ -969,10 +1001,11 @@ export default function PredefinedLabStageWorkspace({
               labRunId: labRunIdRef.current,
               labTurnId: turnId,
               turnIndex: completedTurn.version,
-              targetPlotText: activeSelectedPlot.content,
+              targetPlotText: runSource.effectiveTargetEpisode,
               targetPlotSectionUid: activeSelectedPlot.sectionUid,
-              targetPlotSpineId: activeSelectedPlot.spineId,
-              targetPlotSpineRevisionId: activeSelectedPlot.spineRevisionId,
+              targetPlotSpineId: runSource.targetWasEdited ? null : activeSelectedPlot.spineId,
+              targetPlotSpineRevisionId: runSource.targetWasEdited ? null : activeSelectedPlot.spineRevisionId,
+              baseTargetPlotSpineRevisionId: activeSelectedPlot.spineRevisionId,
               writerInstruction: runSource.writerGuidance,
               modelId,
               promptMode: mode,
@@ -1017,10 +1050,11 @@ export default function PredefinedLabStageWorkspace({
               labRunId: labRunIdRef.current,
               labTurnId: turnId,
               turnIndex: completedTurn.version,
-              targetPlotText: activeSelectedPlot.content,
+              targetPlotText: runSource.effectiveTargetEpisode,
               targetPlotSectionUid: activeSelectedPlot.sectionUid,
-              targetPlotSpineId: activeSelectedPlot.spineId,
-              targetPlotSpineRevisionId: activeSelectedPlot.spineRevisionId,
+              targetPlotSpineId: runSource.targetWasEdited ? null : activeSelectedPlot.spineId,
+              targetPlotSpineRevisionId: runSource.targetWasEdited ? null : activeSelectedPlot.spineRevisionId,
+              baseTargetPlotSpineRevisionId: activeSelectedPlot.spineRevisionId,
               writerInstruction: userInstruction,
               modelId: "gemini-3.1-pro-preview",
               promptMode: mode,
@@ -1079,12 +1113,19 @@ export default function PredefinedLabStageWorkspace({
   }
 
   async function buildInitialBeats() {
-    const defaultPrompt = selectedPlot
-      ? buildPredefinedPromptBoxValue(orientation).trim()
+    const parsedWorkingSource = parsePredefinedPromptBoxValue(instruction);
+    if (parsedWorkingSource.error) {
+      setSourceRefreshError(parsedWorkingSource.error);
+      return;
+    }
+    const defaultInstruction = selectedPlot
+      ? parsePredefinedPromptBoxValue(
+          buildPredefinedPromptBoxValue(orientation, selectedPlot.content)
+        ).instruction
       : "";
-    const promptWasEdited = Boolean(selectedPlot && instruction.trim() !== defaultPrompt);
+    const promptWasEdited = parsedWorkingSource.instruction.trim() !== defaultInstruction.trim();
     await runWithCanonChangeConfirmation(
-      instruction,
+      parsedWorkingSource.instruction,
       async (canonOverrideConfirmed) => {
         await runWithLabPreflight(async () => {
           setCanonOverrideRequested(false);
@@ -1095,7 +1136,7 @@ export default function PredefinedLabStageWorkspace({
           await runTurn({
             turnStage: "beats",
             mode: "predef_lab_beats",
-            userInstruction: "Build key beats from the saved plot snapshot.",
+            userInstruction: "Build key beats from the effective Target Episode.",
             canonOverrideConfirmed,
           });
         });
@@ -1113,7 +1154,7 @@ export default function PredefinedLabStageWorkspace({
     const beat = await runTurn({
       turnStage: "beats",
       mode: "predef_lab_beats",
-      userInstruction: "Build key beats from the saved plot snapshot.",
+      userInstruction: "Build key beats from the effective Target Episode.",
       visibleStage: "draft",
       skipInputWarnings: true,
       canonOverrideConfirmed,
@@ -1448,6 +1489,7 @@ export default function PredefinedLabStageWorkspace({
           setSourceRefreshError(null);
           labRunIdRef.current = newLabRunId();
           writerInstructionHistoryRef.current = [];
+          promptLoadedPlotIdRef.current = selectedPlotId;
         },
       });
       return;
@@ -1481,6 +1523,7 @@ export default function PredefinedLabStageWorkspace({
         setSelectedPredefIds([]);
         setPredefManuallyChanged(false);
         setInstruction("");
+        promptLoadedPlotIdRef.current = null;
         setTurns([]);
         setFinalized({});
         setComposerText("");
@@ -1664,16 +1707,16 @@ export default function PredefinedLabStageWorkspace({
           )}
 
           <label className="block">
-            <span className="text-sm font-medium text-foreground">Additional instructions</span>
+            <span className="text-sm font-medium text-foreground">Target episode + instruction</span>
             <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
-              The latest saved plot is loaded when generation starts. Add emphasis, skips, focus notes, or requested changes here; this does not edit the Microdrama Plots tab.
+              Edit the preloaded Target Episode directly, then adjust the Instruction if needed. These edits apply to this Lab run only and do not change the Microdrama Plots tab.
             </span>
             <textarea
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
               onKeyDown={handleTextareaLineMoveKeyDown}
               disabled={isStreaming}
-              placeholder="Add optional guidance for this Lab run."
+              placeholder={'Target Episode:\n<selected plot>\n\nInstruction:\n<generation instruction>'}
               className="mt-2 h-64 min-h-56 w-full resize-y rounded-md border border-border bg-background px-3 py-2 text-sm leading-relaxed text-foreground focus:border-emerald-500 focus:outline-none disabled:opacity-60"
             />
           </label>

@@ -19,7 +19,10 @@ export interface PredefinedLabWriterInstruction {
 }
 
 export const DEFAULT_DIALOGUE_DESIGN_INSTRUCTION =
-  "Build a source-bound dialogue plan from the finalized key beats and saved plot snapshot. Preserve the plot facts and order; plan reciprocal participation and source-responsive dialogue density without adding new characters, conflicts, revelations, or scene events.";
+  "Build a source-bound dialogue plan from the finalized key beats and effective Target Episode. Preserve the plot facts and order; plan reciprocal participation and source-responsive dialogue density without adding new characters, conflicts, revelations, or scene events.";
+
+const TARGET_EPISODE_HEADER = "Target Episode:";
+const INSTRUCTION_HEADER = "Instruction:";
 
 const PORTRAIT_PROMPT_BOX_INSTRUCTION =
   "Convert the selected plot into an approximately 1-1.5 minute playable microdrama episode. Preserve its causal events, character knowledge, relationships, order, and ending. Begin every scene already in motion. Use clear location geography, active character business, expressive blocking, setting-native props, stimulus-linked microexpressions, and emotionally responsive dialogue. Match dialogue density to whether the episode is dialogue-led, mixed, or action-led. Do not collapse a plot-specified conversation, argument, confrontation, or revelation into one character speaking at length while the other contributes only a token response. The episode may extend slightly when a meaningful reaction or exchange needs room.";
@@ -28,11 +31,42 @@ const LANDSCAPE_PROMPT_BOX_INSTRUCTION =
   "Write this approximately 2-minute story milestone in the established landscape format. Follow the selected plot faithfully and move the chapter forward through cinematic action, spatially clear staging, environment, dialogue, and internal voice where useful. Escalate toward the chapter's eventual monetization cliffhanger without forcing this milestone to end on its own cliffhanger.";
 
 export function buildPredefinedPromptBoxValue(
-  orientation: DocumentOrientation
+  orientation: DocumentOrientation,
+  targetEpisode = ""
 ): string {
   const instruction =
     orientation === "landscape" ? LANDSCAPE_PROMPT_BOX_INSTRUCTION : PORTRAIT_PROMPT_BOX_INSTRUCTION;
-  return instruction;
+  if (!targetEpisode.trim()) return instruction;
+  return `${TARGET_EPISODE_HEADER}\n${targetEpisode.trim()}\n\n${INSTRUCTION_HEADER}\n${instruction}`;
+}
+
+export function parsePredefinedPromptBoxValue(value: string): {
+  targetEpisode: string;
+  instruction: string;
+  error: string | null;
+} {
+  const lines = value.replace(/\r\n/g, "\n").split("\n");
+  const targetIndex = lines.findIndex((line) => line.trim().toLowerCase() === TARGET_EPISODE_HEADER.toLowerCase());
+  const instructionIndex = lines.findIndex(
+    (line, index) => index > targetIndex && line.trim().toLowerCase() === INSTRUCTION_HEADER.toLowerCase()
+  );
+  if (targetIndex < 0 || instructionIndex < 0) {
+    return {
+      targetEpisode: "",
+      instruction: "",
+      error: 'Keep the "Target Episode:" and "Instruction:" headings in the working source.',
+    };
+  }
+  const targetEpisode = lines.slice(targetIndex + 1, instructionIndex).join("\n").trim();
+  const instruction = lines.slice(instructionIndex + 1).join("\n").trim();
+  if (!targetEpisode) {
+    return {
+      targetEpisode,
+      instruction,
+      error: "Target Episode cannot be empty.",
+    };
+  }
+  return { targetEpisode, instruction, error: null };
 }
 
 export function buildEpisodeSourceContract({
@@ -54,8 +88,8 @@ export function buildEpisodeSourceContract({
 - An instruction may change established continuity, participants, relationships, causal events, revelations, character knowledge, explicit order, or the ending only when the application marks it CANON OVERRIDE CONFIRMED. Without that confirmation, preserve those locked truths and apply the feedback only within them.
 - A confirmed canon override remains authoritative for all downstream stages. Selected previous episodes remain continuity evidence for everything the confirmed override does not change.
 - Generic workflow commands such as "Build key beats" or "Generate episode" do not change story facts.
-- The saved Microdrama Plot snapshot below is source truth for this Lab run.
-- Additional Writer Guidance may add emphasis, skips, focus notes, or confirmed canon changes, but it never replaces the saved plot implicitly.
+- The Effective Target Episode below is source truth for this Lab run. It is the writer's editable working copy of the selected saved plot.
+- Generation Instruction may add emphasis, skips, or focus notes. It does not silently restore details the writer deliberately changed in the Effective Target Episode.
 - Earlier generated Key Beats, Dialogue Design, and Draft are revisable working artifacts, not canon. Never retain a detail merely because an earlier artifact introduced it.
 
 Current Writer Instruction:
@@ -80,23 +114,24 @@ Carry-Forward Rule:
 Locked Plot Intent:
 - Preserve participants, relationships, causal events, revelations, character knowledge, explicit event or line order, writer emphasis or exclusions, and the ending outcome.
 - Preserve names, role labels, and emotional targets. Do not name an unnamed character or turn confusion, concern, fear, care, or anger toward a different person.
-- Preserve explicit modality and continuity: a silent gesture or nonverbal response stays nonverbal; established location, time of day, injuries, possessions, and entrances persist unless the source changes them.
+- Preserve explicit modality and continuity: text that explicitly requires silence, no spoken response, written-only communication, or a nonverbal response stays nonverbal. Plot-summary prose is not a screenplay modality contract merely because it summarizes an interaction without quoting dialogue. Established location, time of day, injuries, possessions, and entrances persist unless the source changes them.
 - Preserve specificity boundaries: do not invent a name, number, currency, amount, date, deadline, appointment, address, message, or written label when the source leaves it vague.
 - Approved Key Beats may compress or clarify the Prompt box but may not create a new causal event, conflict, revelation, ability, relationship, future obligation, or character.
 - Dialogue Design and Draft must reject details that contradict or reorder the locked plot intent.
 
 Permitted Dramatization:
 - You may add active character business, setting-native props, entrances and exits, spatial positioning, eye lines, microexpressions, reaction beats, sensory details, and non-causal connective actions that make the locked plot playable.
-- You may add or reshape natural dialogue turns inside an interaction already carried through speech. Do not convert an explicitly silent or action-only beat into dialogue.
+- You may dramatize source-supported interpersonal pressure with natural dialogue turns even when plot-summary prose describes the exchange as action or reported information rather than quoting speech. Do not add a new fact, event, participant, relationship, revelation, decision, or outcome.
+- Keep a beat nonverbal only when the source explicitly requires silence, no spoken response, written-only communication, or meaning carried solely by action. Physical action by itself does not forbid dialogue around the action.
 - Added dialogue must change a tactic, relationship, decision, or required action; do not add generic self-talk or commentary that merely narrates visible behavior.
 - A staging prop may externalize an existing fact, emotion, decision, or relationship. It may not introduce new evidence, powers, relationships, causal events, revelations, or future obligations.
 - Text visible on a phone, calendar, note, sign, document, or screen must come from the source or selected continuity; a prop cannot smuggle in a new factual event.
 - Every scene begins already in motion. No character waits neutrally for another character, line, or plot event. Physical stillness must be an active emotional or tactical response.
 
-Saved Microdrama Plot Snapshot:
+Effective Target Episode:
 ${savedPlotText.trim() || "(none)"}
 
-Additional Writer Guidance:
+Generation Instruction:
 ${guidanceText.trim() || "(none)"}`;
 }
 

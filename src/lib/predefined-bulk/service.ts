@@ -901,7 +901,7 @@ async function processItem(run: BulkRun, item: BulkItem, signal: AbortSignal) {
       mode: "predef_lab_beats", modelId: run.modelId, orientation, signal,
       context: buildPredefinedLabContext({
         mode: "predef_lab_beats", selectedPredefs: previous, savedPlotText: item.plotText, guidanceText: item.promptText,
-        turnInstruction: "Build key beats from the saved plot snapshot.", beatPlan: "", dialogueDesign: "", draft: "",
+        turnInstruction: "Build key beats from the effective Target Episode.", beatPlan: "", dialogueDesign: "", draft: "",
       }),
     });
     await db.update(predefinedBulkRunItems).set({ beatsOutput: beats, updatedAt: new Date() }).where(eq(predefinedBulkRunItems.id, item.id));
