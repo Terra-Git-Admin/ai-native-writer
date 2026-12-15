@@ -7,6 +7,8 @@ const workspace = await readFile(new URL("../src/components/labs/PredefinedLabSt
 const runtime = await readFile(new URL("../src/lib/ai/predefined-lab-runtime.ts", import.meta.url), "utf8");
 const route = await readFile(new URL("../src/app/api/ai/edit/route.ts", import.meta.url), "utf8");
 const guide = await readFile(new URL("../src/lib/ai/predefined-lab-dialogue-guide.ts", import.meta.url), "utf8");
+const documentPage = await readFile(new URL("../src/app/doc/[id]/page.tsx", import.meta.url), "utf8");
+const editor = await readFile(new URL("../src/components/editor/Editor.tsx", import.meta.url), "utf8");
 
 function block(name, nextHeading) {
   const start = prompts.indexOf(`export const ${name}`);
@@ -40,7 +42,7 @@ assert.match(prompts, /Do not add blocking, gestures, body mechanics/);
 assert.match(prompts, /not a raw video-generation prompt/);
 assert.match(prompts, /If an older draft has no Drama lines, add one per sequence without making any other change/);
 
-assert.match(beats, /beat planner v1\.5/);
+assert.match(beats, /beat planner v1\.6/);
 assert.match(beats, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(beats, /Specific Current Turn Instruction from the writer/);
 assert.match(beats, /Remove every earlier detail the feedback contradicts/);
@@ -50,7 +52,7 @@ assert.match(beats, /Active business/);
 assert.match(beats, /stimulus, involuntary response, attempted control/);
 assert.match(beats, /setting-native props/);
 
-assert.match(dialogue, /dialogue designer v1\.9/);
+assert.match(dialogue, /dialogue designer v1\.10/);
 assert.match(dialogue, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(dialogue, /Human response-chain design/);
 assert.match(dialogue, /10-16 dialogue turns for dialogue-led episodes/);
@@ -69,7 +71,7 @@ assert.match(dialogue, /Preserve specificity boundaries/);
 assert.match(dialogue, /Never propose a bracketed placeholder/);
 assert.doesNotMatch(dialogue, /Source Speech Ledger/);
 
-assert.match(draft, /episode writer v1\.8/);
+assert.match(draft, /episode writer v1\.9/);
 assert.match(draft, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(draft, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(draft, /No character waits neutrally/);
@@ -92,7 +94,7 @@ assert.match(draft, /blocks a path, body, or prop/);
 assert.match(draft, /major revelation, betrayal, recognition, threat, or reversal/);
 assert.doesNotMatch(draft, /closed Source Speech Ledger/);
 
-assert.match(iterate, /draft reviser v1\.7/);
+assert.match(iterate, /draft reviser v1\.8/);
 assert.match(iterate, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(iterate, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(iterate, /replace neutral waiting/);
@@ -100,7 +102,7 @@ assert.match(iterate, /Preserve approximate duration, not a dialogue quota/);
 assert.match(iterate, /segmented monologue/);
 assert.match(iterate, /blocked action/);
 
-assert.match(dialoguePass, /Dialogue Enhancer v1\.9/);
+assert.match(dialoguePass, /Dialogue Enhancer v1\.10/);
 assert.match(dialoguePass, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(dialoguePass, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(dialoguePass, /No character waits neutrally/);
@@ -116,7 +118,7 @@ assert.match(dialoguePass, /segmented monologue with a token listener/);
 assert.match(dialoguePass, /Audit relationship distance/);
 assert.match(dialoguePass, /return the Current Draft unchanged/);
 
-assert.match(visualPass, /Visual Enhancer v1\.5/);
+assert.match(visualPass, /Visual Enhancer v1\.6/);
 assert.match(visualPass, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(visualPass, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(visualPass, /Hard dialogue lock/);
@@ -144,7 +146,17 @@ assert.match(runtime, /revisable working artifacts, not canon/);
 assert.match(runtime, /Writer instructions are durable across stages/);
 assert.match(runtime, /Apply the current instruction to the current stage/);
 assert.match(runtime, /newest instruction wins/);
+assert.match(runtime, /saved Microdrama Plot snapshot below is source truth/);
+assert.match(runtime, /Additional Writer Guidance/);
+assert.doesNotMatch(runtime, /editable Prompt box is source truth/);
 assert.match(workspace, /buildPredefinedLabContext/);
+assert.match(workspace, /runSourceRef\.current/);
+assert.match(workspace, /savedPlotText: activeSelectedPlot\.content/);
+assert.match(workspace, /targetPlotSpineRevisionId: activeSelectedPlot\.spineRevisionId/);
+assert.doesNotMatch(workspace, /resolveFreshSelection/);
+assert.match(workspace, />\s*Refresh\s*</);
+assert.match(documentPage, /onSaved=\{handleEditorSaved\}/);
+assert.match(editor, /onSaved\?\.\(\{/);
 assert.match(workspace, /writerInstructionHistoryRef/);
 assert.match(workspace, /Does this conflict with the plot or previous episodes\?/);
 assert.match(workspace, /Yes, use my change/);
@@ -170,11 +182,11 @@ assert.match(route, /## Final-Export Performance Guide/);
 assert.match(route, /gemini-3\.1-pro-preview/);
 assert.match(route, /thinkingLevel: "high"/);
 
-assert.match(seeds, /Predefined Lab: Build Key Beats v1\.5/);
-assert.match(seeds, /Predefined Lab: Dialogue Design v1\.9/);
-assert.match(seeds, /Predefined Lab: Write Episode Draft v1\.8/);
-assert.match(seeds, /Predefined Lab: Iterate Draft v1\.7/);
-assert.match(seeds, /Predefined Lab: Dialogue Enhancer v1\.9/);
-assert.match(seeds, /Predefined Lab: Visual Enhancer v1\.5/);
+assert.match(seeds, /Predefined Lab: Build Key Beats v1\.6/);
+assert.match(seeds, /Predefined Lab: Dialogue Design v1\.10/);
+assert.match(seeds, /Predefined Lab: Write Episode Draft v1\.9/);
+assert.match(seeds, /Predefined Lab: Iterate Draft v1\.8/);
+assert.match(seeds, /Predefined Lab: Dialogue Enhancer v1\.10/);
+assert.match(seeds, /Predefined Lab: Visual Enhancer v1\.6/);
 
 console.log("Predefined Lab prompt regression checks passed.");

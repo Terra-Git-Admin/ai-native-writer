@@ -37,7 +37,15 @@ interface SectionOption {
   episodeNumber: number | null;
   sectionUid: string | null;
   spineId: string | null;
+  spineRevisionId: string | null;
   generationRunId: string | null;
+}
+
+interface RunSourceSnapshot {
+  selectedPlot: SectionOption;
+  selectedPreviousEpisodes: SectionOption[];
+  allPredefinedEpisodes: SectionOption[];
+  writerGuidance: string;
 }
 
 interface TiptapNode {
@@ -66,6 +74,7 @@ interface LabTurn {
     selectedPlot: SectionOption;
     selectedPreviousEpisodes: SectionOption[];
     editablePrompt: string;
+    writerGuidance: string;
     beatPlan: string;
     dialogueDesign: string;
     draft: string;
@@ -105,8 +114,7 @@ interface PredefinedLabStageWorkspaceProps {
   modelId: string;
   thinking: boolean;
   onRefreshTabs?: () => Promise<TabRow[]>;
-  onCheckSourceDirty?: () => boolean;
-  onSaveSource?: () => Promise<boolean>;
+  onPrepareRunSource?: () => Promise<TabRow[]>;
   onBulkRunStateChange?: (run: PredefinedBulkRunSummary | null) => void;
   onReviewPredefinedEpisodes?: () => void;
   initialBulkRunSummary?: PredefinedBulkRunSummary | null;
@@ -146,6 +154,7 @@ function getSections(tabs: TabRow[], type: TabRow["type"]): SectionOption[] {
           lines: string[];
           sectionUid: string | null;
           spineId: string | null;
+          spineRevisionId: string | null;
           generationRunId: string | null;
         }
       | null = null;
@@ -183,6 +192,7 @@ function getSections(tabs: TabRow[], type: TabRow["type"]): SectionOption[] {
         episodeNumber: episodeNumberFromTitle(current.title),
         sectionUid: current.sectionUid,
         spineId: current.spineId,
+        spineRevisionId: current.spineRevisionId,
         generationRunId: current.generationRunId,
       });
     };
@@ -196,6 +206,8 @@ function getSections(tabs: TabRow[], type: TabRow["type"]): SectionOption[] {
             lines: [lineOf(node)].filter(Boolean) as string[],
             sectionUid: typeof node.attrs?.anwSectionUid === "string" ? node.attrs.anwSectionUid : null,
             spineId: typeof node.attrs?.anwSpineId === "string" ? node.attrs.anwSpineId : null,
+            spineRevisionId:
+              typeof node.attrs?.anwSpineRevisionId === "string" ? node.attrs.anwSpineRevisionId : null,
             generationRunId:
               typeof node.attrs?.anwGenerationRunId === "string" ? node.attrs.anwGenerationRunId : null,
           };
@@ -223,6 +235,7 @@ function getSections(tabs: TabRow[], type: TabRow["type"]): SectionOption[] {
         episodeNumber: episodeNumberFromTitle(section.title),
         sectionUid: null,
         spineId: null,
+        spineRevisionId: null,
         generationRunId: null,
       }));
   }
@@ -269,39 +282,6 @@ function looksLikeLockedTruthChange(instruction: string): boolean {
   );
 }
 
-function contentFingerprint(value: string | null | undefined): string {
-  const text = value ?? "";
-  let hash = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
-  }
-  return `${text.length}:${hash.toString(36)}`;
-}
-
-function tabRevision(tab: TabRow | undefined): string {
-  if (!tab) return "missing";
-  const updatedAt =
-    tab.updatedAt instanceof Date ? tab.updatedAt.toISOString() : String(tab.updatedAt ?? "");
-  return `${tab.id}:${updatedAt}:${contentFingerprint(tab.content)}`;
-}
-
-function buildSourceSnapshotSignature({
-  tabs,
-  selectedPlotId,
-  selectedPredefIds,
-}: {
-  tabs: TabRow[];
-  selectedPlotId: string;
-  selectedPredefIds: string[];
-}): string {
-  return JSON.stringify({
-    selectedPlotId,
-    selectedPredefIds: [...selectedPredefIds].sort(),
-    microdramaPlots: tabRevision(tabs.find((tab) => tab.type === "microdrama_plots")),
-    predefinedEpisodes: tabRevision(tabs.find((tab) => tab.type === "predefined_episodes")),
-  });
-}
-
 export default function PredefinedLabStageWorkspace({
   tabs,
   documentId,
@@ -309,8 +289,7 @@ export default function PredefinedLabStageWorkspace({
   modelId,
   thinking,
   onRefreshTabs,
-  onCheckSourceDirty,
-  onSaveSource,
+  onPrepareRunSource,
   onBulkRunStateChange,
   onReviewPredefinedEpisodes,
   initialBulkRunSummary,
@@ -343,9 +322,9 @@ export default function PredefinedLabStageWorkspace({
     initialBulkRunSummary && ["pending", "running", "paused"].includes(initialBulkRunSummary.status) ? "bulk" : "single"
   );
   const [bulkRunSummary, setBulkRunSummary] = useState<PredefinedBulkRunSummary | null>(initialBulkRunSummary ?? null);
-  const [contextSnapshotSignature, setContextSnapshotSignature] = useState<string | null>(null);
+  const [sourceRefreshError, setSourceRefreshError] = useState<string | null>(null);
   const predefPickerRef = useRef<HTMLDivElement | null>(null);
-  const promptLoadedPlotIdRef = useRef<string | null>(null);
+  const runSourceRef = useRef<RunSourceSnapshot | null>(null);
   const labRunIdRef = useRef(newLabRunId());
   const writerInstructionHistoryRef = useRef<PredefinedLabWriterInstruction[]>([]);
 
@@ -386,11 +365,14 @@ export default function PredefinedLabStageWorkspace({
     setSelectedPlotId((firstMissingPlot ?? latestPlot).id);
   }, [plotOptions, predefOptions, selectedPlotId]);
 
-  useEffect(() => {
+  function handleSelectedPlotChange(nextPlotId: string) {
     setPredefManuallyChanged(false);
+    runSourceRef.current = null;
+    setSourceRefreshError(null);
     labRunIdRef.current = newLabRunId();
     writerInstructionHistoryRef.current = [];
-  }, [selectedPlotId]);
+    setSelectedPlotId(nextPlotId);
+  }
 
   useEffect(() => {
     if (predefManuallyChanged) return;
@@ -408,6 +390,7 @@ export default function PredefinedLabStageWorkspace({
 
   useEffect(() => {
     if (!selectedPlotId) return;
+    if (runSourceRef.current) return;
     if (!plotOptions.find((plot) => plot.id === selectedPlotId)) {
       setSelectedPlotId("");
     }
@@ -490,91 +473,103 @@ export default function PredefinedLabStageWorkspace({
           : "Selected episodes";
   const missingPredefHeadings = predefOptions.length === 0 && hasBodyContent(predefTagged);
 
-  const selectedPredefKey = selectedPredefIds.join("|");
-
   useEffect(() => {
     if (!selectedPlotId) {
       setInstruction("");
-      promptLoadedPlotIdRef.current = null;
       return;
     }
-    if (!selectedPlot || promptLoadedPlotIdRef.current === selectedPlotId) return;
-    setInstruction(buildPredefinedPromptBoxValue(selectedPlot, orientation));
-    promptLoadedPlotIdRef.current = selectedPlotId;
-  }, [orientation, selectedPlot, selectedPlotId]);
-
-  useEffect(() => {
-    if (!selectedPlotId) {
-      setContextSnapshotSignature(null);
-      return;
-    }
-    setContextSnapshotSignature(
-      buildSourceSnapshotSignature({
-        tabs,
-        selectedPlotId,
-        selectedPredefIds,
-      })
-    );
-    // Intentionally exclude `tabs`; source edits should make the existing
-    // selection stale, not silently refresh the selected context.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPlotId, selectedPredefKey]);
+    setInstruction(buildPredefinedPromptBoxValue(orientation));
+  }, [orientation, selectedPlotId]);
 
   function nextVersion(turnStage: TurnStage) {
     return turns.filter((turn) => turn.stage === turnStage && turn.status === "complete").length + 1;
   }
 
-  async function latestSourceSignature(): Promise<string> {
-    const freshTabs = onRefreshTabs ? await onRefreshTabs() : tabs;
-    return buildSourceSnapshotSignature({
-      tabs: freshTabs.length > 0 ? freshTabs : tabs,
-      selectedPlotId,
-      selectedPredefIds,
-    });
+  function resolveFreshOption(options: SectionOption[], selected: SectionOption): SectionOption | null {
+    if (selected.sectionUid) {
+      return options.find((option) => option.sectionUid === selected.sectionUid) ?? null;
+    }
+    const sameId = options.find((option) => option.id === selected.id);
+    if (sameId) return sameId;
+    if (selected.episodeNumber == null) return null;
+    const sameEpisode = options.filter((option) => option.episodeNumber === selected.episodeNumber);
+    return sameEpisode.length === 1 ? sameEpisode[0] : null;
+  }
+
+  async function prepareRunSourceSnapshot(): Promise<RunSourceSnapshot | null> {
+    if (!selectedPlot) {
+      setSourceRefreshError("Select a Microdrama Plot before starting the run.");
+      return null;
+    }
+
+    const selectedPlotBeforeRefresh = selectedPlot;
+    const selectedPredefsBeforeRefresh = predefOptions.filter((episode) =>
+      selectedPredefIds.includes(episode.id)
+    );
+    setSourceRefreshError(null);
+
+    try {
+      const freshTabs = onPrepareRunSource
+        ? await onPrepareRunSource()
+        : onRefreshTabs
+          ? await onRefreshTabs()
+          : tabs;
+      if (freshTabs.length === 0) {
+        throw new Error("Could not load the latest saved tabs.");
+      }
+
+      const freshPlotOptions = getSections(freshTabs, "microdrama_plots");
+      const freshPredefOptions = getSections(freshTabs, "predefined_episodes");
+      const activeSelectedPlot = resolveFreshOption(freshPlotOptions, selectedPlotBeforeRefresh);
+      if (!activeSelectedPlot) {
+        throw new Error("The selected plot changed or was removed. Refresh and select it again.");
+      }
+
+      const activeSelectedPredefs = selectedPredefsBeforeRefresh
+        .map((episode) => resolveFreshOption(freshPredefOptions, episode))
+        .filter((episode): episode is SectionOption => episode != null);
+      const snapshot: RunSourceSnapshot = {
+        selectedPlot: activeSelectedPlot,
+        selectedPreviousEpisodes: activeSelectedPredefs,
+        allPredefinedEpisodes: freshPredefOptions,
+        writerGuidance: instruction,
+      };
+      runSourceRef.current = snapshot;
+      if (activeSelectedPlot.id !== selectedPlotId) {
+        setSelectedPlotId(activeSelectedPlot.id);
+      }
+      return snapshot;
+    } catch (error) {
+      setSourceRefreshError(
+        error instanceof Error ? error.message : "Could not load the latest saved plot."
+      );
+      return null;
+    }
   }
 
   async function runWithLabPreflight(action: () => Promise<void> | void) {
     if (isStreaming) return;
-
-    if (onCheckSourceDirty?.()) {
-      setConfirmDialog({
-        title: "Save latest changes",
-        body: "Save latest changes before running Lab.",
-        confirmLabel: "Save Changes",
-        onConfirm: async () => {
-          const saved = await onSaveSource?.();
-          if (!saved) return;
-          setConfirmDialog(null);
-          const signature = await latestSourceSignature();
-          setContextSnapshotSignature(signature);
-          await action();
-        },
-      });
-      return;
-    }
-
-    const signature = await latestSourceSignature();
-    if (contextSnapshotSignature && contextSnapshotSignature !== signature) {
-      setConfirmDialog({
-        title: "Source changed",
-        body: "Source changed since Lab inputs were selected.",
-        cancelLabel: "Review Inputs",
-        confirmLabel: "Run with Latest Saved Source",
-        onCancel: () => {
-          setConfirmDialog(null);
-          setStage("inputs");
-        },
-        onConfirm: async () => {
-          setConfirmDialog(null);
-          setContextSnapshotSignature(signature);
-          await action();
-        },
-      });
-      return;
-    }
-
-    setContextSnapshotSignature(signature);
+    if (!runSourceRef.current && !(await prepareRunSourceSnapshot())) return;
     await action();
+  }
+
+  async function refreshLatestInputs() {
+    if (isStreaming) return;
+    setSourceRefreshError(null);
+    try {
+      const refreshedTabs = onPrepareRunSource
+        ? await onPrepareRunSource()
+        : onRefreshTabs
+          ? await onRefreshTabs()
+          : tabs;
+      if (refreshedTabs.length === 0) {
+        throw new Error("Could not load the latest saved plots.");
+      }
+    } catch (error) {
+      setSourceRefreshError(
+        error instanceof Error ? error.message : "Could not load the latest saved plots."
+      );
+    }
   }
 
   useEffect(() => {
@@ -605,14 +600,12 @@ export default function PredefinedLabStageWorkspace({
   }
 
   function downloadTrainingJson() {
-    if (!selectedPlot) return;
+    const runSource = runSourceRef.current;
+    if (!runSource) return;
     const completedTurns = turns.filter((turn) => turn.status === "complete" && turn.output.trim());
     if (completedTurns.length === 0) return;
 
     const exportedAt = new Date().toISOString();
-    const selectedPreviousEpisodes = predefOptions.filter((episode) =>
-      selectedPredefIds.includes(episode.id)
-    );
     const latestTarget = latestCompleteTurn(turns, "draft");
     const payload = {
       schema: "plot-to-predefined-training/v1",
@@ -621,9 +614,11 @@ export default function PredefinedLabStageWorkspace({
       labRunId: labRunIdRef.current,
       orientation,
       source: {
-        plot: selectedPlot,
-        editablePrompt: instruction,
-        selectedPreviousEpisodes,
+        plot: runSource.selectedPlot,
+        sourceAuthority: "saved_plot_snapshot",
+        editablePrompt: runSource.writerGuidance,
+        writerGuidance: runSource.writerGuidance,
+        selectedPreviousEpisodes: runSource.selectedPreviousEpisodes,
         writerInstructionHistory: writerInstructionHistoryRef.current,
       },
       pipeline: {
@@ -667,23 +662,13 @@ export default function PredefinedLabStageWorkspace({
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
-    const episodeLabel = selectedPlot.episodeNumber ? `episode-${selectedPlot.episodeNumber}` : "selected-plot";
+    const episodeLabel = runSource.selectedPlot.episodeNumber
+      ? `episode-${runSource.selectedPlot.episodeNumber}`
+      : "selected-plot";
     anchor.href = url;
     anchor.download = `plot-to-predefined-${episodeLabel}-${exportedAt.replace(/[:.]/g, "-")}.json`;
     anchor.click();
     URL.revokeObjectURL(url);
-  }
-
-  async function resolveFreshSelection() {
-    const freshTabs = onRefreshTabs ? await onRefreshTabs() : tabs;
-    const freshPlotOptions = getSections(freshTabs.length > 0 ? freshTabs : tabs, "microdrama_plots");
-    const freshPredefOptions = getSections(freshTabs.length > 0 ? freshTabs : tabs, "predefined_episodes");
-    return {
-      activeSelectedPlot:
-        freshPlotOptions.find((p) => p.id === selectedPlotId) ?? selectedPlot,
-      activeSelectedPredefs: freshPredefOptions.filter((p) => selectedPredefIds.includes(p.id)),
-      activePredefOptions: freshPredefOptions,
-    };
   }
 
   async function runTurn({
@@ -712,14 +697,20 @@ export default function PredefinedLabStageWorkspace({
     canonOverrideConfirmed?: boolean;
   }): Promise<LabTurn | null> {
     if (isStreaming) return null;
-    const { activeSelectedPlot, activeSelectedPredefs, activePredefOptions } =
-      await resolveFreshSelection();
-    if (!activeSelectedPlot) return null;
+    const runSource = runSourceRef.current;
+    if (!runSource) {
+      setSourceRefreshError("Start a new run to load the latest saved plot.");
+      return null;
+    }
+    const activeSelectedPlot = runSource.selectedPlot;
+    const activeSelectedPredefs = runSource.selectedPreviousEpisodes;
 
     if (turnStage === "beats" && stage === "inputs" && !skipInputWarnings) {
       const activeExistingPredefForPlot =
         activeSelectedPlot.episodeNumber != null
-          ? activePredefOptions.find((p) => p.episodeNumber === activeSelectedPlot.episodeNumber) ?? null
+          ? runSource.allPredefinedEpisodes.find(
+              (p) => p.episodeNumber === activeSelectedPlot.episodeNumber
+            ) ?? null
           : null;
       if (activeExistingPredefForPlot) {
         setConfirmDialog({
@@ -739,6 +730,7 @@ export default function PredefinedLabStageWorkspace({
               sourceTurnId,
               visibleStage,
               skipInputWarnings: true,
+              canonOverrideConfirmed,
             });
           },
         });
@@ -754,7 +746,8 @@ export default function PredefinedLabStageWorkspace({
     const context = buildPredefinedLabContext({
       mode,
       selectedPredefs: activeSelectedPredefs,
-      promptText: instruction,
+      savedPlotText: activeSelectedPlot.content,
+      guidanceText: runSource.writerGuidance,
       turnInstruction: userInstruction,
       beatPlan: priorBeatPlan,
       dialogueDesign: priorDialogueDesign,
@@ -774,12 +767,13 @@ export default function PredefinedLabStageWorkspace({
         episodeNumber: episode.episodeNumber,
         chars: episode.content.length,
       })),
-      promptBoxChars: instruction.trim().length,
+      promptBoxChars: runSource.writerGuidance.trim().length,
       turnInstructionChars: userInstruction.trim().length,
       beatPlanChars: priorBeatPlan.length,
       dialogueDesignChars: priorDialogueDesign.length,
       sourceContractChars: buildEpisodeSourceContract({
-        promptText: instruction,
+        savedPlotText: activeSelectedPlot.content,
+        guidanceText: runSource.writerGuidance,
         turnInstruction: userInstruction,
         writerInstructionHistory,
         currentInstructionCanonOverrideConfirmed: canonOverrideConfirmed,
@@ -803,7 +797,8 @@ export default function PredefinedLabStageWorkspace({
     const contextSnapshot: NonNullable<LabTurn["contextSnapshot"]> = {
       selectedPlot: activeSelectedPlot,
       selectedPreviousEpisodes: activeSelectedPredefs,
-      editablePrompt: instruction,
+      editablePrompt: runSource.writerGuidance,
+      writerGuidance: runSource.writerGuidance,
       beatPlan: priorBeatPlan,
       dialogueDesign: priorDialogueDesign,
       draft: priorDraft,
@@ -974,9 +969,11 @@ export default function PredefinedLabStageWorkspace({
               labRunId: labRunIdRef.current,
               labTurnId: turnId,
               turnIndex: completedTurn.version,
-              targetPlotText: instruction,
+              targetPlotText: activeSelectedPlot.content,
               targetPlotSectionUid: activeSelectedPlot.sectionUid,
-              writerInstruction: instruction,
+              targetPlotSpineId: activeSelectedPlot.spineId,
+              targetPlotSpineRevisionId: activeSelectedPlot.spineRevisionId,
+              writerInstruction: runSource.writerGuidance,
               modelId,
               promptMode: mode,
               selectedPreviousEpisodes: activeSelectedPredefs.map((episode) => ({
@@ -1020,8 +1017,10 @@ export default function PredefinedLabStageWorkspace({
               labRunId: labRunIdRef.current,
               labTurnId: turnId,
               turnIndex: completedTurn.version,
-              targetPlotText: instruction,
+              targetPlotText: activeSelectedPlot.content,
               targetPlotSectionUid: activeSelectedPlot.sectionUid,
+              targetPlotSpineId: activeSelectedPlot.spineId,
+              targetPlotSpineRevisionId: activeSelectedPlot.spineRevisionId,
               writerInstruction: userInstruction,
               modelId: "gemini-3.1-pro-preview",
               promptMode: mode,
@@ -1081,7 +1080,7 @@ export default function PredefinedLabStageWorkspace({
 
   async function buildInitialBeats() {
     const defaultPrompt = selectedPlot
-      ? buildPredefinedPromptBoxValue(selectedPlot, orientation).trim()
+      ? buildPredefinedPromptBoxValue(orientation).trim()
       : "";
     const promptWasEdited = Boolean(selectedPlot && instruction.trim() !== defaultPrompt);
     await runWithCanonChangeConfirmation(
@@ -1096,7 +1095,7 @@ export default function PredefinedLabStageWorkspace({
           await runTurn({
             turnStage: "beats",
             mode: "predef_lab_beats",
-            userInstruction: "Build key beats from the editable prompt source.",
+            userInstruction: "Build key beats from the saved plot snapshot.",
             canonOverrideConfirmed,
           });
         });
@@ -1114,7 +1113,7 @@ export default function PredefinedLabStageWorkspace({
     const beat = await runTurn({
       turnStage: "beats",
       mode: "predef_lab_beats",
-      userInstruction: "Build key beats from the editable prompt source.",
+      userInstruction: "Build key beats from the saved plot snapshot.",
       visibleStage: "draft",
       skipInputWarnings: true,
       canonOverrideConfirmed,
@@ -1445,6 +1444,8 @@ export default function PredefinedLabStageWorkspace({
           setAutoRunToDraft(false);
           setAutoPipelineStep("idle");
           setAutoPipelineStartedAt(null);
+          runSourceRef.current = null;
+          setSourceRefreshError(null);
           labRunIdRef.current = newLabRunId();
           writerInstructionHistoryRef.current = [];
         },
@@ -1462,6 +1463,8 @@ export default function PredefinedLabStageWorkspace({
     setAutoRunToDraft(false);
     setAutoPipelineStep("idle");
     setAutoPipelineStartedAt(null);
+    runSourceRef.current = null;
+    setSourceRefreshError(null);
     labRunIdRef.current = newLabRunId();
     writerInstructionHistoryRef.current = [];
   }
@@ -1488,6 +1491,8 @@ export default function PredefinedLabStageWorkspace({
         setAutoRunToDraft(false);
         setAutoPipelineStep("idle");
         setAutoPipelineStartedAt(null);
+        runSourceRef.current = null;
+        setSourceRefreshError(null);
         labRunIdRef.current = newLabRunId();
         writerInstructionHistoryRef.current = [];
       },
@@ -1519,11 +1524,24 @@ export default function PredefinedLabStageWorkspace({
     return (
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
         <div className="space-y-4">
-          <label className="block">
-            <span className="text-sm font-medium text-foreground">Select Microdrama Plot</span>
+          <div>
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="predefined-lab-plot" className="text-sm font-medium text-foreground">
+                Select Microdrama Plot
+              </label>
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => void refreshLatestInputs()}
+                className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Refresh
+              </button>
+            </div>
             <select
+              id="predefined-lab-plot"
               value={selectedPlotId}
-              onChange={(e) => setSelectedPlotId(e.target.value)}
+              onChange={(e) => handleSelectedPlotChange(e.target.value)}
               disabled={isStreaming}
               className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:border-emerald-500 focus:outline-none"
             >
@@ -1534,7 +1552,13 @@ export default function PredefinedLabStageWorkspace({
                 </option>
               ))}
             </select>
-          </label>
+          </div>
+
+          {sourceRefreshError && (
+            <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
+              {sourceRefreshError}
+            </div>
+          )}
 
           {selectedPlot && existingPredefForPlot && (
             <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
@@ -1640,16 +1664,16 @@ export default function PredefinedLabStageWorkspace({
           )}
 
           <label className="block">
-            <span className="text-sm font-medium text-foreground">Prompt</span>
+            <span className="text-sm font-medium text-foreground">Additional instructions</span>
             <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
-              Loaded from the selected plot for this Lab run only. Edit the target episode, emphasis, skips, or instruction here; it will not change the saved Microdrama Plots tab.
+              The latest saved plot is loaded when generation starts. Add emphasis, skips, focus notes, or requested changes here; this does not edit the Microdrama Plots tab.
             </span>
             <textarea
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
               onKeyDown={handleTextareaLineMoveKeyDown}
               disabled={isStreaming}
-              placeholder="Select a Microdrama Plot to load an editable prompt."
+              placeholder="Add optional guidance for this Lab run."
               className="mt-2 h-64 min-h-56 w-full resize-y rounded-md border border-border bg-background px-3 py-2 text-sm leading-relaxed text-foreground focus:border-emerald-500 focus:outline-none disabled:opacity-60"
             />
           </label>
@@ -2252,8 +2276,12 @@ export default function PredefinedLabStageWorkspace({
             modelId={modelId}
             thinking={thinking}
             onPrepareStart={async () => {
-              if (onCheckSourceDirty?.()) return (await onSaveSource?.()) ?? false;
-              return true;
+              if (!onPrepareRunSource) return true;
+              try {
+                return (await onPrepareRunSource()).length > 0;
+              } catch {
+                return false;
+              }
             }}
             onSaved={handleBulkSaved}
             onRunStateChange={handleBulkRunStateChange}

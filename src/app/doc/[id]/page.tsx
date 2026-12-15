@@ -389,7 +389,7 @@ export default function DocumentPage() {
   }, []);
 
   const fetchTabs = useCallback(async (): Promise<TabRow[]> => {
-    const res = await fetch(`/api/documents/${params.id}/tabs`);
+    const res = await fetch(`/api/documents/${params.id}/tabs`, { cache: "no-store" });
     if (!res.ok) return [];
     const data: TabRow[] = await res.json();
     setTabs(data);
@@ -586,6 +586,24 @@ export default function DocumentPage() {
     setEditorContentKey((k) => k + 1);
   }, [params.id]);
 
+  const handleEditorSaved = useCallback((saved: {
+    tabId: string;
+    content: string;
+    updatedAt: string | null;
+  }) => {
+    setTabs((prev) =>
+      prev.map((tab) =>
+        tab.id === saved.tabId
+          ? {
+              ...tab,
+              content: saved.content,
+              updatedAt: saved.updatedAt ?? tab.updatedAt,
+            }
+          : tab
+      )
+    );
+  }, []);
+
   const handlePredefinedLabRefreshTabs = useCallback(async (): Promise<TabRow[]> => {
     return fetchTabs();
   }, [fetchTabs]);
@@ -630,14 +648,13 @@ export default function DocumentPage() {
     setPromptsOpen(false);
   }, [aiModels, handlePredefinedLabRefreshTabs, selectedModelId]);
 
-  const handlePredefinedLabSaveSource = useCallback(async (): Promise<boolean> => {
-    try {
-      await editorRef.current?.flushPendingSave?.();
-      await fetchTabs();
-      return true;
-    } catch {
-      return false;
+  const handlePredefinedLabPrepareRunSource = useCallback(async (): Promise<TabRow[]> => {
+    await editorRef.current?.flushPendingSave?.();
+    const refreshedTabs = await fetchTabs();
+    if (refreshedTabs.length === 0) {
+      throw new Error("Could not load the latest saved plot.");
     }
+    return refreshedTabs;
   }, [fetchTabs]);
 
   const handlePredefinedBulkStateChange = useCallback((run: PredefinedBulkRunSummary | null) => {
@@ -1546,6 +1563,7 @@ export default function DocumentPage() {
                   onCommentMarkClick={predefinedLabActive ? undefined : handleCommentMarkClick}
                   onHeadingsChange={setActiveTabHeadings}
                   onCommentMarkPositions={setCommentMarkPositions}
+                  onSaved={handleEditorSaved}
                 />
               </>
             )}
@@ -1588,8 +1606,7 @@ export default function DocumentPage() {
                 modelId={selectedModelId}
                 thinking={thinkingEnabled}
                 onRefreshTabs={handlePredefinedLabRefreshTabs}
-                onCheckSourceDirty={() => editorRef.current?.hasUnsavedChanges?.() ?? false}
-                onSaveSource={handlePredefinedLabSaveSource}
+                onPrepareRunSource={handlePredefinedLabPrepareRunSource}
                 initialBulkRunSummary={predefinedBulkRun}
                 onBulkRunStateChange={handlePredefinedBulkStateChange}
                 onReviewPredefinedEpisodes={handleReviewPredefinedEpisodes}
