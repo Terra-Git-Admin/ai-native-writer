@@ -734,3 +734,11 @@ Decision log and session summaries. Read at every session start.
 - Durable process decision: ANW localhost must not be handed off for product QA until the exact worktree passes auth/bypass, document visibility, target flags, valid encryption config, decryptable provider config, intended model availability, and useful error-state checks. Clean Git worktrees do not inherit ignored `.env.local` or local encrypted provider rows.
 - Verification passed: AI Studio regression checks, focused ESLint, TypeScript/production build, and localhost HTTP readiness. Automated browser startup failed twice and Chrome computer-use access was not approved, so Vikas's visible localhost remains the source for final state screenshots. Release work remains out of scope.
 - Next: Vikas tests the AI Studio interaction with sample documents. Use explicit current-message approval before any paid AI generation, push, PR, merge, deploy, migration, or production write.
+
+## Reconciliation - 2026-12-15 (PRs #187-#200 and documentation workflow)
+
+- Production `main` is `d50d8c082d248afb46f6b564eb12dd9292a0db4a` through PR #200 on VM-2. The current snapshot and remaining verification are maintained in `STATUS.md`; the compact open queue is in `BACKLOG.md`.
+- Releases #187-#200 shipped Plot Lab/Bulk/Workbook review, AI Studio and controlled context, training lineage, canon-driven continuation, Pre/Post Monet routes, Predefined reveal/Drama metadata, and latest-saved Plot source consistency. `DONE.md` is the compact ledger; the Codex global log retains full per-release evidence.
+- Documentation RCA: end-session appended `MEMORY.md`/`ERRORS.md` inside whichever worktree was active, while start-session read the stale canonical checkout. This scattered session truth across dirty worktrees and allowed project status files to drift.
+- Durable process decision: mutable session continuity is centralized in `D:/plotpix/BACKLOG.md` and the Codex global session log. Repository docs are curated with the code revision on the active feature/release branch, or on an explicit docs-only branch, so implementation worktrees can finish clean.
+- `CLAUDE.md`, repo `.claude`, `.mcp.json`, and Claude-owned memory remain read-only to Codex. Start/end-session must report conflicts instead of editing them.
