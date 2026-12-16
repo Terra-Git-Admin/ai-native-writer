@@ -267,6 +267,11 @@ export const documentVersions = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp" })
       .notNull()
       .$defaultFn(() => new Date()),
+    reason: text("reason", {
+      enum: ["comic_dash_sync_before", "comic_dash_sync_after", "comic_dash_sync_undo"],
+    }),
+    sourceId: text("source_id"),
+    pinnedUntil: integer("pinned_until", { mode: "timestamp" }),
   },
   (table) => [
     index("idx_docver_doc_tab_created").on(
@@ -707,6 +712,120 @@ export const voiceIntakeApplyReceipts = sqliteTable(
   ]
 );
 
+export const comicDashSyncSessions = sqliteTable(
+  "comic_dash_sync_sessions",
+  {
+    id: text("id").primaryKey(),
+    documentId: text("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    comicDashSyncId: text("comic_dash_sync_id").notNull(),
+    sourceScriptId: text("source_script_id").notNull(),
+    sourceRevision: text("source_revision").notNull(),
+    sourceUpdatedAt: integer("source_updated_at", { mode: "timestamp" }).notNull(),
+    packageSchema: text("package_schema").notNull(),
+    packageVersion: integer("package_version").notNull(),
+    packageHash: text("package_hash").notNull(),
+    packageJson: text("package_json"),
+    packageCreatedAt: integer("package_created_at", { mode: "timestamp" }).notNull(),
+    packageExpiresAt: integer("package_expires_at", { mode: "timestamp" }).notNull(),
+    reviewExpiresAt: integer("review_expires_at", { mode: "timestamp" }).notNull(),
+    status: text("status", {
+      enum: ["ingesting", "review", "stale", "applied", "undone", "expired", "failed", "cancelled"],
+    })
+      .notNull()
+      .default("ingesting"),
+    revision: integer("revision").notNull().default(0),
+    warningJson: text("warning_json").notNull().default("[]"),
+    failureCode: text("failure_code"),
+    failureMessage: text("failure_message"),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    appliedBy: text("applied_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    appliedAt: integer("applied_at", { mode: "timestamp" }),
+    undoneAt: integer("undone_at", { mode: "timestamp" }),
+  },
+  (table) => [
+    uniqueIndex("uq_comic_dash_sync_doc_source").on(table.documentId, table.comicDashSyncId),
+    index("idx_comic_dash_sync_doc_status_updated").on(table.documentId, table.status, table.updatedAt),
+    check("ck_comic_dash_sync_revision_nonnegative", sql`${table.revision} >= 0`),
+  ]
+);
+
+export const comicDashSyncDeltas = sqliteTable(
+  "comic_dash_sync_deltas",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => comicDashSyncSessions.id, { onDelete: "cascade" }),
+    category: text("category", { enum: ["predefined_episode", "character", "location"] }).notNull(),
+    reviewUnit: text("review_unit", { enum: ["episode", "field", "entity", "order"] }).notNull(),
+    sourceEntityId: text("source_entity_id").notNull(),
+    writerSectionUid: text("writer_section_uid"),
+    fieldPath: text("field_path").notNull().default(""),
+    positionIndex: integer("position_index").notNull(),
+    deltaKind: text("delta_kind", { enum: ["add", "update", "delete", "reorder", "conflict", "noop"] }).notNull(),
+    mappingMethod: text("mapping_method", { enum: ["stable_id", "episode_number", "exact_name", "user_confirmed", "new_item"] }).notNull(),
+    mappingConfidence: text("mapping_confidence", { enum: ["high", "medium", "low", "none"] }).notNull(),
+    baselineJson: text("baseline_json"),
+    currentWriterJson: text("current_writer_json"),
+    comicDashJson: text("comic_dash_json").notNull(),
+    proposedWriterJson: text("proposed_writer_json"),
+    editedWriterJson: text("edited_writer_json"),
+    baselineHash: text("baseline_hash"),
+    currentWriterHash: text("current_writer_hash"),
+    comicDashHash: text("comic_dash_hash").notNull(),
+    proposedHash: text("proposed_hash"),
+    decision: text("decision", { enum: ["pending", "approved", "rejected"] }).notNull().default("pending"),
+    deleteConfirmed: integer("delete_confirmed", { mode: "boolean" }).notNull().default(false),
+    ingestionMethod: text("ingestion_method", { enum: ["deterministic", "ai_semantic_mapping", "manual"] }).notNull().default("deterministic"),
+    decisionBy: text("decision_by").references(() => users.id, { onDelete: "set null" }),
+    decisionAt: integer("decision_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("uq_comic_dash_sync_delta_unit").on(
+      table.sessionId,
+      table.category,
+      table.sourceEntityId,
+      table.reviewUnit,
+      table.fieldPath
+    ),
+    index("idx_comic_dash_sync_delta_review").on(table.sessionId, table.category, table.positionIndex),
+  ]
+);
+
+export const comicDashSyncApplyReceipts = sqliteTable(
+  "comic_dash_sync_apply_receipts",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .unique()
+      .references(() => comicDashSyncSessions.id, { onDelete: "cascade" }),
+    documentId: text("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    sourceRevision: text("source_revision").notNull(),
+    decisionSetHash: text("decision_set_hash").notNull(),
+    beforeVersionIdsJson: text("before_version_ids_json").notNull(),
+    afterTabHashesJson: text("after_tab_hashes_json").notNull(),
+    resultJson: text("result_json").notNull(),
+    appliedBy: text("applied_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    appliedAt: integer("applied_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    undoneBy: text("undone_by").references(() => users.id, { onDelete: "set null" }),
+    undoneAt: integer("undone_at", { mode: "timestamp" }),
+  },
+  (table) => [index("idx_comic_dash_sync_receipt_doc_applied").on(table.documentId, table.appliedAt)]
+);
+
 export const handoffExportsRelations = relations(handoffExports, ({ one }) => ({
   document: one(documents, {
     fields: [handoffExports.documentId],
@@ -979,7 +1098,7 @@ export const contentTextSnapshots = sqliteTable(
       enum: ["predefined_episode", "plot_lab_plot"],
     }).notNull(),
     sourceSurface: text("source_surface", {
-      enum: ["predefined_lab", "predefined_tab", "handoff_export", "plot_lab", "ai_studio", "microdrama_plots"],
+      enum: ["predefined_lab", "predefined_tab", "handoff_export", "comic_dash_sync", "plot_lab", "ai_studio", "microdrama_plots"],
     }).notNull(),
     snapshotKind: text("snapshot_kind", {
       enum: ["first_generation", "final_saved", "final_export", "interim_generation", "tombstone"],

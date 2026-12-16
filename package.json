@@ -42,6 +42,7 @@
     "test:predefined-bulk:v2-smoke": "tsx scripts/predefined-bulk-workflow-v2.smoke.ts",
     "test:predefined-bulk:v2-migration": "node scripts/predefined-bulk-workflow-v2-migration.test.mjs",
     "test:predefined-enhancers": "node --experimental-strip-types scripts/predefined-enhancement-validation.test.mjs && tsx scripts/predefined-drama-export.test.ts",
+    "test:comic-dash-sync": "tsx scripts/comic-dash-sync.test.ts",
     "backfill:ads-library": "node --experimental-strip-types scripts/backfill-ad-section-uids.mjs",
     "fixture:ads-library": "node scripts/ads-library-local-fixture.mjs"
   },
