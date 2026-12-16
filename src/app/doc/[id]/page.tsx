@@ -36,6 +36,7 @@ import type { DocumentOrientation } from "@/lib/document-orientation";
 import { isAdLabEnabledForClient } from "@/lib/ad-lab-flags";
 import { selectAdLabModelId } from "@/lib/ad-lab";
 import SmartMicNotes from "@/components/voice/SmartMicNotes";
+import ComicDashSyncLauncher from "@/components/comic-dash-sync/ComicDashSyncLauncher";
 
 export type ApplyToTabResult = {
   ok: boolean;
@@ -1328,6 +1329,7 @@ export default function DocumentPage() {
               Export
             </button>
           )}
+          {doc.isOwner && <ComicDashSyncLauncher documentId={params.id} />}
           {isAdmin && activeTab?.type === "predefined_episodes" && (
             <TextToSpeechButton
               cancelKey={activeTabId}

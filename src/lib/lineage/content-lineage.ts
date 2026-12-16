@@ -17,6 +17,7 @@ export type SourceSurface =
   | "predefined_lab"
   | "predefined_tab"
   | "handoff_export"
+  | "comic_dash_sync"
   | "plot_lab"
   | "ai_studio"
   | "microdrama_plots";
@@ -1270,7 +1271,7 @@ export async function capturePredefinedTiptapSnapshots(input: {
   documentId: string;
   tabId: string;
   contentJson: string | null;
-  sourceSurface: Extract<SourceSurface, "predefined_tab" | "handoff_export">;
+  sourceSurface: Extract<SourceSurface, "predefined_tab" | "handoff_export" | "comic_dash_sync">;
   snapshotKind: Extract<SnapshotKind, "final_saved" | "final_export">;
   createdBy: string;
   sourceId?: string | null;
