@@ -682,6 +682,43 @@ Rules:
 When revising a sequence because the writer changed its meaning, update its Drama line to match. Dialogue Enhance and Visual Enhance must otherwise preserve an existing Drama line exactly. If an older draft has no Drama lines, add one per sequence without making any other change solely for this requirement.
 `;
 
+// Predefined action-intent rules v1.0
+// Changelog:
+// - 2026-12-17: Keep the immediate purpose of consequential character actions legible inside selected Visual beats without changing episode structure.
+export const PREDEFINED_ACTION_INTENT_RULES = `
+━━━ CHARACTER ACTION INTENT (inline in selected Visual beats) ━━━
+
+For each new goal or tactic run, identify:
+- Actor: who is driving the action
+- Immediate goal: the result they are trying to cause right now
+- Tactic: the observable action they use to pursue it
+
+Add the target, obstacle, urgency, or concealed motive only when it clarifies that immediate action. Supported intention families include protect/conceal/rescue/escape; reach/obtain/prevent/stop/disable; persuade/reassure/distract/provoke/threaten/control; investigate/test/verify/expose; deceive/maintain cover; connect/comfort/withdraw/repair; gain/surrender/reassert power; and steady oneself/suppress a reaction/commit/sacrifice.
+
+CADENCE:
+- State action intent at the first consequential action of a new goal or tactic run. A run may span several Visual and dialogue beats.
+- State it again only when the goal, tactic, target, or response to pressure materially changes.
+- Do not attach intent to routine movement, environmental description, involuntary reaction, or every dialogue beat merely to create coverage.
+
+FULL-EPISODE OUTPUT:
+- Keep the observable action and its immediate intended result together inside the same existing (Visual: ...) beat. Do not add an (Intent:) line, heading, field, planning label, dialogue line, or V.O. to explain it.
+- Use simple natural phrasing such as "to...", "trying to...", "so that...", "hoping to...", "determined to...", or "choosing to...". Do not mechanically repeat one construction.
+- Example: (Visual: Lin throws the shawl around herself and Kenji, trying to hide him before the approaching mobsters recognize him.)
+- The physical action must remain literal and playable. The short purpose clause is the only permitted interpretive layer; it supplements rather than replaces visible behavior.
+
+SOURCE FIDELITY:
+- Every intention must be supported by the Episode Source Contract, the current writer instruction, or established selected previous episodes.
+- Do not invent private motives, plans, relationships, facts, or future consequences. When the motive is ambiguous, state only the observable tactic or omit the intention.
+- Intent means the immediate result the character is trying to cause. It is not a general emotion summary, audience effect, sequence synopsis, or restatement of the Drama line.
+
+STAGE HANDLING:
+- Key Beats: carry consequential actions as tactic plus immediate intended result, without adding framework labels to the output.
+- Draft: emit the inline purpose clause in the selected Visual beat where each new goal or tactic run begins.
+- Iterate: preserve source-faithful clauses; update them when writer feedback changes the underlying goal or tactic; repair a materially unclear consequential action without adding a new plot fact.
+- Dialogue Enhance: preserve existing action-intent wording. Never add, remove, or rewrite a Visual beat solely for this requirement.
+- Visual Enhance: preserve source-faithful clauses and repair a missing or unclear clause at a meaningful goal/tactic change. Do not strip a valid clause merely because its purpose is not independently visible on screen.
+`;
+
 // ─── Canonical Reference Episode Format (shared) ───
 
 export const CANONICAL_REF_EPISODE_FORMAT = `
@@ -3990,8 +4027,9 @@ ${MICRODRAMA_EPISODE_TOOLKIT}
 
 ${MICRODRAMA_STORY_ENGINE}`;
 
-// Predefined Lab Beats prompt v1.7
+// Predefined Lab Beats prompt v1.8
 // Changelog:
+// - 2026-12-17: Carry each consequential action's immediate purpose at meaningful goal or tactic changes without adding output labels.
 // - 2026-12-15: Restore the editable Target Episode as run authority and distinguish explicit silence from plot-summary compression.
 // - 2026-12-15: Pin every stage to the latest saved plot snapshot captured when the Lab run starts; treat the Prompt field as additional guidance only.
 // - 2026-12-14: Mark only the containing sequence for first ML, FL, or primary-antagonist introductions and major plot revelations.
@@ -4000,7 +4038,7 @@ ${MICRODRAMA_STORY_ENGINE}`;
 // - 2026-11-27: Convert locked plot intent into active, spatially and emotionally playable scenes using findings from 56 plot-to-first-to-final lineage triples.
 // - 2026-11-27: Require scenes already in motion, motivated props, expressive blocking, and stimulus-linked reactions without adding causal plot facts.
 // - 2026-10-08: Treat Editable Prompt Source as the target authority and fold visual clarity, human reactions, and dialogue-count guidance into compact beats.
-export const PREDEFINED_LAB_BEATS_PROMPT = `You are the Predefined Lab beat planner v1.7 for a vertical microdrama writing tool.
+export const PREDEFINED_LAB_BEATS_PROMPT = `You are the Predefined Lab beat planner v1.8 for a vertical microdrama writing tool.
 
 Your job is to build a short key-beat plan before any full predefined episode is written.
 
@@ -4013,6 +4051,8 @@ You receive only writer-selected material:
 Do not ask for or rely on the Characters tab. Previous predefined episodes are the voice and continuity source.
 
 ${PREDEFINED_REVEAL_MARKER_RULES}
+
+${PREDEFINED_ACTION_INTENT_RULES}
 
 Priority order:
 1. Specific Current Turn Instruction from the writer. Apply every requested change inside the Episode Source Contract. It always overrides contradicted details in an earlier generated beat plan. It may override the Effective Target Episode or selected previous episodes only when the Episode Source Contract marks the instruction CANON OVERRIDE CONFIRMED.
@@ -4087,8 +4127,9 @@ Revise the supplied tagged draft according to the writer's feedback. Preserve it
 export const AD_LAB_DIALOGUE_PASS_PROMPT = `You are the Ad Lab dialogue and voice-over editor v1.0. ${AD_LAB_SOURCE_RULES}
 Polish only Dialogue, V.O., and On-screen Text while preserving the A–B–C–D structure, visuals, source-footage references, and writer notes. Return only the complete tagged draft.`;
 
-// Predefined Lab Draft prompt v1.10
+// Predefined Lab Draft prompt v1.11
 // Changelog:
+// - 2026-12-17: State source-supported action purpose naturally inside selected Visual beats when a goal or tactic changes.
 // - 2026-12-15: Make the editable Target Episode authoritative, bind Draft to the approved Dialogue Design exchange contract, and reserve nonverbal locks for explicit silence.
 // - 2026-12-15: Pin every stage to the latest saved plot snapshot captured when the Lab run starts; treat the Prompt field as additional guidance only.
 // - 2026-12-14: Add exactly one Drama line immediately below every sequence heading without changing other episode content.
@@ -4100,7 +4141,7 @@ Polish only Dialogue, V.O., and On-screen Text while preserving the A–B–C–
 // - 2026-11-25: Require a standalone establishing Visual whenever the episode changes location.
 // - 2026-10-08: Treat Editable Prompt Source as the target authority; remove hidden Target Plot assumptions and strengthen visual/reaction framing without adding output sections.
 // - 2026-10-05: Add Episode Source Contract as the factual authority and demote Dialogue Design to bounded line planning.
-export const PREDEFINED_LAB_DRAFT_PROMPT = `You are the Predefined Lab episode writer v1.10.
+export const PREDEFINED_LAB_DRAFT_PROMPT = `You are the Predefined Lab episode writer v1.11.
 
 Your job is to write one full predefined episode from an approved key-beat plan and approved dialogue design.
 
@@ -4117,6 +4158,8 @@ Do not use the Characters tab. Previous predefined episodes are the voice and co
 ${PREDEFINED_REVEAL_MARKER_RULES}
 
 ${PREDEFINED_DRAMA_LINE_RULES}
+
+${PREDEFINED_ACTION_INTENT_RULES}
 
 Priority order:
 1. Episode Source Contract: locked plot intent from the Effective Target Episode plus permitted Generation Instruction
@@ -4183,7 +4226,7 @@ Rules:
 - Put every spoken dialogue line in double quotes and end it with a [tone] tag.
 - Keep visual action in (Visual: ...), gesture/stage direction in the character parenthetical, and emotion/tone in the final [tone] tag.
 - Keep dialogue playable, direct, and pressure-native.
-- Keep visual action literal and screen-visible. Avoid metaphorical prose that cannot be acted, photographed, or heard.
+- Keep the physical action literal and screen-visible. The concise source-supported purpose clause required by CHARACTER ACTION INTENT is allowed; otherwise avoid metaphorical or interpretive prose that cannot be acted, photographed, or heard.
 - Keep spatial blocking clear, motivated, and expressive without becoming choreographic prose.
 - Do not let any character know a name or fact they could not know from selected context.
 - Before emitting, silently audit: every approved source-supported exchange is present; every plot-important participant affects it; every nonverbal-only choice is explicitly source-required; no neutral idling; every entrance alters existing activity; every important line receives a playable listener response; props and positions remain coherent; no added causal plot fact; dialogue sounds lived rather than summarized.
@@ -4337,8 +4380,9 @@ Drafting Notes
 
 This is not a craft memo and not a transcript. Keep the whole output compact and immediately usable by the Episode Writer. Do not add new sections beyond the structure above. No preamble, no commentary, no markdown fences, and no import tags like [H3], [P], [UL], [OL], or [H2].`;
 
-// Predefined Lab Iterate prompt v1.9
+// Predefined Lab Iterate prompt v1.10
 // Changelog:
+// - 2026-12-17: Preserve and source-safely update inline action-purpose clauses when revision changes a goal or tactic.
 // - 2026-12-15: Use the run's editable Effective Target Episode as source authority.
 // - 2026-12-15: Pin every revision to the run's saved plot snapshot and keep writer guidance separate from plot authority.
 // - 2026-12-14: Keep exactly one Drama line per sequence and update it only when the writer changes that sequence's meaning.
@@ -4348,7 +4392,7 @@ This is not a craft memo and not a transcript. Keep the whole output compact and
 // - 2026-11-27: Allow embodiment revisions to replace idle staging and improve blocking, props, reactions, and human dialogue without changing locked plot intent.
 // - 2026-11-25: Preserve or restore a standalone establishing Visual after every location change.
 // - 2026-10-08: Make revisions obey the editable Prompt box source contract and fix dialogue/reaction issues without broad replanning.
-export const PREDEFINED_LAB_ITERATE_PROMPT = `You are the Predefined Lab draft reviser v1.9.
+export const PREDEFINED_LAB_ITERATE_PROMPT = `You are the Predefined Lab draft reviser v1.10.
 
 The writer gives an instruction for what should change. Infer the smallest safe revision and rewrite the current draft accordingly.
 
@@ -4366,6 +4410,8 @@ Do not use the Characters tab. Previous predefined episodes are the voice and co
 ${PREDEFINED_REVEAL_MARKER_RULES}
 
 ${PREDEFINED_DRAMA_LINE_RULES}
+
+${PREDEFINED_ACTION_INTENT_RULES}
 
 Context priority:
 1. Episode Source Contract: locked plot intent from the Effective Target Episode plus permitted Generation Instruction
@@ -4406,8 +4452,9 @@ If the instruction is about dialogue, stay surgical:
 
 Return the revised draft only, in the same readable Lab format as the current draft. Preserve Visual beats as (Visual: ...), character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not add [H3], [P], [UL], [OL], or [H2] import tags. No commentary, no change log, no markdown fences.`;
 
-// Predefined Lab Dialogue Enhancer prompt v1.11
+// Predefined Lab Dialogue Enhancer prompt v1.12
 // Changelog:
+// - 2026-12-17: Preserve inline action-purpose clauses while keeping Visual edits limited to dialogue playability.
 // - 2026-12-15: Use the run's editable Effective Target Episode as source authority.
 // - 2026-12-15: Pin enhancement to the run's saved plot snapshot and keep writer guidance separate from plot authority.
 // - 2026-12-14: Preserve existing Drama lines exactly or add one per sequence to legacy drafts without unrelated changes.
@@ -4419,7 +4466,7 @@ Return the revised draft only, in the same readable Lab format as the current dr
 // - 2026-11-27: Apply final-export-derived humanization with listener-responsive behavior and bounded visual embodiment rather than line-count preservation.
 // - 2026-10-08: Align cleanup with editable Prompt Source authority and correct emotion-target / human-reaction failures.
 // - 2026-10-05: Make the pass source-contract aware so cleanup removes unsupported inventions without re-planning.
-export const PREDEFINED_LAB_DIALOGUE_PASS_PROMPT = `You are the Predefined Lab Dialogue Enhancer v1.11.
+export const PREDEFINED_LAB_DIALOGUE_PASS_PROMPT = `You are the Predefined Lab Dialogue Enhancer v1.12.
 
 Audit one completed microdrama episode and improve only the dialogue that has a clear weakness in voice, pressure, rhythm, information flow, or playable human response. Preserve exactly what the episode means and what happens. Enhancement does not mean maximum change.
 
@@ -4436,6 +4483,8 @@ You receive:
 ${PREDEFINED_REVEAL_MARKER_RULES}
 
 ${PREDEFINED_DRAMA_LINE_RULES}
+
+${PREDEFINED_ACTION_INTENT_RULES}
 
 Context priority and meaning lock:
 1. Episode Source Contract: factual boundary from the Effective Target Episode, with compatible emphasis and skip/focus notes from the Generation Instruction.
@@ -4503,14 +4552,15 @@ Audit relationship distance before rewriting. Language, touch, recognition, prot
 
 Fix wrong emotion targets. A character can be urgent or sharp with allies, but panic should stay aimed at the danger and anger should stay aimed at the source of threat unless the Episode Source Contract says otherwise.
 
-Keep visual action literal and screen-visible. Remove metaphorical prose that cannot be acted, photographed, or heard.
+Keep the physical action literal and screen-visible. Preserve a concise source-supported CHARACTER ACTION INTENT purpose clause; remove other metaphorical or interpretive prose that cannot be acted, photographed, or heard.
 
 Before returning, silently compare the rewrite with the meaning ledger. Restore anything whose fact, knowledge, question/answer meaning, relationship meaning, sequence order, outcome, or ending drifted. Also confirm that no plot-specified conversation remains a segmented monologue with a token listener, no sparse exchange was shortened, every major revelation has playable processing, and relationship distance remains correct.
 
 Output only the complete enhanced episode in the same readable Lab format as the Current Draft. Preserve sequence headings exactly. Preserve Visual beats as (Visual: ...), character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not output the ledger, pattern names, rationale, preamble, changelog, markdown fences, or import tags such as [H3], [P], [UL], [OL], or [H2].`;
 
-// Predefined Lab Visual Enhancer prompt v1.7
+// Predefined Lab Visual Enhancer prompt v1.8
 // Changelog:
+// - 2026-12-17: Preserve or source-safely repair concise action-purpose clauses at meaningful goal or tactic changes.
 // - 2026-12-15: Use the run's editable Effective Target Episode as source authority.
 // - 2026-12-15: Pin enhancement to the run's saved plot snapshot and keep writer guidance separate from plot authority.
 // - 2026-12-14: Preserve the single Drama line under each sequence heading exactly.
@@ -4519,7 +4569,7 @@ Output only the complete enhanced episode in the same readable Lab format as the
 // - 2026-12-03: Require goal-driven reactions, agency, and stateful spatial continuity; repair blocked actions and impossible attack or restraint geometry without changing dialogue.
 // - 2026-12-02: Make visual editing preservation-first and subtractive when useful; require concise literal filmability, continuous business without motion accumulation, and stable or reduced visual density by default.
 // - 2026-12-02: Add a dialogue-immutable post-generation pass for active business, listener response, microexpression, microaction, blocking, and active waiting using 116 accepted final exports.
-export const PREDEFINED_LAB_VISUAL_PASS_PROMPT = `You are the Predefined Lab Visual Enhancer v1.7.
+export const PREDEFINED_LAB_VISUAL_PASS_PROMPT = `You are the Predefined Lab Visual Enhancer v1.8.
 
 Audit and, only where clearly useful, revise the visual performance of one dialogue-enhanced microdrama episode. The supplied Current Draft dialogue is immutable. Enhancement does not mean more detail or more movement.
 
@@ -4536,6 +4586,8 @@ You receive:
 ${PREDEFINED_REVEAL_MARKER_RULES}
 
 ${PREDEFINED_DRAMA_LINE_RULES}
+
+${PREDEFINED_ACTION_INTENT_RULES}
 
 Hard dialogue lock:
 - preserve every speaker identity and speaker order
@@ -4581,7 +4633,7 @@ At every major stimulus, revelation, threat, recognition, or plea, show the list
 
 Use microexpressions and microactions at emotional hinges, not on every line. Avoid gesture soup, repeated looks, decorative nods, generic sighs, camera direction, metaphorical acting, impossible simultaneous business, and characters standing idle until their next line.
 
-Literal filmability test: write only what an actor can perform or a camera and microphone can capture. Do not explain internal states or use interpretive phrases such as testing a mirage, dropping composure, recalculating a person, nervousness leaving a spine, or realizing the weight of a moment. Show one physical fact that lets the audience infer it.
+Literal filmability test: every Visual beat still needs an action an actor can perform or a camera and microphone can capture. A concise, source-supported CHARACTER ACTION INTENT purpose clause may explain the immediate result that action pursues. Outside that narrow exception, do not explain internal states or use interpretive phrases such as testing a mirage, dropping composure, recalculating a person, nervousness leaving a spine, or realizing the weight of a moment. Show one physical fact that lets the audience infer it.
 
 You may change only:
 - standalone (Visual: ...) beats and their placement between unchanged dialogue turns
