@@ -17,6 +17,7 @@ import {
   PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT,
   PREDEFINED_LAB_DIALOGUE_PASS_PROMPT,
   PREDEFINED_LAB_DRAFT_PROMPT,
+  PREDEFINED_LAB_INTENTION_REPAIR_PROMPT,
   PREDEFINED_LAB_ITERATE_PROMPT,
   PREDEFINED_LAB_VISUAL_PASS_PROMPT,
 } from "@/lib/ai/prompts";
@@ -39,7 +40,10 @@ import {
 import { logEvent, warnTrace } from "@/lib/saveTrace";
 import { buildBulkPreview, parseEpisodeSections, type BulkPreview } from "@/lib/predefined-bulk/catalog";
 import {
+  intentionCoverageWarnings,
+  normalizePredefinedLabReadableOutput,
   validateDialogueEnhancement,
+  validateNewPredefinedDraft,
   validateVisualEnhancement,
 } from "@/lib/ai/predefined-lab-enhancement-validation";
 import {
@@ -51,7 +55,7 @@ import {
 type BulkRun = typeof predefinedBulkRuns.$inferSelect;
 type BulkItem = typeof predefinedBulkRunItems.$inferSelect;
 
-type GenerationMode = "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft" | "predef_lab_iterate";
+type GenerationMode = "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft" | "predef_lab_iterate" | "predef_lab_intention_repair";
 type EnhancementMode = "predef_lab_dialogue_pass" | "predef_lab_visual_pass";
 
 const FALLBACK_PROMPTS: Record<GenerationMode | EnhancementMode, string> = {
@@ -59,6 +63,7 @@ const FALLBACK_PROMPTS: Record<GenerationMode | EnhancementMode, string> = {
   predef_lab_dialogue_design: PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT,
   predef_lab_draft: PREDEFINED_LAB_DRAFT_PROMPT,
   predef_lab_iterate: PREDEFINED_LAB_ITERATE_PROMPT,
+  predef_lab_intention_repair: PREDEFINED_LAB_INTENTION_REPAIR_PROMPT,
   predef_lab_dialogue_pass: PREDEFINED_LAB_DIALOGUE_PASS_PROMPT,
   predef_lab_visual_pass: PREDEFINED_LAB_VISUAL_PASS_PROMPT,
 };
@@ -559,17 +564,21 @@ async function generateStage(input: StageGeneratorInput): Promise<string> {
       ? context.replace("## Approved / Current Key Beats", `${supplemental}\n\n## Approved / Current Key Beats`)
       : `${context}\n\n${supplemental}`;
   }
-  const modelId = input.mode === "predef_lab_dialogue_design" ? "gemini-3.1-pro-preview" : input.modelId;
+  const modelId = input.mode === "predef_lab_dialogue_design" || input.mode === "predef_lab_intention_repair"
+    ? "gemini-3.1-pro-preview"
+    : input.modelId;
   let streamError: unknown = null;
   const result = streamText({
     model: await getAIModel(modelId, true),
     system: await resolveSystemPrompt(input.mode, input.orientation),
     messages: [{ role: "user", content: context }],
     abortSignal: input.signal,
-    providerOptions: {
-      anthropic: { thinking: { type: "enabled", budgetTokens: 10000 } },
-      google: { thinkingConfig: { thinkingBudget: 10000 } },
-    },
+    providerOptions: input.mode === "predef_lab_intention_repair"
+      ? { google: { thinkingConfig: { thinkingLevel: "high" } } }
+      : {
+          anthropic: { thinking: { type: "enabled", budgetTokens: 10000 } },
+          google: { thinkingConfig: { thinkingBudget: 10000 } },
+        },
     onError: ({ error }) => {
       streamError = error;
     },
@@ -636,6 +645,65 @@ function validateDraft(draft: string): string | null {
   if (!/^\s*\(Visual:/im.test(draft)) return "The generated draft did not contain a visual beat.";
   if (/^\s*\[(H\d|P|UL|OL)\]/m.test(draft)) return "The generated draft used import tags instead of the Lab format.";
   return null;
+}
+
+async function repairGeneratedDraft(input: {
+  run: BulkRun;
+  item: BulkItem;
+  draft: string;
+  sourceContext: string;
+  finalAuthority: string;
+  orientation: ReturnType<typeof parseDocumentOrientation>;
+  signal: AbortSignal;
+}): Promise<string> {
+  try {
+    const repaired = await generateStage({
+      mode: "predef_lab_intention_repair",
+      modelId: input.run.modelId,
+      orientation: input.orientation,
+      signal: input.signal,
+      context: `${input.sourceContext}\n\n## Newly Generated Draft To Audit And Repair\n${input.draft}\n\n## Final Source Authority Recheck\n${input.finalAuthority}`,
+    });
+    const normalizedRepaired = normalizePredefinedLabReadableOutput(repaired);
+    const formatError = validateDraft(normalizedRepaired);
+    const contract = validateNewPredefinedDraft(normalizedRepaired);
+    if (formatError || !contract.ok) {
+      warnTrace("predefined_bulk.intention_repair_rejected", {
+        runId: input.run.id,
+        episodeNumber: input.item.episodeNumber,
+        errors: [formatError, ...contract.errors].filter(Boolean),
+      });
+      return input.draft;
+    }
+    return normalizedRepaired;
+  } catch (error) {
+    if (input.signal.aborted) throw error;
+    warnTrace("predefined_bulk.intention_repair_failed", {
+      runId: input.run.id,
+      episodeNumber: input.item.episodeNumber,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return input.draft;
+  }
+}
+
+function traceGeneratedDraftContract(run: BulkRun, item: BulkItem, draft: string) {
+  const contract = validateNewPredefinedDraft(draft);
+  if (!contract.ok) {
+    warnTrace("predefined_bulk.intention_contract_warning", {
+      runId: run.id,
+      episodeNumber: item.episodeNumber,
+      errors: contract.errors,
+    });
+  }
+  const coverageWarnings = intentionCoverageWarnings(draft);
+  if (coverageWarnings.length > 0) {
+    warnTrace("predefined_bulk.intention_coverage_warning", {
+      runId: run.id,
+      episodeNumber: item.episodeNumber,
+      warnings: coverageWarnings,
+    });
+  }
 }
 
 function appendDraftToTiptap(input: {
@@ -770,6 +838,7 @@ async function stageItem(run: BulkRun, item: BulkItem): Promise<void> {
   const draft = item.draftOutput ?? "";
   const validation = validateDraft(draft);
   if (validation) throw new Error(validation);
+  traceGeneratedDraftContract(run, item, draft);
   const generated = await createOrReuseGenerationRun({
     documentId: run.documentId,
     createdBy: run.createdBy,
@@ -817,6 +886,7 @@ async function saveItem(run: BulkRun, item: BulkItem): Promise<"saved" | "skippe
   const draft = item.draftOutput ?? "";
   const validation = validateDraft(draft);
   if (validation) throw new Error(validation);
+  traceGeneratedDraftContract(run, item, draft);
   const generated = await createOrReuseGenerationRun({
     documentId: run.documentId,
     createdBy: run.createdBy,
@@ -919,12 +989,22 @@ async function processItem(run: BulkRun, item: BulkItem, signal: AbortSignal) {
   }
   if (!draft) {
     await db.update(predefinedBulkRunItems).set({ currentStage: "draft", updatedAt: new Date() }).where(eq(predefinedBulkRunItems.id, item.id));
+    const draftContext = buildPredefinedLabContext({
+      mode: "predef_lab_draft", selectedPredefs: previous, savedPlotText: item.plotText, guidanceText: item.promptText,
+      turnInstruction: "Write episode draft from finalized key beats and approved dialogue design.", beatPlan: beats, dialogueDesign: dialogue, draft: "",
+    });
     draft = await generateStage({
       mode: "predef_lab_draft", modelId: run.modelId, orientation, signal,
-      context: buildPredefinedLabContext({
-        mode: "predef_lab_draft", selectedPredefs: previous, savedPlotText: item.plotText, guidanceText: item.promptText,
-        turnInstruction: "Write episode draft from finalized key beats and approved dialogue design.", beatPlan: beats, dialogueDesign: dialogue, draft: "",
-      }),
+      context: draftContext,
+    });
+    draft = await repairGeneratedDraft({
+      run,
+      item,
+      draft,
+      sourceContext: draftContext,
+      finalAuthority: `### Effective Target Episode\n${item.plotText}\n\n### Generation Instruction\n${item.promptText || "(none)"}`,
+      orientation,
+      signal,
     });
     await db.update(predefinedBulkRunItems).set({ draftOutput: draft, updatedAt: new Date() }).where(eq(predefinedBulkRunItems.id, item.id));
   }
@@ -959,21 +1039,31 @@ async function processFeedbackItem(run: BulkRun, item: BulkItem, signal: AbortSi
     updatedAt: new Date(),
   }).where(eq(predefinedBulkRunItems.id, item.id));
 
-  const revisedDraft = await generateStage({
+  const revisionContext = buildPredefinedLabContext({
+    mode: "predef_lab_iterate",
+    selectedPredefs: previous,
+    savedPlotText: item.plotText,
+    guidanceText: item.promptText,
+    turnInstruction: run.feedbackText,
+    beatPlan: item.beatsOutput ?? "",
+    dialogueDesign: item.dialogueOutput ?? "",
+    draft: item.draftOutput,
+  });
+  const generatedRevision = await generateStage({
     mode: "predef_lab_iterate",
     modelId: run.modelId,
     orientation,
     signal,
-    context: buildPredefinedLabContext({
-      mode: "predef_lab_iterate",
-      selectedPredefs: previous,
-      savedPlotText: item.plotText,
-      guidanceText: item.promptText,
-      turnInstruction: run.feedbackText,
-      beatPlan: item.beatsOutput ?? "",
-      dialogueDesign: item.dialogueOutput ?? "",
-      draft: item.draftOutput,
-    }),
+    context: revisionContext,
+  });
+  const revisedDraft = await repairGeneratedDraft({
+    run,
+    item,
+    draft: generatedRevision,
+    sourceContext: revisionContext,
+    finalAuthority: `### Effective Target Episode\n${item.plotText}\n\n### Generation Instruction\n${item.promptText || "(none)"}\n\n### Current Writer Feedback\n${run.feedbackText}`,
+    orientation,
+    signal,
   });
   const validation = validateDraft(revisedDraft);
   if (validation) throw new Error(validation);

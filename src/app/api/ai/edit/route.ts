@@ -22,6 +22,7 @@ import {
   CONTINUATION_SYNTH_SYSTEM_PROMPT,
   PREDEFINED_LAB_BEATS_PROMPT,
   PREDEFINED_LAB_DRAFT_PROMPT,
+  PREDEFINED_LAB_INTENTION_REPAIR_PROMPT,
   PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT,
   PREDEFINED_LAB_DIALOGUE_PASS_PROMPT,
   PREDEFINED_LAB_VISUAL_PASS_PROMPT,
@@ -62,7 +63,7 @@ type Mode =
   | "edit" | "draft" | "feedback" | "format" | "chat" | "studio"
   | "pipe_world_state" | "pipe_beat_gen" | "pipe_causality" | "pipe_plot_synth"
   | "pipe_continuation_state" | "pipe_continuation_beats" | "pipe_continuation_logic" | "pipe_continuation_synth"
-  | "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft" | "predef_lab_iterate" | "predef_lab_dialogue_pass" | "predef_lab_visual_pass"
+  | "predef_lab_beats" | "predef_lab_dialogue_design" | "predef_lab_draft" | "predef_lab_iterate" | "predef_lab_intention_repair" | "predef_lab_dialogue_pass" | "predef_lab_visual_pass"
   | "ad_lab_beats" | "ad_lab_dialogue_design" | "ad_lab_draft" | "ad_lab_iterate" | "ad_lab_dialogue_pass"
   | "plot_lab_chat" | "plot_lab_source_soul_scan" | "plot_lab_character_analyst" | "plot_lab_continuity_audit"
   | "plot_lab_paywall_architect" | "plot_lab_premise_bridge" | "plot_lab_universe_builder" | "plot_lab_runway_sketch"
@@ -87,6 +88,7 @@ const FALLBACK_PROMPTS: Record<Mode, string> = {
   predef_lab_dialogue_design: PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT,
   predef_lab_draft: PREDEFINED_LAB_DRAFT_PROMPT,
   predef_lab_iterate: PREDEFINED_LAB_ITERATE_PROMPT,
+  predef_lab_intention_repair: PREDEFINED_LAB_INTENTION_REPAIR_PROMPT,
   predef_lab_dialogue_pass: PREDEFINED_LAB_DIALOGUE_PASS_PROMPT,
   predef_lab_visual_pass: PREDEFINED_LAB_VISUAL_PASS_PROMPT,
   ad_lab_beats: AD_LAB_BEATS_PROMPT,
@@ -124,6 +126,7 @@ const VALID_MODES: ReadonlySet<string> = new Set<Mode>([
   "predef_lab_dialogue_design",
   "predef_lab_draft",
   "predef_lab_iterate",
+  "predef_lab_intention_repair",
   "predef_lab_dialogue_pass",
   "predef_lab_visual_pass",
   "ad_lab_beats",
@@ -151,6 +154,7 @@ const ADMIN_ONLY_MODES: ReadonlySet<Mode> = new Set<Mode>([
 ]);
 const PREDEFINED_LAB_FORCED_GEMINI_31_MODES: ReadonlySet<Mode> = new Set<Mode>([
   "predef_lab_dialogue_design",
+  "predef_lab_intention_repair",
 ]);
 const PREDEFINED_LAB_ENHANCER_MODES: ReadonlySet<Mode> = new Set<Mode>([
   "predef_lab_dialogue_pass",
@@ -350,7 +354,7 @@ export async function POST(req: Request) {
         role: m.role as "user" | "assistant",
         content: m.content,
       })),
-      providerOptions: PREDEFINED_LAB_ENHANCER_MODES.has(safeMode)
+      providerOptions: PREDEFINED_LAB_ENHANCER_MODES.has(safeMode) || safeMode === "predef_lab_intention_repair"
         ? { google: { thinkingConfig: { thinkingLevel: "high" } } }
         : {
             anthropic: { thinking: { type: "enabled", budgetTokens: 10000 } },
