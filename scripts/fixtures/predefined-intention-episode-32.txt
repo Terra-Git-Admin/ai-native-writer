@@ -1,0 +1,35 @@
+Episode 32
+
+Seq 1 — Cafe | day | Hiro, Ming, Sakura
+(Drama: The flashforward places Hiro and Ming in an ordinary cafe pause; Sakura's service briefly makes their violent world feel remote.)
+(Visual: Hiro and Ming sit over coffee at a cafe table. Sakura approaches with a fresh pot and holds it above their cups.)
+(Intention: Sakura is trying to offer Hiro and Ming more coffee.)
+SAKURA: "More coffee?" [friendly]
+HIRO: "Please." [casual]
+MING: "Thanks, Sakura." [relaxed]
+
+Seq 2 — Cafe front / sidewalk | continuous | Hiro, Ming, Sakura, Pikachu Mascot
+(Drama: A mascot's abrupt vandalism breaks the cafe calm; Hiro and Ming shift from conversation to immediate pursuit when the culprit flees.)
+(Visual: A Pikachu mascot runs around the corner and hurls eggs against the cafe glass.)
+(Intention: The Pikachu mascot is trying to splatter the cafe window with eggs.)
+(Visual: The mascot turns and sprints down the sidewalk.)
+(Intention: The Pikachu mascot is trying to get away before Hiro and Ming catch up.)
+(Visual: Hiro and Ming shove back their chairs, burst through the cafe door, and race after the mascot.)
+(Intention: Hiro and Ming are trying to catch the fleeing mascot.)
+
+Seq 3 — Intersection | moments later | Hiro, Ming, Pikachu Mascot
+(Drama: The chase closes at an intersection; Hiro and Ming move from pursuit to unhesitating execution once the mascot is trapped.)
+(Visual: Hiro and Ming close on the mascot near the intersection and block the remaining path.)
+(Intention: Hiro and Ming are trying to stop the mascot from escaping the intersection.)
+(Visual: Hiro and Ming draw their guns and fire into the mascot's head.)
+(Intention: Hiro and Ming are trying to kill the mascot they caught.)
+(Visual: The mascot collapses dead on the pavement.)
+
+Seq 4 — Intersection | continuous | Hiro, Ming, Pikachu Mascot
+(Drama: The killing immediately gives way to a trivial movie debate, making Hiro and Ming's public brutality feel routine to them.)
+(Visual: Hiro and Ming lower themselves onto the mascot's body.)
+(Intention: Hiro and Ming are trying to settle onto the body before discussing Avengers: Doomsday.)
+HIRO: "Avengers: Doomsday is going to be a mess." [certain]
+MING: "You say that now. You'll still watch it opening night." [dry]
+HIRO: "That doesn't make me wrong." [defensive]
+(Visual: They remain seated on the body as the intersection signal changes behind them.)

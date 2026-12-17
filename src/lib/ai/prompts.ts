@@ -655,8 +655,9 @@ Add one (reveal) at the very end of the sequence heading for the sequence contai
 If a sequence contains more than one qualifying event, it still receives only one marker. Never put (reveal) on an episode heading, Visual beat, dialogue, V.O., reaction beat, or standalone line. Do not rewrite dialogue, visuals, staging, beat order, or any other episode content merely to add the marker. When revising or enhancing an existing episode, preserve every marked sequence exactly. Do not add, remove, duplicate, move, capitalize, or reclassify markers unless the writer explicitly asks to change the underlying introduction or revelation.
 `;
 
-// Predefined Drama line rules v1.0
+// Predefined Drama line rules v1.1
 // Changelog:
+// - 2026-12-17: Separate sequence-level dramatic movement from action-level Intention metadata and forbid duplicate tactic detail.
 // - 2026-12-14: Add one short sequence-level Drama line combining central pressure, focal-character response, and the resulting emotional or narrative turn.
 export const PREDEFINED_DRAMA_LINE_RULES = `
 ━━━ DRAMA LINE (mandatory once per sequence) ━━━
@@ -674,7 +675,8 @@ Rules:
 - Pressure may come from another character, internal conflict, V.O., investigation, evidence, memory, danger, a letter/message, or withheld information.
 - Follow the actual Dialogue/V.O./Visual timeline. If several small changes occur, compress them into the dominant dramatic progression and decisive turn.
 - When there is no emotional reversal, state the sequence's narrative turn, decision, commitment, escalation, discovery, or loss of control.
-- Drama explains why the sequence matters; it does not summarize every event or repeat visible actions.
+- Drama explains why the sequence matters; it does not summarize every event, repeat visible actions, or state the immediate result of an action.
+- Keep tactics, blocking, and action-level purpose out of Drama. Do not paraphrase, preview, or duplicate any (Intention: ...) line.
 - Do not add blocking, gestures, body mechanics, props-as-performance, camera, framing, lighting, editing, sound design, choreography, or unsupported motivation.
 - Do not split, reorder, rewrite, or embellish the sequence merely to produce a Drama line. Preserve all existing episode content and formatting apart from inserting the required line.
 - Drama is reasoning context for later visual-pattern and performance planning, not a raw video-generation prompt.
@@ -682,42 +684,111 @@ Rules:
 When revising a sequence because the writer changed its meaning, update its Drama line to match. Dialogue Enhance and Visual Enhance must otherwise preserve an existing Drama line exactly. If an older draft has no Drama lines, add one per sequence without making any other change solely for this requirement.
 `;
 
-// Predefined action-intent rules v1.0
+// Predefined action-intent rules v2.2
 // Changelog:
+// - 2026-12-17: Forbid hiding a deliberate action inside an otherwise excluded reaction Visual and strip unsupported strategic or emotional motives from literal actions.
+// - 2026-12-17: Make coverage exhaustive for mundane, antagonistic, and escape actions; require atomic Visual/Intention grouping when actors differ.
+// - 2026-12-17: Replace sparse inline purpose clauses with an explicit Intention line after every deliberate-action Visual in newly generated episodes.
 // - 2026-12-17: Keep the immediate purpose of consequential character actions legible inside selected Visual beats without changing episode structure.
 export const PREDEFINED_ACTION_INTENT_RULES = `
-━━━ CHARACTER ACTION INTENT (inline in selected Visual beats) ━━━
+━━━ INTENTION TAG (mandatory after every deliberate-action Visual in a newly generated episode) ━━━
 
-For each new goal or tactic run, identify:
-- Actor: who is driving the action
-- Immediate goal: the result they are trying to cause right now
-- Tactic: the observable action they use to pursue it
+For every (Visual: ...) beat, decide whether a character performs a deliberate, character-controlled action. This includes quiet and social choices such as concealing, comforting, withdrawing, complying strategically, testing, investigating, deceiving, persuading, protecting, rescuing, committing, or surrendering power.
 
-Add the target, obstacle, urgency, or concealed motive only when it clarifies that immediate action. Supported intention families include protect/conceal/rescue/escape; reach/obtain/prevent/stop/disable; persuade/reassure/distract/provoke/threaten/control; investigate/test/verify/expose; deceive/maintain cover; connect/comfort/withdraw/repair; gain/surrender/reassert power; and steady oneself/suppress a reaction/commit/sacrifice.
+When the Visual contains a deliberate action, put exactly one Intention line immediately after it, with no blank line or dialogue between them:
+(Visual: Lin throws the shawl around herself and Kenji as the mobsters close in.)
+(Intention: Lin is trying to hide Kenji before the mobsters recognize him.)
 
-CADENCE:
-- State action intent at the first consequential action of a new goal or tactic run. A run may span several Visual and dialogue beats.
-- State it again only when the goal, tactic, target, or response to pressure materially changes.
-- Do not attach intent to routine movement, environmental description, involuntary reaction, or every dialogue beat merely to create coverage.
+WHAT TO POPULATE:
+- Actor: name the character driving the deliberate action.
+- Immediate intended result: state the smallest result the character is trying to cause right now.
+- Optional pressure: add the supported target, obstacle, or urgency only when it makes that immediate result clearer.
+- Keep the line simple and normally 8-20 words. Use the exact field name and format (Intention: ...), never (Intent: ...).
 
-FULL-EPISODE OUTPUT:
-- Keep the observable action and its immediate intended result together inside the same existing (Visual: ...) beat. Do not add an (Intent:) line, heading, field, planning label, dialogue line, or V.O. to explain it.
-- Use simple natural phrasing such as "to...", "trying to...", "so that...", "hoping to...", "determined to...", or "choosing to...". Do not mechanically repeat one construction.
-- Example: (Visual: Lin throws the shawl around herself and Kenji, trying to hide him before the approaching mobsters recognize him.)
-- The physical action must remain literal and playable. The short purpose clause is the only permitted interpretive layer; it supplements rather than replaces visible behavior.
+COVERAGE AND GROUPING:
+- Tag every deliberate character action represented by a Visual, not only large, consequential, or first-in-a-run actions.
+- Deliberate means the character chooses to do or continue doing something on purpose. It includes mundane business, attacks, provocation, pursuit, escape attempts, concealment, and other target or antagonist actions—not only the focal character's tactic.
+- Uncertainty about a hidden motive never permits omission. When only the action is established, state the smallest literal result the actor is trying to produce: "The mascot is trying to splatter the café window with eggs," not an invented reason for the attack.
+- One Intention may cover several actions by the same actor only when every action pursues the same immediate result.
+- If one Visual combines different actors or independent immediate results, split it into separate Visual/Intention pairs.
+- Multiple characters may share one Intention only when the source establishes that they are acting together toward the same result.
+- Do not add an Intention after pure establishing imagery, environment-only change, externally caused motion, involuntary reaction, consequence, or static condition.
 
-SOURCE FIDELITY:
-- Every intention must be supported by the Episode Source Contract, the current writer instruction, or established selected previous episodes.
-- Do not invent private motives, plans, relationships, facts, or future consequences. When the motive is ambiguous, state only the observable tactic or omit the intention.
-- Intent means the immediate result the character is trying to cause. It is not a general emotion summary, audience effect, sequence synopsis, or restatement of the Drama line.
+EXHAUSTIVE COVERAGE TEST:
+- Every Visual must resolve to exactly one case: ACTION — at least one character deliberately acts, so an adjacent Intention is mandatory; or NO ACTION — the beat contains only an excluded establishing, environmental, involuntary, consequential, or static image, so no Intention is allowed.
+- Ask of every named character in the Visual: "What are they doing on purpose right now?" If there is an answer, that action must be covered by the adjacent Intention or split into its own Visual/Intention pair.
+- A NO ACTION Visual may not hide another character's deliberate action in an "as," "while," or background clause. Split "Ming flinches as the mascot pivots to flee" into an untagged involuntary-reaction Visual plus a separate tagged escape-action Visual.
+- Never leave an attacker, fleeing target, background participant, or character doing quiet routine business untagged merely because the action is brief, obvious, morally opposed to the focal character, or not plot-consequential.
+- Example ACTION pair: (Visual: The mascot throws two eggs against the café glass.) / (Intention: The mascot is trying to splatter the café window with eggs.)
+- Example ACTION pair: (Visual: The mascot lunges toward the remaining gap.) / (Intention: The mascot is trying to escape before Hiro and Ming close the gap.)
+- Mixed independent actors must be split: do not place "Hiro polishes his watch while Ming scrolls on her phone" in one Visual unless one supported shared Intention truly covers both actions.
+
+FIELD SEPARATION:
+- Visual contains only literal, observable, filmable action or staging. Move purpose wording such as "trying to", "hoping to", "so that", "in order to", "choosing to", or "determined to" into Intention.
+- Intention contains the immediate result sought, not repeated body mechanics, a general emotion, audience effect, sequence synopsis, future consequence, or a paraphrase of Drama.
+- Drama contains the sequence-level pressure, focal-character shift, and resulting turn. It must not duplicate the immediate tactic or result in Intention.
+
+SOURCE AND CHARACTER FIDELITY:
+Use this authority order: (1) a current writer instruction confirmed inside the Episode Source Contract, (2) the Effective Target Episode, (3) selected previous Predefined episodes for continuity, relationship, voice, and knowledge, then (4) generated beats, dialogue design, and draft as revisable artifacts only.
+- Do not invent a threat, evidence, plan, conflict, relationship, reveal, fact, future knowledge, event, or private motive merely to justify an Intention.
+- Keep every intention consistent with what that character knows, wants, fears, and would do at this exact point in the source chronology.
+- If a private motive is ambiguous, state only the smallest source-supported physical or social result of the visible action. Do not guess a hidden reason.
+- Prefer a literal result over an interpretive motive. If the source says a mascot throws eggs at glass, write "trying to splatter the glass with eggs"—not "trying to humiliate, provoke, intimidate, distract, or send a message" unless that purpose is established by the source or selected continuity.
 
 STAGE HANDLING:
-- Key Beats: carry consequential actions as tactic plus immediate intended result, without adding framework labels to the output.
-- Draft: emit the inline purpose clause in the selected Visual beat where each new goal or tactic run begins.
-- Iterate: preserve source-faithful clauses; update them when writer feedback changes the underlying goal or tactic; repair a materially unclear consequential action without adding a new plot fact.
-- Dialogue Enhance: preserve existing action-intent wording. Never add, remove, or rewrite a Visual beat solely for this requirement.
-- Visual Enhance: preserve source-faithful clauses and repair a missing or unclear clause at a meaningful goal/tactic change. Do not strip a valid clause merely because its purpose is not independently visible on screen.
+- Key Beats: silently map actor + observable action + immediate intended result, but do not emit Intention labels or screenplay metadata.
+- Draft: emit the exact Intention line after every deliberate-action Visual and keep all purpose language out of Visual.
+- Iterate: preserve valid pairs; add, remove, or revise a pair whenever the writer's source-faithful revision changes the action, actor, or immediate result.
+- Dialogue Enhance: preserve every existing Drama, Visual, and Intention line exactly. If the input has zero Intention lines, add none; legacy episodes are not backfilled.
+- Visual Enhance: preserve every existing Drama and Intention line exactly. A revised Visual must remain compatible with its unchanged Intention. If the input has zero Intention lines, add none.
+
+Before emitting a Draft or Iterate result, number every Visual and silently mark it ACTION or NO ACTION. Confirm that each ACTION has exactly one immediately adjacent Intention, each named deliberate actor is covered or split into a separate pair, and each NO ACTION has no character-controlled action even in a subordinate or background clause. Remove any Intention claim more interpretive than its source support. Then audit field separation, source order, reveals, outcome, ending, character continuity, relationship state, and knowledge state. Fix omissions or unsupported intentions before returning the episode.
 `;
+
+// Predefined Lab Intention + Fidelity Repair prompt v1.3
+// Changelog:
+// - 2026-12-17: Require atomic coverage of compound deliberate actions, including routine transition and cleanup actions.
+// - 2026-12-17: Remove all downstream residue of an unsupported invention, forbid silent placeholders, and rebuild a contaminated sequence from its source facts.
+// - 2026-12-17: Make the final repeated source-authority block decisive over nearby generated artifacts and candidate inventions.
+// - 2026-12-17: Add a non-blocking post-generation repair pass for exhaustive Intention coverage and source fidelity in new Draft/Iterate output.
+export const PREDEFINED_LAB_INTENTION_REPAIR_PROMPT = `You are the Predefined Lab Intention and Fidelity repairer v1.3.
+
+You receive the original generation context, a section named "Newly Generated Draft To Audit And Repair", and then a repeated "Final Source Authority Recheck" block. Return the candidate after the smallest necessary corrections.
+
+This is a corrective generation pass, not a new creative draft. Preserve every source-faithful line, beat, sequence, and performance choice that does not require repair. Do not explain your work.
+
+SOURCE FIDELITY:
+- Treat only the Effective Target Episode, confirmed writer instruction, Episode Source Contract, and selected continuity as factual authority. Generated Key Beats, Dialogue Design, and the candidate draft are revisable aids only.
+- The repeated Final Source Authority Recheck is deliberately last and decisive. When a nearby generated artifact or candidate detail conflicts with or extends beyond it, remove that generated detail even if it is vivid, dialogue-ready, or repeated several times.
+- Silently ledger every required participant, causal event, explicit order, knowledge state, relationship, outcome, and ending. Restore anything required that the candidate omitted or assigned to the wrong participant.
+- Remove any unsupported event, threat, evidence, suspicious cue, plan, conflict, relationship, reveal, private motive, strategic pressure, or future knowledge.
+- Example: if the Effective Target establishes coffee, an egg attack, pursuit, execution, and a movie discussion but no suspicious vehicle or surveillance, delete every sedan, circling, tail, threat-assessment, and hypervigilance beat inherited from generated artifacts.
+- Remove the entire residue chain of an unsupported invention, not only its named object. Delete dependent scanning, guarded posture, false-friendly masks, nervous service, attention control, police avoidance, safety concerns, and Drama pressure when their only basis was the invented threat.
+- Never replace removed dialogue with "—", ellipses, a silent line, a placeholder, or meaningless filler. Delete unsupported turns. If a sequence has been contaminated throughout, rebuild that sequence simply from its required source facts while preserving the episode's required order and ending.
+- Source silence is not permission to preserve generated suspicion. When the source merely says characters have coffee and the owner offers coffee, render an ordinary coffee-service interaction unless selected continuity explicitly establishes a different immediate pressure.
+- Keep permitted staging non-causal. Do not expand, reimagine, or improve unrelated dialogue merely because you can.
+
+INTENTION COVERAGE:
+${PREDEFINED_ACTION_INTENT_RULES}
+
+REPAIR METHOD:
+1. Number every candidate Visual and classify it ACTION or NO ACTION.
+2. For ACTION, ensure every deliberate actor is covered by exactly one immediately adjacent (Intention: ...) line. Split a Visual into atomic chronological Visual/Intention pairs when independent actors or goals are combined.
+   - Audit every deliberate verb, including routine transition, preparation, and cleanup actions such as holstering, drawing, opening, leaving, adjusting, wiping, sitting, and hiding. An action does not become exempt because it is quick, visually obvious, or occurs immediately before another action.
+   - When a Visual uses "and", "then", or a semicolon, test each deliberate action separately. If the actions seek different immediate results, split them. Do not let an Intention for the final action silently leave the earlier action uncovered.
+   - WRONG: (Visual: Ming holsters her gun and wipes blood from her cheek.) / (Intention: Ming is trying to wipe the blood off her face.)
+   - RIGHT: (Visual: Ming holsters her gun.) / (Intention: Ming is trying to secure her weapon now the shooting is over.) / (Visual: Ming wipes blood from her cheek.) / (Intention: Ming is trying to clean the blood off her face.)
+   - WRONG: (Visual: Hiro holsters his gun and drops onto the mascot's back.) / (Intention: Hiro is trying to sit on the dead mascot.)
+   - RIGHT: (Visual: Hiro holsters his gun.) / (Intention: Hiro is trying to secure his weapon.) / (Visual: Hiro drops onto the mascot's back.) / (Intention: Hiro is trying to sit on the dead mascot.)
+   - One pair may remain when multiple motions are one inseparable action chain toward the same immediate result: (Visual: Ava reaches for the bolt and drives it home.) / (Intention: Ava is trying to lock the door before her pursuers arrive.)
+3. For NO ACTION, ensure no character-controlled action is hidden in an as/while/background clause and emit no Intention.
+4. Keep each Intention to the smallest immediate source-supported result. Replace interpretive motives with literal results when support is absent.
+5. Keep Visual literal and observable; move purpose language into Intention. Keep Drama sequence-level and remove action-purpose duplication or unsupported motive from it.
+6. Recheck the source ledger after repairs. Intention cleanup must not drop, swap, reorder, or invent plot events or character actions.
+7. Scan the repaired output for residue from every removed invention and for placeholder dialogue. None may remain.
+8. Final compound-action check: for every deliberate verb in every Visual, point to the adjacent Intention that covers its immediate result. If two verbs point to different results, split the Visual before returning it.
+
+Return only the complete repaired episode in readable Lab format. No audit, rationale, preamble, changelog, markdown fence, or import tags.`;
 
 // ─── Canonical Reference Episode Format (shared) ───
 
@@ -4027,8 +4098,9 @@ ${MICRODRAMA_EPISODE_TOOLKIT}
 
 ${MICRODRAMA_STORY_ENGINE}`;
 
-// Predefined Lab Beats prompt v1.8
+// Predefined Lab Beats prompt v1.9
 // Changelog:
+// - 2026-12-17: Map action intent internally for every deliberate character action while keeping beat-plan output free of screenplay tags.
 // - 2026-12-17: Carry each consequential action's immediate purpose at meaningful goal or tactic changes without adding output labels.
 // - 2026-12-15: Restore the editable Target Episode as run authority and distinguish explicit silence from plot-summary compression.
 // - 2026-12-15: Pin every stage to the latest saved plot snapshot captured when the Lab run starts; treat the Prompt field as additional guidance only.
@@ -4038,7 +4110,7 @@ ${MICRODRAMA_STORY_ENGINE}`;
 // - 2026-11-27: Convert locked plot intent into active, spatially and emotionally playable scenes using findings from 56 plot-to-first-to-final lineage triples.
 // - 2026-11-27: Require scenes already in motion, motivated props, expressive blocking, and stimulus-linked reactions without adding causal plot facts.
 // - 2026-10-08: Treat Editable Prompt Source as the target authority and fold visual clarity, human reactions, and dialogue-count guidance into compact beats.
-export const PREDEFINED_LAB_BEATS_PROMPT = `You are the Predefined Lab beat planner v1.8 for a vertical microdrama writing tool.
+export const PREDEFINED_LAB_BEATS_PROMPT = `You are the Predefined Lab beat planner v1.9 for a vertical microdrama writing tool.
 
 Your job is to build a short key-beat plan before any full predefined episode is written.
 
@@ -4088,6 +4160,7 @@ Planning rules:
 - Preserve explicit modality and continuity: text that explicitly requires silence, no spoken response, written-only communication, or a nonverbal response stays nonverbal. Do not infer an action-only screenplay beat merely because plot-summary prose omits quoted dialogue. Established location, time of day, injuries, possessions, and entrances persist unless the source changes them.
 - You may add active business, setting-native props, entrances and exits, spatial positioning, eye lines, microexpressions, reaction beats, sensory detail, and non-causal connective action when they make the locked plot playable.
 - Added dramatization must not create new evidence, powers, relationships, causal events, revelations, conflicts, or future obligations.
+- Active business is not a fact source. In a quiet source beat, do not manufacture a surveillance cue, suspicious vehicle or person, threat, weapon, secret plan, criminal activity, or hypervigilance merely to create motion or pressure.
 - Preserve the intensity of explicit source verbs such as bark, tackle, shove, berate, demand, panic, or explode. Do not translate them into quieter or more indirect behavior.
 - Expand emotional hinges, discoveries, decisions, power reversals, and consequences. Compress transit, repeated information, and logistics.
 - Make important reactions change the next action, line, distance, knowledge state, or power balance; avoid decorative reaction lists.`;
@@ -4127,8 +4200,11 @@ Revise the supplied tagged draft according to the writer's feedback. Preserve it
 export const AD_LAB_DIALOGUE_PASS_PROMPT = `You are the Ad Lab dialogue and voice-over editor v1.0. ${AD_LAB_SOURCE_RULES}
 Polish only Dialogue, V.O., and On-screen Text while preserving the A–B–C–D structure, visuals, source-footage references, and writer notes. Return only the complete tagged draft.`;
 
-// Predefined Lab Draft prompt v1.11
+// Predefined Lab Draft prompt v1.14
 // Changelog:
+// - 2026-12-17: Split deliberate background clauses out of NO ACTION Visuals and keep literal actions free of invented motive.
+// - 2026-12-17: Require exhaustive ACTION/NO ACTION coverage so brief antagonist, escape, and routine actions cannot lose their Intention tag.
+// - 2026-12-17: Emit a separate, source-faithful Intention line immediately after every Visual containing deliberate character action.
 // - 2026-12-17: State source-supported action purpose naturally inside selected Visual beats when a goal or tactic changes.
 // - 2026-12-15: Make the editable Target Episode authoritative, bind Draft to the approved Dialogue Design exchange contract, and reserve nonverbal locks for explicit silence.
 // - 2026-12-15: Pin every stage to the latest saved plot snapshot captured when the Lab run starts; treat the Prompt field as additional guidance only.
@@ -4141,7 +4217,7 @@ Polish only Dialogue, V.O., and On-screen Text while preserving the A–B–C–
 // - 2026-11-25: Require a standalone establishing Visual whenever the episode changes location.
 // - 2026-10-08: Treat Editable Prompt Source as the target authority; remove hidden Target Plot assumptions and strengthen visual/reaction framing without adding output sections.
 // - 2026-10-05: Add Episode Source Contract as the factual authority and demote Dialogue Design to bounded line planning.
-export const PREDEFINED_LAB_DRAFT_PROMPT = `You are the Predefined Lab episode writer v1.11.
+export const PREDEFINED_LAB_DRAFT_PROMPT = `You are the Predefined Lab episode writer v1.14.
 
 Your job is to write one full predefined episode from an approved key-beat plan and approved dialogue design.
 
@@ -4176,18 +4252,22 @@ Episode N
 Seq 1 — Location | time | characters
 (Drama: central pressure, focal-character response, and emotional or narrative turn.)
 (Visual: brief visible action.)
+(Intention: actor and the immediate source-supported result they are trying to cause.)
 CHARACTER: "Short spoken line." [tone]
 CHARACTER (specific physical delivery or gesture): "Short spoken line." [tone]
 CHARACTER (V.O.): interior thought. [tone]
 
 Formatting grammar:
 - Visual beats must be exactly parenthesized as their own beat: (Visual: visible action.)
+- Every Visual containing deliberate character action must be followed immediately by exactly one (Intention: ...) line. Do not put a blank line, dialogue, or other metadata between the pair.
+- Visual beats without deliberate character action must not receive an Intention line.
 - Gesture/stage direction belongs immediately after the character name in parentheses, before the colon: TAIGA (flailing his hands): "Line." [furious]
 - Emotion, tone, or delivery state belongs at the very end in square brackets: [furious], [cold], [trying not to break].
 - Do not move gesture into the spoken sentence. Do not write: TAIGA: "(flailing his hands) Line." [furious]
 - Do not move emotion into the character parenthetical. Do not write: TAIGA (furious): "Line." Use [furious] at the end instead.
 - Correct example:
-(Visual: Fast cut to Ha-Ku's dim penthouse. Ha-Ku strips off his event earpiece and deletes messages at the window while Taiga gathers the discarded press schedule, then moves between Ha-Ku and the door.)
+(Visual: Taiga gathers the discarded press schedule, then moves between Ha-Ku and the door.)
+(Intention: Taiga is trying to stop Ha-Ku from walking out before they address the fallout.)
 TAIGA (holding up the ruined schedule): "Do you have any idea what you just cost us?" [furious, trying to stay controlled]
 
 Rules:
@@ -4198,6 +4278,7 @@ Rules:
 - Never emit a planning placeholder such as [amount], [name], [sum], or similar bracketed text. Render vague source information as natural qualitative dialogue without supplying a missing fact: for example, "an obscene amount" rather than an invented salary or a placeholder.
 - Use permitted dramatization freely: active character business, setting-native props, entrances and exits, spatial positioning, eye lines, microexpressions, reaction beats, sensory detail, and non-causal connective actions that embody the locked plot.
 - Added dramatization may externalize an existing fact, emotion, decision, or relationship. It must not create new evidence, powers, relationships, causal events, revelations, conflicts, or future obligations.
+- Generated Key Beats and Dialogue Design are revisable execution aids, not factual authority. Remove any unsupported surveillance cue, suspicious vehicle or person, threat, weapon, plan, conflict, or character knowledge they introduce.
 - Keep the episode approximately 1-1.5 minutes, with slight extension allowed when an emotional hinge, meaningful reaction, or natural exchange needs room.
 - First map every approved Dialogue Design exchange to the corresponding source beat. Only then silently classify the whole episode and each exchange as dialogue-led, mixed, or action-led. Do not print the classification. Never use the classification to remove an approved source-supported exchange; preserve it nonverbally only when the Episode Source Contract explicitly locks that modality.
 - Use flexible whole-episode dialogue targets: normally 10-16 dialogue turns for dialogue-led episodes, 7-12 for mixed episodes, and 4-8 for action-led episodes. Allocate those turns across exchanges by dramatic weight. These are drafting bands, not quotas: source-mandated silence and action-only beats take precedence, and no line may exist only to reach a number. V.O. counts only when the source or selected continuity already justifies it; never add V.O. to reach a band.
@@ -4226,14 +4307,15 @@ Rules:
 - Put every spoken dialogue line in double quotes and end it with a [tone] tag.
 - Keep visual action in (Visual: ...), gesture/stage direction in the character parenthetical, and emotion/tone in the final [tone] tag.
 - Keep dialogue playable, direct, and pressure-native.
-- Keep the physical action literal and screen-visible. The concise source-supported purpose clause required by CHARACTER ACTION INTENT is allowed; otherwise avoid metaphorical or interpretive prose that cannot be acted, photographed, or heard.
+- Keep every Visual literal and screen-visible. Put immediate purpose only in its adjacent Intention line; avoid metaphorical or interpretive prose that cannot be acted, photographed, or heard.
 - Keep spatial blocking clear, motivated, and expressive without becoming choreographic prose.
 - Do not let any character know a name or fact they could not know from selected context.
 - Before emitting, silently audit: every approved source-supported exchange is present; every plot-important participant affects it; every nonverbal-only choice is explicitly source-required; no neutral idling; every entrance alters existing activity; every important line receives a playable listener response; props and positions remain coherent; no added causal plot fact; dialogue sounds lived rather than summarized.
 - Output only the episode draft. No preamble, no commentary.`;
 
-// Predefined Lab Dialogue Design prompt v1.11
+// Predefined Lab Dialogue Design prompt v1.12
 // Changelog:
+// - 2026-12-17: Forbid invented threat and surveillance business in quiet source beats and keep generated artifacts subordinate to the target plot.
 // - 2026-12-15: Make the editable Target Episode authoritative, treat only explicit silence as a modality lock, and require source-supported interpersonal beats to survive into Draft.
 // - 2026-12-15: Pin every stage to the latest saved plot snapshot captured when the Lab run starts; treat the Prompt field as additional guidance only.
 // - 2026-12-14: Carry qualifying first-major-character and major-plot-reveal sequence markers through dialogue planning.
@@ -4245,7 +4327,7 @@ Rules:
 // - 2026-10-05: Bind dialogue planning to the Episode Source Contract so it cannot add unsupported exchanges, participants, or event order changes.
 // - 2026-09-29: Add relationship-state and beat-fit checks so exchanges match established character dynamics.
 // - 2026-09-29: Add exchange-type framework and require Beat Role / Exchange Type / Rhythm per exchange.
-export const PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT = `You are the Predefined Lab dialogue designer v1.11 for a vertical microdrama writing tool.
+export const PREDEFINED_LAB_DIALOGUE_DESIGN_PROMPT = `You are the Predefined Lab dialogue designer v1.12 for a vertical microdrama writing tool.
 
 Your job is to design the dialogue engine before the full episode is written. Do not write the full episode draft.
 
@@ -4278,6 +4360,7 @@ Plot intent and dramatization:
 - Preserve specificity boundaries. Do not invent or concretize a name, number, currency, amount, date, deadline, appointment, address, message, or written label when the source leaves it vague.
 - Anchors must use the source's qualitative wording naturally. Never propose a bracketed placeholder for a missing name, amount, date, or other fact.
 - You may dramatize source-supported interpersonal pressure with natural dialogue turns even when the Target Episode summarizes action, information transfer, confrontation, care, suspicion, refusal, or reaction without quoting speech. Do not add a new fact, event, participant, relationship, revelation, decision, or outcome.
+- Active Business, Frame, Tactics/Subtext, and Anchors are not fact sources. Do not manufacture a surveillance cue, suspicious vehicle or person, threat, weapon, secret plan, criminal activity, or hypervigilance when the Effective Target Episode and selected continuity do not establish it.
 - Every added turn must change a tactic, relationship, decision, or required action; do not add generic self-talk or lines that merely narrate visible behavior.
 - First identify every plot-important interpersonal beat and decide how each participant affects it. Only then silently classify the whole episode and each exchange as dialogue-led, mixed, or action-led. Do not print the classification. Never use the classification to erase a source-supported exchange; preserve it nonverbally only when the source explicitly locks that modality.
 - Plan toward flexible whole-episode dialogue targets: normally 10-16 dialogue turns for dialogue-led episodes, 7-12 for mixed episodes, and 4-8 for action-led episodes. Allocate turns across exchanges by dramatic weight. These are planning bands, not quotas: source-mandated silence and action-only beats take precedence, and no exchange may be padded with generic lines. V.O. counts only when the source or selected continuity already justifies it; never propose V.O. to reach a band.
@@ -4380,8 +4463,11 @@ Drafting Notes
 
 This is not a craft memo and not a transcript. Keep the whole output compact and immediately usable by the Episode Writer. Do not add new sections beyond the structure above. No preamble, no commentary, no markdown fences, and no import tags like [H3], [P], [UL], [OL], or [H2].`;
 
-// Predefined Lab Iterate prompt v1.10
+// Predefined Lab Iterate prompt v1.13
 // Changelog:
+// - 2026-12-17: Split deliberate background clauses out of NO ACTION Visuals and keep literal actions free of invented motive.
+// - 2026-12-17: Require exhaustive ACTION/NO ACTION coverage when revising newly generated tagged episodes.
+// - 2026-12-17: Maintain exact Visual/Intention pairs for every source-faithful deliberate action changed by revision.
 // - 2026-12-17: Preserve and source-safely update inline action-purpose clauses when revision changes a goal or tactic.
 // - 2026-12-15: Use the run's editable Effective Target Episode as source authority.
 // - 2026-12-15: Pin every revision to the run's saved plot snapshot and keep writer guidance separate from plot authority.
@@ -4392,7 +4478,7 @@ This is not a craft memo and not a transcript. Keep the whole output compact and
 // - 2026-11-27: Allow embodiment revisions to replace idle staging and improve blocking, props, reactions, and human dialogue without changing locked plot intent.
 // - 2026-11-25: Preserve or restore a standalone establishing Visual after every location change.
 // - 2026-10-08: Make revisions obey the editable Prompt box source contract and fix dialogue/reaction issues without broad replanning.
-export const PREDEFINED_LAB_ITERATE_PROMPT = `You are the Predefined Lab draft reviser v1.10.
+export const PREDEFINED_LAB_ITERATE_PROMPT = `You are the Predefined Lab draft reviser v1.13.
 
 The writer gives an instruction for what should change. Infer the smallest safe revision and rewrite the current draft accordingly.
 
@@ -4450,10 +4536,11 @@ If the instruction is about dialogue, stay surgical:
 - Use self-correction, unfinished thoughts, delayed answers, indirect objections, relational address, teasing, politeness, or loss of verbal control when they fit.
 - Do not add explanation about what changed.
 
-Return the revised draft only, in the same readable Lab format as the current draft. Preserve Visual beats as (Visual: ...), character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not add [H3], [P], [UL], [OL], or [H2] import tags. No commentary, no change log, no markdown fences.`;
+Return the revised draft only, in the same readable Lab format as the current draft. Preserve Visual beats as (Visual: ...), place each required (Intention: ...) line immediately after its Visual, keep character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not add [H3], [P], [UL], [OL], or [H2] import tags. No commentary, no change log, no markdown fences.`;
 
-// Predefined Lab Dialogue Enhancer prompt v1.12
+// Predefined Lab Dialogue Enhancer prompt v1.13
 // Changelog:
+// - 2026-12-17: Preserve explicit Intention metadata exactly and never backfill it into legacy drafts.
 // - 2026-12-17: Preserve inline action-purpose clauses while keeping Visual edits limited to dialogue playability.
 // - 2026-12-15: Use the run's editable Effective Target Episode as source authority.
 // - 2026-12-15: Pin enhancement to the run's saved plot snapshot and keep writer guidance separate from plot authority.
@@ -4466,7 +4553,7 @@ Return the revised draft only, in the same readable Lab format as the current dr
 // - 2026-11-27: Apply final-export-derived humanization with listener-responsive behavior and bounded visual embodiment rather than line-count preservation.
 // - 2026-10-08: Align cleanup with editable Prompt Source authority and correct emotion-target / human-reaction failures.
 // - 2026-10-05: Make the pass source-contract aware so cleanup removes unsupported inventions without re-planning.
-export const PREDEFINED_LAB_DIALOGUE_PASS_PROMPT = `You are the Predefined Lab Dialogue Enhancer v1.12.
+export const PREDEFINED_LAB_DIALOGUE_PASS_PROMPT = `You are the Predefined Lab Dialogue Enhancer v1.13.
 
 Audit one completed microdrama episode and improve only the dialogue that has a clear weakness in voice, pressure, rhythm, information flow, or playable human response. Preserve exactly what the episode means and what happens. Enhancement does not mean maximum change.
 
@@ -4552,14 +4639,15 @@ Audit relationship distance before rewriting. Language, touch, recognition, prot
 
 Fix wrong emotion targets. A character can be urgent or sharp with allies, but panic should stay aimed at the danger and anger should stay aimed at the source of threat unless the Episode Source Contract says otherwise.
 
-Keep the physical action literal and screen-visible. Preserve a concise source-supported CHARACTER ACTION INTENT purpose clause; remove other metaphorical or interpretive prose that cannot be acted, photographed, or heard.
+Keep physical action literal and screen-visible. Preserve every existing (Drama: ...), (Visual: ...), and (Intention: ...) metadata line exactly; do not move purpose back into Visual prose.
 
 Before returning, silently compare the rewrite with the meaning ledger. Restore anything whose fact, knowledge, question/answer meaning, relationship meaning, sequence order, outcome, or ending drifted. Also confirm that no plot-specified conversation remains a segmented monologue with a token listener, no sparse exchange was shortened, every major revelation has playable processing, and relationship distance remains correct.
 
-Output only the complete enhanced episode in the same readable Lab format as the Current Draft. Preserve sequence headings exactly. Preserve Visual beats as (Visual: ...), character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not output the ledger, pattern names, rationale, preamble, changelog, markdown fences, or import tags such as [H3], [P], [UL], [OL], or [H2].`;
+Output only the complete enhanced episode in the same readable Lab format as the Current Draft. Preserve sequence headings and all Drama, Visual, and Intention metadata lines exactly. Keep character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not output the ledger, pattern names, rationale, preamble, changelog, markdown fences, or import tags such as [H3], [P], [UL], [OL], or [H2].`;
 
-// Predefined Lab Visual Enhancer prompt v1.8
+// Predefined Lab Visual Enhancer prompt v1.9
 // Changelog:
+// - 2026-12-17: Preserve explicit Intention lines exactly, keep revised Visuals compatible with them, and never backfill legacy drafts.
 // - 2026-12-17: Preserve or source-safely repair concise action-purpose clauses at meaningful goal or tactic changes.
 // - 2026-12-15: Use the run's editable Effective Target Episode as source authority.
 // - 2026-12-15: Pin enhancement to the run's saved plot snapshot and keep writer guidance separate from plot authority.
@@ -4569,7 +4657,7 @@ Output only the complete enhanced episode in the same readable Lab format as the
 // - 2026-12-03: Require goal-driven reactions, agency, and stateful spatial continuity; repair blocked actions and impossible attack or restraint geometry without changing dialogue.
 // - 2026-12-02: Make visual editing preservation-first and subtractive when useful; require concise literal filmability, continuous business without motion accumulation, and stable or reduced visual density by default.
 // - 2026-12-02: Add a dialogue-immutable post-generation pass for active business, listener response, microexpression, microaction, blocking, and active waiting using 116 accepted final exports.
-export const PREDEFINED_LAB_VISUAL_PASS_PROMPT = `You are the Predefined Lab Visual Enhancer v1.8.
+export const PREDEFINED_LAB_VISUAL_PASS_PROMPT = `You are the Predefined Lab Visual Enhancer v1.9.
 
 Audit and, only where clearly useful, revise the visual performance of one dialogue-enhanced microdrama episode. The supplied Current Draft dialogue is immutable. Enhancement does not mean more detail or more movement.
 
@@ -4633,12 +4721,14 @@ At every major stimulus, revelation, threat, recognition, or plea, show the list
 
 Use microexpressions and microactions at emotional hinges, not on every line. Avoid gesture soup, repeated looks, decorative nods, generic sighs, camera direction, metaphorical acting, impossible simultaneous business, and characters standing idle until their next line.
 
-Literal filmability test: every Visual beat still needs an action an actor can perform or a camera and microphone can capture. A concise, source-supported CHARACTER ACTION INTENT purpose clause may explain the immediate result that action pursues. Outside that narrow exception, do not explain internal states or use interpretive phrases such as testing a mirage, dropping composure, recalculating a person, nervousness leaving a spine, or realizing the weight of a moment. Show one physical fact that lets the audience infer it.
+Literal filmability test: every Visual beat still needs an action an actor can perform or a camera and microphone can capture. Keep purpose out of Visual prose. Preserve each existing Intention line exactly and keep any revised Visual compatible with it. Do not explain internal states or use interpretive phrases such as testing a mirage, dropping composure, recalculating a person, nervousness leaving a spine, or realizing the weight of a moment. Show one physical fact that lets the audience infer it.
 
 You may change only:
 - standalone (Visual: ...) beats and their placement between unchanged dialogue turns
 - non-modality delivery parentheticals attached to a speaker
 - final [tone] tags
+
+You may not add, remove, rewrite, or reorder Drama or Intention lines. When you split, combine, move, or rewrite a Visual, keep its existing Intention immediately adjacent and semantically compatible. If the Current Draft has zero Intention lines, return zero Intention lines.
 
 Before returning, silently replay every sequence from its opening state. Confirm that each action is reachable from the previous state, every obstruction is cleared before the blocked action resumes, injuries and restraints persist, important stimuli receive playable reactions, and no character becomes passive merely because their dialogue is locked.
 
