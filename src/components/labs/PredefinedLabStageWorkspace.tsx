@@ -17,7 +17,10 @@ import {
 } from "@/lib/ai/predefined-lab-runtime";
 import PredefinedBulkWorkspace, { type PredefinedBulkRunSummary } from "@/components/labs/PredefinedBulkWorkspace";
 import {
+  intentionCoverageWarnings,
+  normalizePredefinedLabReadableOutput,
   validateDialogueEnhancement,
+  validateNewPredefinedDraft,
   validateVisualEnhancement,
 } from "@/lib/ai/predefined-lab-enhancement-validation";
 
@@ -908,6 +911,97 @@ export default function PredefinedLabStageWorkspace({
         throw new Error("No output returned from the model.");
       }
 
+      if (mode === "predef_lab_draft" || mode === "predef_lab_iterate") {
+        const generatedDraft = accumulated;
+        const finalSourceContract = buildEpisodeSourceContract({
+          savedPlotText: runSource.effectiveTargetEpisode,
+          guidanceText: runSource.writerGuidance,
+          turnInstruction: userInstruction,
+          writerInstructionHistory,
+          currentInstructionCanonOverrideConfirmed: canonOverrideConfirmed,
+        });
+        try {
+          setRunningLabel("Intention + Fidelity Check");
+          const repairRes = await fetch("/api/ai/edit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "predef_lab_intention_repair",
+              documentId,
+              modelId,
+              thinking,
+              messages: [{
+                role: "user",
+                content: `${context}\n\n## Newly Generated Draft To Audit And Repair\n${generatedDraft}\n\n## Final Source Authority Recheck\n### Effective Target Episode\n${runSource.effectiveTargetEpisode}\n\n### Generation Instruction\n${runSource.writerGuidance || "(none)"}\n\n### Episode Source Contract\n${finalSourceContract}`,
+              }],
+            }),
+          });
+          if (!repairRes.ok) {
+            const data = (await repairRes.json().catch(() => ({}))) as { error?: string };
+            throw new Error(data.error || "Intention repair request failed");
+          }
+          const repairReader = repairRes.body?.getReader();
+          const repairDecoder = new TextDecoder();
+          let repairedDraft = "";
+          while (repairReader) {
+            const { done, value } = await repairReader.read();
+            if (done) break;
+            repairedDraft += repairDecoder.decode(value, { stream: true });
+          }
+          const normalizedRepairedDraft = normalizePredefinedLabReadableOutput(repairedDraft);
+          const repairedValidation = validateNewPredefinedDraft(normalizedRepairedDraft);
+          if (!normalizedRepairedDraft || !repairedValidation.ok) {
+            clientTrace("predefined_lab.intention_repair_rejected", {
+              documentId,
+              mode,
+              turnStage,
+              errors: normalizedRepairedDraft
+                ? repairedValidation.errors
+                : ["The repair pass returned no output."],
+            });
+          } else {
+            accumulated = normalizedRepairedDraft;
+            setTurns((prev) =>
+              prev.map((turn) => (turn.id === turnId ? { ...turn, output: accumulated } : turn))
+            );
+            clientTrace("predefined_lab.intention_repair_applied", {
+              documentId,
+              mode,
+              turnStage,
+              beforeChars: generatedDraft.length,
+              afterChars: accumulated.length,
+            });
+          }
+        } catch (repairError) {
+          clientTrace("predefined_lab.intention_repair_failed", {
+            documentId,
+            mode,
+            turnStage,
+            error: repairError instanceof Error ? repairError.message : String(repairError),
+          });
+        } finally {
+          setRunningLabel(agentTitle);
+        }
+
+        const validation = validateNewPredefinedDraft(accumulated);
+        if (!validation.ok) {
+          clientTrace("predefined_lab.intention_contract_warning", {
+            documentId,
+            mode,
+            turnStage,
+            errors: validation.errors,
+          });
+        }
+        const coverageWarnings = intentionCoverageWarnings(accumulated);
+        if (coverageWarnings.length > 0) {
+          clientTrace("predefined_lab.intention_coverage_warning", {
+            documentId,
+            mode,
+            turnStage,
+            warnings: coverageWarnings,
+          });
+        }
+      }
       if (mode === "predef_lab_dialogue_pass") {
         const validation = validateDialogueEnhancement(priorDraft, accumulated);
         if (!validation.ok) {
