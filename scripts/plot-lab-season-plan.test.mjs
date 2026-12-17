@@ -342,7 +342,7 @@ assert.match(seasonContracts, /item\.supersededBy === "writer-confirmed-change"/
 assert.match(seasonContracts, /Superseded character .* still appears in regenerated story artifacts/);
 assert.match(
   runner,
-  /generateSeasonIdeaPortfolio\(\{\s*storyState,\s*spine: draft\.spine,\s*guidance: writerGuidance,\s*model,?\s*\}\)/,
+  /generateSeasonIdeaPortfolio\(\{\s*storyState,\s*spine: draft\.spine,\s*guidance: writerGuidance,\s*model,\s*orientation: input\.source\.orientation,?\s*\}\)/,
 );
 assert.match(
   runner,
@@ -439,7 +439,7 @@ for (const label of [
   "Make changes",
 ])
   assert.ok(workspace.includes(label), `workspace must include ${label}`);
-assert.match(workspace, /Step \{phaseIndex \+ 1\} of \{PHASES\.length\}/);
+assert.match(workspace, /Step \{phaseIndex \+ 1\} of \{phases\.length\}/);
 assert.doesNotMatch(workspace, /label: "Enriched spine"/);
 assert.match(workspace, /InlineVoiceRecorder/);
 assert.match(workspace, /scrollbar-gutter:stable/);
@@ -474,7 +474,7 @@ assert.match(workspace, /hasCanonicalEpisodes \? `Canon handoff after Episode \$
 assert.match(workspace, /firstMissingEpisodeNumberAtOrAfter\(canonicalEpisodeNumbers, selectedMonetizationEpisode \+ 1\)/);
 assert.match(workspace, /Add the monetization episode to Microdrama Plots/);
 assert.match(workspace, /You do not need to enter a number/);
-assert.match(workspace, /Saved in Microdrama Plots when Pre Monet was finalized/);
+assert.match(workspace, /Saved in Microdrama Plots when \{isLandscape \? "Chapter 1" : "Pre Monet"\} was finalized/);
 assert.match(workspace, /Keep episodes and continue/);
 assert.match(workspace, /Delete and restart Post Monet/);
 assert.doesNotMatch(workspace, />\s*Monetization episode\s*<input/);
@@ -483,10 +483,10 @@ assert.match(workspace, /Levi preselected \{selectedIdeas\.length\}/);
 assert.match(workspace, /Post Monet begins after Episode/);
 assert.match(workspace, /Story spine color key/);
 assert.match(workspace, /Full story spine boundary/);
-assert.match(workspace, /Pre Monet story · Episodes/);
+assert.match(workspace, /isLandscape \? "Chapter 1" : "Pre Monet story"/);
 assert.match(workspace, /Episode \{monetizationEpisode\} · Monetization/);
-assert.match(workspace, /Post Monet spine · Episodes/);
-assert.match(workspace, /Spine \{spineMovement\.order\}/);
+assert.match(workspace, /isLandscape \? "Chapter draft" : "Post Monet spine"/);
+assert.match(workspace, /isLandscape \? "Chapter movement" : "Spine"/);
 assert.match(workspace, /subtitle=\{episode\.openingResponse \|\| episode\.changedState\}/);
 assert.match(workspace, /Full summary:/);
 assert.doesNotMatch(workspace, /sticky bottom-0/);
@@ -530,7 +530,7 @@ assert.match(plotLabWorkspace, /What do you want to restart/);
 assert.match(plotLabWorkspace, /restart_post_monet_flow/);
 assert.match(plotLabWorkspace, /Reset the full series/);
 assert.match(plotLabWorkspace, /Restart Post Monet/);
-assert.match(plotLabWorkspace, /Deleted:/);
+assert.match(plotLabWorkspace, /Later chapter episodes deleted/);
 assert.match(plotLabWorkspace, /confirmDeleteEpisodes: true/);
 assert.match(repository, /tx\.insert\(documentVersions\)/);
 assert.match(repository, /eq\(tabs\.type, "microdrama_plots"\)/);

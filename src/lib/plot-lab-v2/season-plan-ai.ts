@@ -1,6 +1,8 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { generateText, jsonSchema, Output, type LanguageModel } from "ai";
+import { composePromptForOrientation } from "@/lib/ai/content-profile";
 import { getProviderApiKey } from "@/lib/ai/providers";
+import type { DocumentOrientation } from "@/lib/document-orientation";
 import type {
   SeasonArc,
   SeasonCharacterThread,
@@ -295,6 +297,35 @@ async function call<T>(model: LanguageModel, system: string, prompt: unknown, ou
   return result.output as T;
 }
 
+function seasonSystemPrompt(base: string, promptId: string, orientation: DocumentOrientation): string {
+  return composePromptForOrientation(base, promptId, orientation);
+}
+
+export function validateSeasonMonetizationBoundary(input: {
+  flowType?: SeasonPlanFlowType;
+  monetizationEpisode?: number;
+  routeStartEpisode?: number;
+}): number {
+  const monetizationEpisode = input.monetizationEpisode;
+  if (!monetizationEpisode || monetizationEpisode < 2) throw new Error("Levi returned an invalid monetization episode for this route.");
+  if (input.flowType === "post_monet") {
+    if (input.routeStartEpisode && input.routeStartEpisode <= monetizationEpisode) throw new Error("Post Monet must begin after the canonical monetization episode.");
+    return monetizationEpisode;
+  }
+  if (monetizationEpisode < Math.max(2, input.routeStartEpisode ?? 1)) throw new Error("Levi returned an invalid monetization episode for this route.");
+  return monetizationEpisode;
+}
+
+export function seasonEpisodeCountRule(input: {
+  orientation: DocumentOrientation;
+  startEpisode: number;
+  routeEndEpisode?: number;
+}): string {
+  if (input.routeEndEpisode) return `End exactly at ${input.orientation === "landscape" ? "Milestone" : "Episode"} ${input.routeEndEpisode}.`;
+  if (input.orientation === "landscape") return `Plan one complete landscape chapter as 5-6 sequential episode milestones beginning at compatibility-labelled Episode ${input.startEpisode}. Choose an ending at Episode ${input.startEpisode + 4} or ${input.startEpisode + 5}; do not expand toward the portrait Episode 30-35 convention.`;
+  return `Choose a natural ending no earlier than Episode ${Math.max(30, input.startEpisode)}. Episodes 33-35 are typical only when they are after the required start; extend farther when the story or existing canon needs it. Do not fail because the ending exceeds that typical range.`;
+}
+
 export async function resolveSeasonPlanGemini(): Promise<SeasonPlanGemini> {
   const apiKey = await getProviderApiKey("google");
   if (!apiKey) throw new Error("Full-series planning requires a decryptable Google/Gemini API key in Settings.");
@@ -336,16 +367,19 @@ export async function mapSeasonStory(input: { source: SeasonPlanSourcePacket; mo
     monetizationEpisode: number;
     pages: Array<{ id: string; title: string; lens: SeasonIdeaLens; ideas: SeasonStoryIdea[] }>;
     recommendedIdeaIds: string[];
-  }>(input.model.model, SEASON_MAPPER_PROMPT, { source: formatSeasonPlanSource(input.source), writerGuidance: input.guidance, flowType: input.flowType, canonicalMonetizationEpisode: input.monetizationEpisode, routeStartEpisode: input.routeStartEpisode }, storyMapOutput);
+  }>(input.model.model, seasonSystemPrompt(SEASON_MAPPER_PROMPT, "season_plan_mapper", input.source.orientation), { source: formatSeasonPlanSource(input.source), writerGuidance: input.guidance, flowType: input.flowType, canonicalMonetizationEpisode: input.monetizationEpisode, routeStartEpisode: input.routeStartEpisode }, storyMapOutput);
   const spine = validatedSpine(mapped.spine);
-  const monetizationEpisode = input.flowType === "post_monet" ? input.monetizationEpisode : mapped.monetizationEpisode;
-  if (!monetizationEpisode || monetizationEpisode < Math.max(2, input.routeStartEpisode ?? 1)) throw new Error("Levi returned an invalid monetization episode for this route.");
+  const monetizationEpisode = validateSeasonMonetizationBoundary({
+    flowType: input.flowType,
+    monetizationEpisode: input.flowType === "post_monet" ? input.monetizationEpisode : mapped.monetizationEpisode,
+    routeStartEpisode: input.routeStartEpisode,
+  });
   const portfolio = normalizeIdeaPortfolio({ pages: mapped.pages, recommendedIdeaIds: mapped.recommendedIdeaIds, storyState: mapped.storyState, spine });
   return { storyState: mapped.storyState, spine, monetizationEpisode, ...portfolio };
 }
 
 export async function previewSpineRevision(input: { source: SeasonPlanSourcePacket; storyState: SeasonStoryState; spine: SeasonSpineMovement[]; instruction: string; targetMovementId?: string; model: SeasonPlanGemini }): Promise<SeasonSpineRevisionPreview> {
-  const preview = await call<SeasonSpineRevisionPreview>(input.model.model, SEASON_SPINE_REVISION_PROMPT, { storyState: input.storyState, currentSpine: input.spine, writerInstruction: input.instruction, targetMovementId: input.targetMovementId, source: formatSeasonPlanSource(input.source) }, spineRevisionOutput);
+  const preview = await call<SeasonSpineRevisionPreview>(input.model.model, seasonSystemPrompt(SEASON_SPINE_REVISION_PROMPT, "season_plan_spine_revision", input.source.orientation), { storyState: input.storyState, currentSpine: input.spine, writerInstruction: input.instruction, targetMovementId: input.targetMovementId, source: formatSeasonPlanSource(input.source) }, spineRevisionOutput);
   const proposedSpine = validatedSpine(preview.proposedSpine, input.spine);
   return { ...preview, instruction: input.instruction, targetMovementId: input.targetMovementId, proposedStoryState: preview.proposedStoryState ?? input.storyState, proposedSpine };
 }
@@ -443,10 +477,11 @@ export async function generateSeasonIdeaPortfolio(input: {
   spine: SeasonSpineMovement[];
   guidance: string;
   model: SeasonPlanGemini;
+  orientation: DocumentOrientation;
 }): Promise<{ pages: SeasonIdeaPage[]; recommendedIdeaIds: string[]; warnings: string[] }> {
   const result = await call<{ pages: Array<{ id: string; title: string; lens: SeasonIdeaLens; ideas: SeasonStoryIdea[] }>; recommendedIdeaIds: string[] }>(
     input.model.model,
-    SEASON_IDEA_PORTFOLIO_PROMPT,
+    seasonSystemPrompt(SEASON_IDEA_PORTFOLIO_PROMPT, "season_plan_story_beats", input.orientation),
     { storyState: beatCreativeContext(input.storyState), nonBindingProvisionalSpine: input.spine, bindingWriterGuidance: input.guidance },
     ideaPagesOutput,
   );
@@ -461,10 +496,11 @@ export async function generateSeasonIdeas(input: {
   lane: "additional";
   instruction?: string;
   priorIdeas?: Array<Pick<SeasonStoryIdea, "title" | "promise">>;
+  orientation: DocumentOrientation;
 }): Promise<SeasonStoryIdea[]> {
   const result = await call<{ ideas: SeasonStoryIdea[] }>(
     input.model.model,
-    SEASON_IDEA_LENS_PROMPTS[input.lane],
+    seasonSystemPrompt(SEASON_IDEA_LENS_PROMPTS[input.lane], "season_plan_story_beats", input.orientation),
     { storyState: beatCreativeContext(input.storyState), nonBindingProvisionalSpine: input.spine, writerInstruction: input.instruction, priorStoryBeats: input.priorIdeas ?? [] },
     ideasOutput
   );
@@ -478,8 +514,8 @@ export async function generateSeasonIdeas(input: {
   }));
 }
 
-export async function generateIdeaVariant(input: { parent: SeasonStoryIdea; instruction: string; storyState: SeasonStoryState; spine: SeasonSpineMovement[]; model: SeasonPlanGemini }): Promise<SeasonStoryIdea> {
-  const result = await call<{ idea: SeasonStoryIdea }>(input.model.model, SEASON_IDEA_VARIANT_PROMPT, { parentStoryBeat: input.parent, writerInstruction: input.instruction, storyState: beatCreativeContext(input.storyState), nonBindingProvisionalSpine: input.spine }, ideaVariantOutput);
+export async function generateIdeaVariant(input: { parent: SeasonStoryIdea; instruction: string; storyState: SeasonStoryState; spine: SeasonSpineMovement[]; model: SeasonPlanGemini; orientation: DocumentOrientation }): Promise<SeasonStoryIdea> {
+  const result = await call<{ idea: SeasonStoryIdea }>(input.model.model, seasonSystemPrompt(SEASON_IDEA_VARIANT_PROMPT, "season_plan_story_beats", input.orientation), { parentStoryBeat: input.parent, writerInstruction: input.instruction, storyState: beatCreativeContext(input.storyState), nonBindingProvisionalSpine: input.spine }, ideaVariantOutput);
   return { ...withActivationRecommendation(withFilteredSpineJourney(result.idea, input.spine)), id: `variant-${Date.now().toString(36)}`, characterAnchorUses: [], preference: "neutral", selected: false, parentIdeaId: input.parent.id, variantGroupId: input.parent.variantGroupId ?? input.parent.id, artifactVersion: 1 };
 }
 
@@ -622,6 +658,7 @@ export async function planSeasonArcs(input: {
   model: SeasonPlanGemini;
 }): Promise<{ result: SeasonArcPlanResult; warnings: string[] }> {
   const startEpisode = input.routeStartEpisode ?? Math.max(1, input.source.continuationEpisode);
+  const episodeCountRule = seasonEpisodeCountRule({ orientation: input.source.orientation, startEpisode, routeEndEpisode: input.routeEndEpisode });
   const request = {
     storyState: input.storyState,
     approvedProvisionalSpine: input.spine,
@@ -635,9 +672,9 @@ export async function planSeasonArcs(input: {
     configuredMonetizationEpisode: input.monetizationEpisode,
     requiredEndingEpisode: input.routeEndEpisode,
     immutableCanonicalEpisodeNumbers: input.source.canonicalEpisodes.map((episode) => episode.number),
-    episodeCountRule: input.routeEndEpisode ? `End exactly at Episode ${input.routeEndEpisode}.` : `Choose a natural ending no earlier than Episode ${Math.max(30, startEpisode)}. Episodes 33-35 are typical only when they are after the required start; extend farther when the story or existing canon needs it. Do not fail because the ending exceeds that typical range.`,
+    episodeCountRule,
   };
-  let generated = await call<SeasonArcPlanResult>(input.model.model, SEASON_ARC_PLANNER_PROMPT, request, arcPlanOutput);
+  let generated = await call<SeasonArcPlanResult>(input.model.model, seasonSystemPrompt(SEASON_ARC_PLANNER_PROMPT, "season_plan_arc_planner", input.source.orientation), request, arcPlanOutput);
   const canonical = new Set(input.source.canonicalEpisodes.map((episode) => episode.number));
   const violations = (result: SeasonArcPlanResult) => [...new Set([
     ...result.threadPlan.flatMap((thread) => [...(thread.setupEpisodeNumbers ?? []), thread.activationEpisode, thread.turnEpisode, thread.payoffEpisode]),
@@ -646,7 +683,7 @@ export async function planSeasonArcs(input: {
   ].filter((episode): episode is number => typeof episode === "number" && canonical.has(episode)))].sort((left, right) => left - right);
   let lockedTargets = violations(generated);
   if (lockedTargets.length) {
-    generated = await call<SeasonArcPlanResult>(input.model.model, SEASON_ARC_PLANNER_PROMPT, {
+    generated = await call<SeasonArcPlanResult>(input.model.model, seasonSystemPrompt(SEASON_ARC_PLANNER_PROMPT, "season_plan_arc_planner", input.source.orientation), {
       ...request,
       validationCorrection: `Your previous plan targeted immutable canonical ${lockedTargets.map((episode) => `Episode ${episode}`).join(", ")}. Move every generated setup, activation, turn, payoff, and character-thread episode into an unlocked missing episode.`,
     }, arcPlanOutput);
@@ -683,7 +720,7 @@ export async function writeSeasonArcEpisodes(input: {
     episodeNumber,
     eligibleIdeaIds: selectedIdeas.filter((idea) => idea.activationWindow === "pre_monetization" || episodeNumber > monetizationEpisode).map((idea) => idea.id),
   }));
-  const result = await call<{ episodes: SeasonEpisodePlot[] }>(input.model.model, SEASON_EPISODE_WRITER_PROMPT, {
+  const result = await call<{ episodes: SeasonEpisodePlot[] }>(input.model.model, seasonSystemPrompt(SEASON_EPISODE_WRITER_PROMPT, "season_plan_episode_writer", input.source.orientation), {
     compactCanon: input.storyState,
     selectedIdeas,
     assignedArcs: input.arcs,

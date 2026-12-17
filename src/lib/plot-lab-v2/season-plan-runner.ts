@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { aiJobs, contentLineages, contentTextSnapshots, plotLabActions, plotLabMessages, plotLabSessions } from "@/lib/db/schema";
 import { captureTextSnapshot } from "@/lib/lineage/content-lineage";
 import type { PlotLabGenerationStage } from "@/lib/plot-lab-v2/contracts";
-import { assertNoSupersededEntityLeak, episodeBatchById, episodeBatchForNumber, episodeNumbersForBatch, formatWriterDirectives, hydrateSeasonPlanDraft, lockSeasonPhaseDecisions, syncSeasonEpisodeWorkflow, upsertSeasonCheckpoint, type PlotLabSeasonPlanDraft, type SeasonArc, type SeasonEpisodeBatchId, type SeasonEpisodeGenerationIssue, type SeasonEpisodePlot, type SeasonOpeningBrief, type SeasonPhaseVersion, type SeasonPlanPhase, type SeasonPlanStep, type SeasonSpineMovement } from "@/lib/plot-lab-v2/season-plan-contracts";
+import { assertNoSupersededEntityLeak, episodeBatchById, episodeBatchForNumber, episodeNumbersForBatch, formatWriterDirectives, hydrateSeasonPlanDraft, landscapeChapterEndEpisode, lockSeasonPhaseDecisions, syncSeasonEpisodeWorkflow, upsertSeasonCheckpoint, type PlotLabSeasonPlanDraft, type SeasonArc, type SeasonEpisodeBatchId, type SeasonEpisodeGenerationIssue, type SeasonEpisodePlot, type SeasonOpeningBrief, type SeasonPhaseVersion, type SeasonPlanPhase, type SeasonPlanStep, type SeasonSpineMovement } from "@/lib/plot-lab-v2/season-plan-contracts";
 import {
   generateIdeaVariant, generateSeasonIdeaPortfolio, generateSeasonIdeas, mapSeasonStory, planSeasonArcs, previewSpineRevision,
   resolveSeasonPlanGemini, writeSeasonArcEpisodes,
@@ -37,19 +37,20 @@ function routeInstruction(draft: PlotLabSeasonPlanDraft): string {
     return `PRE MONET ROUTE: Plan only Episodes ${draft.routeStartEpisode}-${draft.monetizationEpisode}. Episode ${draft.monetizationEpisode} is the configured monetization turn and the route endpoint. Do not plan later episodes.`;
   }
   if (!draft.monetizationEpisode) return "";
-  return `POST MONET ROUTE: Monetization already happened in canonical Episode ${draft.monetizationEpisode}. Plan only missing episodes from Episode ${draft.routeStartEpisode} onward. Choose a natural ending at Episode 30 or later; Episodes 33-35 are typical, but continue longer when the story needs it. All canonical episode numbers are immutable history. Do not backplan, revise, or add setup inside them, and do not create a new monetization plan.`;
+  return `POST MONET ROUTE: Monetization already happened in canonical Episode ${draft.monetizationEpisode}. ${draft.routeEndEpisode ? `Plan only Episodes ${draft.routeStartEpisode}-${draft.routeEndEpisode}.` : `Plan exactly one next chapter of 5-6 episodes beginning at Episode ${draft.routeStartEpisode}.`} All canonical episode numbers are immutable history. Do not backplan, revise, or add setup inside them, and do not create a new monetization plan.`;
 }
 
-function spineForRoute(draft: PlotLabSeasonPlanDraft, spine: SeasonSpineMovement[]): SeasonSpineMovement[] {
+function spineForRoute(draft: PlotLabSeasonPlanDraft, spine: SeasonSpineMovement[], orientation: SeasonPlanSourcePacket["orientation"]): SeasonSpineMovement[] {
   const start = draft.routeStartEpisode;
   const end = draft.routeEndEpisode;
   if (!start) return spine;
+  const effectiveEnd = end ?? (orientation === "landscape" && draft.flowType === "post_monet" ? start + 5 : undefined);
   let scoped = spine
-    .filter((movement) => movement.approximateEndEpisode >= start && (!end || movement.approximateStartEpisode <= end))
+    .filter((movement) => movement.approximateEndEpisode >= start && (!effectiveEnd || movement.approximateStartEpisode <= effectiveEnd))
     .map((movement) => ({
       ...movement,
       approximateStartEpisode: Math.max(start, movement.approximateStartEpisode),
-      approximateEndEpisode: end ? Math.min(end, movement.approximateEndEpisode) : movement.approximateEndEpisode,
+      approximateEndEpisode: effectiveEnd ? Math.min(effectiveEnd, movement.approximateEndEpisode) : movement.approximateEndEpisode,
       establishedByExistingEpisodes: false,
     }))
     .filter((movement) => movement.approximateEndEpisode >= movement.approximateStartEpisode)
@@ -60,14 +61,16 @@ function spineForRoute(draft: PlotLabSeasonPlanDraft, spine: SeasonSpineMovement
       ...finalMovement,
       order: 1,
       approximateStartEpisode: start,
-      approximateEndEpisode: Math.max(30, start + 3),
+      approximateEndEpisode: orientation === "landscape" ? start + 4 : Math.max(30, start + 3),
       establishedByExistingEpisodes: false,
     }];
   }
   if (!scoped.length) throw new Error("Levi did not return a story spine inside the selected route range.");
   if (draft.flowType === "post_monet" && !end) {
     const finalMovement = scoped.at(-1)!;
-    finalMovement.approximateEndEpisode = Math.max(finalMovement.approximateEndEpisode, 30, start);
+    finalMovement.approximateEndEpisode = orientation === "landscape"
+      ? landscapeChapterEndEpisode(start, finalMovement.approximateEndEpisode)
+      : Math.max(finalMovement.approximateEndEpisode, 30, start);
   }
   return scoped;
 }
@@ -470,11 +473,14 @@ async function run(jobId: string): Promise<void> {
       const routeDraft = draft.flowType === "pre_monet"
         ? { ...draft, monetizationEpisode: resolvedMonetizationEpisode, routeEndEpisode: resolvedMonetizationEpisode, endingEpisode: resolvedMonetizationEpisode, recommendedEndingEpisode: resolvedMonetizationEpisode }
         : draft;
-      const routeSpine = spineForRoute(routeDraft, mapped.spine);
+      const routeSpine = spineForRoute(routeDraft, mapped.spine, input.source.orientation);
+      const lockedLandscapeChapterEnd = input.source.orientation === "landscape" && draft.flowType === "post_monet"
+        ? routeSpine.at(-1)!.approximateEndEpisode
+        : routeDraft.routeEndEpisode;
       const routeActivationWindow = draft.flowType === "post_monet" ? "post_monetization" as const : "pre_monetization" as const;
       const routeIdeas = ideas.map((idea) => ({ ...idea, activationWindow: routeActivationWindow, recommendedActivationWindow: routeActivationWindow }));
       const routePages = ideaPages.map((page) => ({ ...page, ideas: page.ideas.map((idea) => routeIdeas.find((candidate) => candidate.id === idea.id) ?? idea) }));
-      draft = { ...routeDraft, storyState: mapped.storyState, spine: routeSpine, ideaPages: routePages, ideas: routeIdeas, sourceReceipt: input.source.receipt, warnings: [...new Set([...draft.warnings, ...mapped.warnings])], status: input.mode === "spine" ? "spine_ready" : "generating_arcs" };
+      draft = { ...routeDraft, storyState: mapped.storyState, spine: routeSpine, ideaPages: routePages, ideas: routeIdeas, sourceReceipt: input.source.receipt, routeEndEpisode: lockedLandscapeChapterEnd, endingEpisode: lockedLandscapeChapterEnd ?? routeDraft.endingEpisode, recommendedEndingEpisode: lockedLandscapeChapterEnd ?? routeDraft.recommendedEndingEpisode, warnings: [...new Set([...draft.warnings, ...mapped.warnings])], status: input.mode === "spine" ? "spine_ready" : "generating_arcs" };
       if (input.mode === "full") {
         draft = lockSeasonPhaseDecisions(draft, "story_spine");
         draft = upsertSeasonCheckpoint(draft, "story_beats");
@@ -495,7 +501,7 @@ async function run(jobId: string): Promise<void> {
     if (input.mode === "ideas" || (fullRunsIdeas && !draft.ideas.length)) {
       stage = "season_ideation"; setStage(jobId, stage, "generating_ideas");
       const storyState = draft.storyState!;
-      const portfolio = await traced(jobId, "season_idea_portfolio", model.modelId, { storyState, spine: draft.spine, guidance: writerGuidance }, () => presetMode ? Promise.resolve(presetIdeaPortfolio(draft.spine)) : generateSeasonIdeaPortfolio({ storyState, spine: draft.spine, guidance: writerGuidance, model }));
+      const portfolio = await traced(jobId, "season_idea_portfolio", model.modelId, { storyState, spine: draft.spine, guidance: writerGuidance }, () => presetMode ? Promise.resolve(presetIdeaPortfolio(draft.spine)) : generateSeasonIdeaPortfolio({ storyState, spine: draft.spine, guidance: writerGuidance, model, orientation: input.source.orientation }));
       let ideaPages = portfolio.pages;
       let ideas = ideaPages.flatMap((page) => page.ideas);
       const routeActivationWindow = draft.flowType === "post_monet" ? "post_monetization" as const : "pre_monetization" as const;
@@ -517,7 +523,7 @@ async function run(jobId: string): Promise<void> {
 
     if (input.mode === "additional_page") {
       stage = "season_ideation"; setStage(jobId, stage, "generating_ideas");
-      const generated = await traced(jobId, "season_ideation_additional", model.modelId, { instruction: input.instruction, spine: draft.spine, priorIdeas: draft.ideas.map(({ title, promise }) => ({ title, promise })) }, () => presetMode ? Promise.resolve(presetAdditionalIdeas(draft.spine, input.instruction)) : generateSeasonIdeas({ storyState: draft.storyState!, spine: draft.spine, model, lane: "additional", instruction: input.instruction, priorIdeas: draft.ideas.map(({ title, promise }) => ({ title, promise })) }));
+      const generated = await traced(jobId, "season_ideation_additional", model.modelId, { instruction: input.instruction, spine: draft.spine, priorIdeas: draft.ideas.map(({ title, promise }) => ({ title, promise })) }, () => presetMode ? Promise.resolve(presetAdditionalIdeas(draft.spine, input.instruction)) : generateSeasonIdeas({ storyState: draft.storyState!, spine: draft.spine, model, lane: "additional", instruction: input.instruction, priorIdeas: draft.ideas.map(({ title, promise }) => ({ title, promise })), orientation: input.source.orientation }));
       const pageNumber = draft.ideaPages.length + 1;
       const ideas = generated.map((idea, index) => ({ ...idea, id: `additional-${pageNumber}-${index + 1}` }));
       const page = { id: `idea-page-${pageNumber}`, title: input.instruction || "More ideas", lens: "additional" as const, instruction: input.instruction, ideas, generatedAt: new Date().toISOString() };
@@ -527,7 +533,7 @@ async function run(jobId: string): Promise<void> {
     if (input.mode === "variant") {
       stage = "season_ideation"; setStage(jobId, stage, "generating_ideas");
       const parent = draft.ideas.find((idea) => idea.id === input.targetIdeaId); if (!parent) throw new Error("The parent story idea no longer exists.");
-      const variant = await traced(jobId, "season_idea_variant", model.modelId, { parent, instruction: input.instruction, spine: draft.spine }, () => presetMode ? Promise.resolve(presetIdeaVariant(parent)) : generateIdeaVariant({ parent, instruction: input.instruction ?? "Create a different take.", storyState: draft.storyState!, spine: draft.spine, model }));
+      const variant = await traced(jobId, "season_idea_variant", model.modelId, { parent, instruction: input.instruction, spine: draft.spine }, () => presetMode ? Promise.resolve(presetIdeaVariant(parent)) : generateIdeaVariant({ parent, instruction: input.instruction ?? "Create a different take.", storyState: draft.storyState!, spine: draft.spine, model, orientation: input.source.orientation }));
       const pageIndex = draft.ideaPages.findIndex((page) => page.ideas.some((idea) => idea.id === parent.id));
       const pages = draft.ideaPages.map((page, index) => index === pageIndex ? { ...page, ideas: [...page.ideas, variant] } : page);
       draft = { ...draft, ideaPages: pages, ideas: [...draft.ideas, variant], status: "ideas_ready" }; return complete(jobId, input, draft);

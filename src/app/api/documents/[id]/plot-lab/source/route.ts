@@ -16,6 +16,7 @@ export async function GET(
   try {
     const source = compileSeasonPlanSource(db, documentId);
     return NextResponse.json({
+      orientation: source.orientation,
       canonicalBoundary: source.latestPlottedEpisode ?? 0,
       continuationEpisode: source.continuationEpisode,
       canonicalEpisodeNumbers: source.canonicalEpisodes.map((episode) => episode.number),

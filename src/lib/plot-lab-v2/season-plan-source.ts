@@ -99,9 +99,6 @@ export function compileSeasonPlanSource(
     .where(eq(documents.id, documentId))
     .get();
   if (!document) throw new Error("The document no longer exists.");
-  if (document.orientation !== "portrait") {
-    throw new Error("Full-series planning currently supports portrait stories only.");
-  }
 
   const rows = database
     .select({ id: tabs.id, type: tabs.type, content: tabs.content, position: tabs.position, isProtected: tabs.isProtected })
