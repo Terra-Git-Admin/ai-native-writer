@@ -2,11 +2,12 @@ import type { DocumentOrientation } from "@/lib/document-orientation";
 
 /**
  * Prompt title: Landscape Content Profile
- * Version: landscape-v1-2026-11-17
+ * Version: landscape-v2-2026-12-17
  * Changelog:
+ * - 2026-12-17: Standardized Landscape chapters at 5-6 sequential episode milestones and exposed chapter hierarchy in Plot Lab planning.
  * - 2026-11-17: Added milestone, chapter-runway, cinematic script, and evaluation contracts.
  */
-export const CONTENT_PROFILE_CONTRACT_VERSION = "landscape-v1-2026-11-17";
+export const CONTENT_PROFILE_CONTRACT_VERSION = "landscape-v2-2026-12-17";
 
 export type PromptContractFamily =
   | "unit_semantics"
@@ -19,20 +20,20 @@ const LANDSCAPE_CONTRACTS: Record<PromptContractFamily, string> = {
   unit_semantics: `## Landscape unit semantics
 - This landscape contract overrides any earlier portrait-only instruction that requires a 60-90 second episode, a fixed opening-beat count, or a cliffhanger at the end of every unit.
 - Treat each compatibility-labelled "Episode N" as one story milestone of roughly 2 minutes, not a complete one-minute episode.
-- Four or five sequential milestones may form an 8-10 minute chapter. Do not invent, store, or emit chapter metadata.
+- Five or six sequential milestones normally form one chapter. Keep the chapter as the parent story unit and its compatibility-labelled episodes as the child milestones.
 - Keep the existing [H3] Episode N headings because downstream tools depend on them; the heading is a compatibility label, not a pacing command.`,
   plot_output: `## Landscape plot contract
 - The writer-selected plot is authoritative. Advance its specific causal turn as a meaningful milestone.
 - A milestone should create forward motion and a useful checkpoint, but it does not need an artificial cliffhanger or complete mini-arc.
-- In the existing Plot Lab workflow, interpret E2-E5 as milestones 2-5 in the current chapter runway, building toward its monetization endpoint.
-- Within each 4-5 milestone runway, let tension and value accumulate toward a chapter-end monetization turn. Do not force every milestone to perform the chapter ending.`,
+- In the existing Plot Lab workflow, treat the configured route range as one chapter of 5-6 sequential episode milestones.
+- Within each 5-6 episode chapter, let tension and value accumulate toward the chapter-end turn. Do not force every episode to perform the chapter ending.`,
   script_output: `## Landscape script contract
 - Write for a cinematic landscape frame. Use width, depth, blocking, stable geography, foreground/midground/background relationships, motivated movement, and an environment that carries story.
 - Preserve the existing Seq / Visual / Dialogue / V.O. grammar and tagged output format.
 - Do not obey portrait-only limits for dialogue-line count, opening-beat count, one-minute runtime, or mandatory end-of-unit cliffhangers.
 - Do not add camera jargon or shot lists. Let staging and readable action communicate the frame.`,
   series_architecture: `## Landscape series architecture and monetization
-- Build chapters from 4-5 causally linked milestones (about 8-10 minutes total).
+- Build chapters from 5-6 causally linked episode milestones.
 - Escalate the monetization promise across the chapter runway and make the final milestone carry the strongest chapter-end turn when the supplied story plan supports it.
 - Respect all written milestones and plots as ground truth. Never restart numbering or regenerate earlier milestones.`,
   evaluation: `## Landscape evaluation contract
@@ -70,6 +71,11 @@ const FAMILY_BY_PROMPT = new Map<string, PromptContractFamily[]>([
   ["plot_lab_runway_sketch", ["unit_semantics", "plot_output", "series_architecture"]],
   ["plot_lab_save_preview", ["unit_semantics", "plot_output"]],
   ["plot_lab_final_plot", ["unit_semantics", "plot_output", "series_architecture"]],
+  ["season_plan_mapper", ["unit_semantics", "plot_output", "series_architecture"]],
+  ["season_plan_spine_revision", ["unit_semantics", "plot_output", "series_architecture"]],
+  ["season_plan_story_beats", ["unit_semantics", "plot_output", "series_architecture"]],
+  ["season_plan_arc_planner", ["unit_semantics", "plot_output", "series_architecture"]],
+  ["season_plan_episode_writer", ["unit_semantics", "plot_output", "series_architecture"]],
   ["plot_chunks", ["unit_semantics", "plot_output", "series_architecture"]],
   ["next_episode_plot", ["unit_semantics", "plot_output", "series_architecture"]],
   ["next_reference_episode", ["unit_semantics", "script_output", "series_architecture"]],

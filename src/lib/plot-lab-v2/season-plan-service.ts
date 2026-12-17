@@ -246,6 +246,8 @@ export function parseSeasonPlanEnvelope(value: unknown): SeasonPlanEnvelope | nu
     case "restart_post_monet_flow":
       if (!Number.isInteger(action.monetizationEpisode) || Number(action.monetizationEpisode) < 2 || action.confirmDeleteEpisodes !== true) throw new SeasonPlanServiceError("INVALID_ACTION", "Review and confirm the Post Monet deletion before restarting.");
       break;
+    case "prepare_next_landscape_chapter":
+      break;
     case "approve_phase_version":
     case "reject_phase_version":
       if (!["story_spine", "story_beats", "enriched_spine", "episode_plan"].includes(String(action.phase)) || !nonEmpty(action.versionId, 200)) throw new SeasonPlanServiceError("INVALID_ACTION", "Choose a valid proposed version.");
@@ -840,7 +842,7 @@ export async function executeSeasonPlanAction(input: {
     return new DrizzlePlotLabRepository(database).getSessionThread({ documentId: input.documentId, userId: input.userId, isAdmin: input.isAdmin, limit: 50 });
   }
   if (session.activeJobId) throw new SeasonPlanServiceError("ACTION_IN_PROGRESS", "Levi is already building this story plan.", 409);
-  if (session.seasonRoute?.disposition === "master" && envelope.action.kind !== "fork_season_route") {
+  if (session.seasonRoute?.disposition === "master" && !["fork_season_route", "prepare_next_landscape_chapter"].includes(envelope.action.kind)) {
     throw new SeasonPlanServiceError("INVALID_ACTION", "The master route is read-only. Start a new route before revising it.", 409);
   }
 
@@ -911,6 +913,59 @@ export async function executeSeasonPlanAction(input: {
     throw new SeasonPlanServiceError("INVALID_ACTION", "Locked canon cannot be rebuilt from an intermediate checkpoint. Edit Microdrama Plots or restart the complete Pre or Post Monet flow.", 409);
   }
 
+  if (envelope.action.kind === "prepare_next_landscape_chapter") {
+    if (currentSource.orientation !== "landscape") throw new SeasonPlanServiceError("INVALID_ACTION", "Build next chapter is available only for Landscape stories.");
+    if (!draft.episodeBatches.length || draft.episodeBatches.some((batch) => batch.status !== "published")) {
+      throw new SeasonPlanServiceError("INVALID_ACTION", "Publish the current chapter before building the next chapter.");
+    }
+    assertUsableCanonicalSource(currentSource);
+    const canonicalEpisodeNumbers = currentSource.canonicalEpisodes.map((episode) => episode.number).sort((left, right) => left - right);
+    const latestCanonicalEpisode = canonicalEpisodeNumbers.at(-1) ?? 0;
+    const firstCanonicalGap = Array.from({ length: latestCanonicalEpisode }, (_, index) => index + 1).find((episode) => !canonicalEpisodeNumbers.includes(episode));
+    if (firstCanonicalGap) throw new SeasonPlanServiceError("INVALID_ACTION", `Episode ${firstCanonicalGap} is missing before later canon. Fix Microdrama Plots before building the next chapter.`);
+    const monetizationEpisode = currentSource.monetizationEpisode ?? draft.monetizationEpisode;
+    if (!monetizationEpisode || !canonicalEpisodeNumbers.includes(monetizationEpisode)) throw new SeasonPlanServiceError("INVALID_ACTION", "Finalize Chapter 1 with a saved monetization episode before building the next chapter.");
+    const replacementSessionId = randomUUID();
+    const routeStartEpisode = firstMissingEpisodeNumberAtOrAfter(canonicalEpisodeNumbers, monetizationEpisode + 1);
+    const replacementDraft = {
+      ...createEmptySeasonPlanDraft(draft.mode, now.toISOString(), "post_monet", monetizationEpisode),
+      routeStartEpisode,
+      sourceReceipt: currentSource.receipt,
+      sourceBaseline: currentSource,
+    };
+    database.transaction((tx) => {
+      assertSourceStillMatches(currentSource, compileSeasonPlanSource(tx as unknown as Database, input.documentId));
+      const row = tx.select().from(plotLabSessions).where(and(eq(plotLabSessions.id, session.sessionId), eq(plotLabSessions.revision, envelope.expectedRevision), eq(plotLabSessions.status, "active"))).get();
+      if (!row) throw new SeasonPlanServiceError("SESSION_STALE", "The current chapter changed before the next chapter could begin.", 409);
+      const archived = tx.update(plotLabSessions).set({ status: "archived", archivedAt: now, revision: row.revision + 1, updatedAt: now }).where(and(eq(plotLabSessions.id, row.id), eq(plotLabSessions.revision, row.revision))).run();
+      if (archived.changes !== 1) throw new SeasonPlanServiceError("SESSION_STALE", "The current chapter changed before the next chapter could begin.", 409);
+      const routeCount = tx.select({ id: plotLabSessions.id }).from(plotLabSessions).where(eq(plotLabSessions.documentId, input.documentId)).all().length;
+      tx.insert(plotLabSessions).values({
+        ...row,
+        id: replacementSessionId,
+        status: "active",
+        phase: "complete",
+        revision: 0,
+        activeJobId: null,
+        pendingSyncActionId: null,
+        failedStage: null,
+        seasonPlanDraftJson: JSON.stringify(replacementDraft),
+        seasonRouteDisposition: "draft",
+        seasonRouteLabel: `Landscape chapter ${routeCount + 1}`,
+        seasonRouteParentSessionId: row.id,
+        seasonRouteForkPhase: null,
+        seasonRouteForkVersionId: null,
+        seasonRouteMasteredAt: null,
+        seasonRouteMasteredBy: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+      }).run();
+      tx.insert(plotLabActions).values({ id: envelope.actionId, actionId: envelope.actionId, documentId: input.documentId, sessionId: row.id, createdBy: input.userId, requestHash: hash, actionKind: envelope.action.kind, baseRevision: envelope.expectedRevision, status: "completed", requestJson: JSON.stringify(envelope), responseJson: JSON.stringify({ replacementSessionId }), jobId: null, createdAt: now, completedAt: now }).run();
+    });
+    return new DrizzlePlotLabRepository(database).getSessionThread({ documentId: input.documentId, userId: input.userId, isAdmin: input.isAdmin, sessionId: replacementSessionId, limit: 50 });
+  }
+
   if (envelope.action.kind === "restart_post_monet_flow") {
     const monetizationEpisode = envelope.action.monetizationEpisode;
     const canonicalEpisodeNumbers = currentSource.canonicalEpisodes.map((episode) => episode.number);
@@ -970,6 +1025,11 @@ export async function executeSeasonPlanAction(input: {
     }
     if (flowType === "post_monet" && (!monetizationEpisode || !canonicalEpisodeNumbers.includes(monetizationEpisode))) {
       throw new SeasonPlanServiceError("INVALID_ACTION", `Episode ${monetizationEpisode} must exist in Microdrama Plots before Post Monet can start.`, 409);
+    }
+    if (currentSource.orientation === "landscape" && flowType === "post_monet") {
+      const latestCanonicalEpisode = canonicalEpisodeNumbers.length ? Math.max(...canonicalEpisodeNumbers) : 0;
+      const firstCanonicalGap = Array.from({ length: latestCanonicalEpisode }, (_, index) => index + 1).find((episode) => !canonicalEpisodeNumbers.includes(episode));
+      if (firstCanonicalGap) throw new SeasonPlanServiceError("INVALID_ACTION", `Episode ${firstCanonicalGap} is missing before later canon. Fix Microdrama Plots before building the next chapter.`);
     }
     const routeStartEpisode = flowType === "pre_monet"
       ? firstMissingEpisodeNumberAtOrAfter(canonicalEpisodeNumbers, canonicalEpisodeNumbers.includes(1) ? 2 : 1)

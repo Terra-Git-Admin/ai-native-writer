@@ -306,6 +306,10 @@ export function createEmptySeasonPlanDraft(mode: SeasonPlanMode = "guided", now 
   return { schemaVersion: 10, mode, status: "idle", guidance: "", flowType, monetizationEpisode, writerDirectives: [], spine: [], ideaPages: [], ideas: [], arcs: [], threadPlan: [], characterThreads: [], episodes: [], episodeGenerationIssues: [], feedbackEvents: [], conflicts: [], warnings: [], activePhase: "story_spine", phaseVersions: [], checkpoints: [], lockedDecisions: [], episodeBatches: [], episodeReviews: {}, routeProjection: { managedPlotSectionUids: [], managedPlotSectionHashes: {} }, version: 0, updatedAt: now };
 }
 
+export function landscapeChapterEndEpisode(startEpisode: number, proposedEndEpisode: number): number {
+  return Math.min(Math.max(proposedEndEpisode, startEpisode + 4), startEpisode + 5);
+}
+
 export function episodeNumbersForBatch(batch: SeasonEpisodeBatch): number[] {
   if (batch.episodeNumbers?.length) return [...new Set(batch.episodeNumbers)].sort((left, right) => left - right);
   return Array.from({ length: Math.max(0, batch.endEpisode - batch.startEpisode + 1) }, (_, index) => batch.startEpisode + index);
@@ -620,6 +624,7 @@ export type PlotLabSeasonPlanAction =
   | { kind: "confirm_locked_decision_change"; impactId: string; confirmSourceRetcon?: boolean }
   | { kind: "cancel_locked_decision_change"; impactId: string }
   | { kind: "restart_post_monet_flow"; monetizationEpisode: number; confirmDeleteEpisodes: true }
+  | { kind: "prepare_next_landscape_chapter" }
   | { kind: "approve_phase_version"; phase: SeasonPlanPhase; versionId: string }
   | { kind: "reject_phase_version"; phase: SeasonPlanPhase; versionId: string }
   | { kind: "edit_phase_item"; phase: SeasonPlanPhase; itemId: string; patch: Record<string, string>; confirmLockedChange?: boolean }
@@ -633,5 +638,5 @@ export type PlotLabSeasonPlanAction =
   | { kind: "save_season_plan" };
 
 export function isSeasonPlanAction(action: { kind: string }): action is PlotLabSeasonPlanAction {
-  return ["prepare_season_plan", "begin_season_plan", "approve_story_spine", "edit_established_spine_summary", "preview_spine_revision", "apply_spine_revision", "set_story_idea", "set_story_beat_timing", "replace_story_idea_selection", "rate_story_idea", "rate_season_artifact", "rate_season_session", "add_story_idea", "request_idea_page", "request_idea_variant", "resolve_idea_variant", "season_chat", "build_story_arcs", "generate_episodes_from_story_beats", "approve_story_arcs", "retry_season_stage", "continue_with_approved_spine", "retry_missing_episodes", "set_episode_review_status", "regenerate_discarded_episodes", "approve_episode_batch", "publish_episode_batch_to_plots", "generate_remaining_episodes", "edit_episode_plot", "submit_phase_feedback", "confirm_locked_decision_change", "cancel_locked_decision_change", "restart_post_monet_flow", "approve_phase_version", "reject_phase_version", "edit_phase_item", "fork_season_route", "save_candidate_route", "promote_route_to_master", "import_candidate_edits", "preview_season_revision", "apply_season_revision", "resolve_season_conflict", "save_season_plan"].includes(action.kind);
+  return ["prepare_season_plan", "begin_season_plan", "approve_story_spine", "edit_established_spine_summary", "preview_spine_revision", "apply_spine_revision", "set_story_idea", "set_story_beat_timing", "replace_story_idea_selection", "rate_story_idea", "rate_season_artifact", "rate_season_session", "add_story_idea", "request_idea_page", "request_idea_variant", "resolve_idea_variant", "season_chat", "build_story_arcs", "generate_episodes_from_story_beats", "approve_story_arcs", "retry_season_stage", "continue_with_approved_spine", "retry_missing_episodes", "set_episode_review_status", "regenerate_discarded_episodes", "approve_episode_batch", "publish_episode_batch_to_plots", "generate_remaining_episodes", "edit_episode_plot", "submit_phase_feedback", "confirm_locked_decision_change", "cancel_locked_decision_change", "restart_post_monet_flow", "prepare_next_landscape_chapter", "approve_phase_version", "reject_phase_version", "edit_phase_item", "fork_season_route", "save_candidate_route", "promote_route_to_master", "import_candidate_edits", "preview_season_revision", "apply_season_revision", "resolve_season_conflict", "save_season_plan"].includes(action.kind);
 }
