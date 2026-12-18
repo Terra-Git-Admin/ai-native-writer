@@ -376,6 +376,7 @@ assert.match(service, /snapshotKind: "final_saved"[\s\S]*mutationKind: "saved_to
 assert.match(service, /LOCKED_CHANGE_CONFIRMATION_REQUIRED/);
 assert.match(service, /mentionsLockedEpisode/);
 assert.match(service, /restart_post_monet_flow/);
+assert.match(service, /disposition === "master" && !\["fork_season_route", "prepare_next_landscape_chapter", "restart_post_monet_flow"\]\.includes/);
 assert.match(service, /lockedCanonInstructionMismatch/);
 assert.match(service, /Update those episodes in Microdrama Plots first/);
 assert.match(service, /confirm_locked_decision_change/);
@@ -530,6 +531,7 @@ assert.match(plotLabWorkspace, /What do you want to restart/);
 assert.match(plotLabWorkspace, /restart_post_monet_flow/);
 assert.match(plotLabWorkspace, /Reset the full series/);
 assert.match(plotLabWorkspace, /Restart Post Monet/);
+assert.match(plotLabWorkspace, /The saved master stays in history\. Restarting creates a new editable route\./);
 assert.match(plotLabWorkspace, /Later chapter episodes deleted/);
 assert.match(plotLabWorkspace, /confirmDeleteEpisodes: true/);
 assert.match(repository, /tx\.insert\(documentVersions\)/);

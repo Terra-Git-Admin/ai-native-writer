@@ -1237,6 +1237,7 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
               <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm leading-6 text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-100">
                 <p className="font-semibold">{restartIsLandscape ? "Chapter episodes in Microdrama Plots" : "Episodes in Microdrama Plots"}: {formatEpisodeNumberRanges(restartCanonicalEpisodeNumbers) || "None"}</p>
                 <p className="mt-1 text-xs text-indigo-700 dark:text-indigo-300">Review which {restartIsLandscape ? "chapter episodes" : "episode numbers"} will be retained or deleted before confirming.</p>
+                {thread.session.seasonRoute?.disposition === "master" ? <p className="mt-1 text-xs text-indigo-700 dark:text-indigo-300">The saved master stays in history. Restarting creates a new editable route.</p> : null}
               </div>
             ) : null}
             {thread.session && restartFlowType === "pre_monet" ? (
