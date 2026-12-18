@@ -842,7 +842,7 @@ export async function executeSeasonPlanAction(input: {
     return new DrizzlePlotLabRepository(database).getSessionThread({ documentId: input.documentId, userId: input.userId, isAdmin: input.isAdmin, limit: 50 });
   }
   if (session.activeJobId) throw new SeasonPlanServiceError("ACTION_IN_PROGRESS", "Levi is already building this story plan.", 409);
-  if (session.seasonRoute?.disposition === "master" && !["fork_season_route", "prepare_next_landscape_chapter"].includes(envelope.action.kind)) {
+  if (session.seasonRoute?.disposition === "master" && !["fork_season_route", "prepare_next_landscape_chapter", "restart_post_monet_flow"].includes(envelope.action.kind)) {
     throw new SeasonPlanServiceError("INVALID_ACTION", "The master route is read-only. Start a new route before revising it.", 409);
   }
 
