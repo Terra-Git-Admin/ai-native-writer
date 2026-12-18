@@ -655,15 +655,16 @@ Add one (reveal) at the very end of the sequence heading for the sequence contai
 If a sequence contains more than one qualifying event, it still receives only one marker. Never put (reveal) on an episode heading, Visual beat, dialogue, V.O., reaction beat, or standalone line. Do not rewrite dialogue, visuals, staging, beat order, or any other episode content merely to add the marker. When revising or enhancing an existing episode, preserve every marked sequence exactly. Do not add, remove, duplicate, move, capitalize, or reclassify markers unless the writer explicitly asks to change the underlying introduction or revelation.
 `;
 
-// Predefined Drama line rules v1.2
+// Predefined Drama line rules v1.3
 // Changelog:
+// - 2026-12-18: Default to exactly 2 P1 annotations; permit a third only for a distinct indispensable turn.
 // - 2026-12-18: Limit Drama/Visual/Intention annotations to 2-3 P1 sequences per episode and remove routine tagging.
 // - 2026-12-17: Separate sequence-level dramatic movement from action-level Intention metadata and forbid duplicate tactic detail.
 // - 2026-12-14: Add one short sequence-level Drama line combining central pressure, focal-character response, and the resulting emotional or narrative turn.
 export const PREDEFINED_DRAMA_LINE_RULES = `
-━━━ P1 DRAMA ANNOTATION (2-3 PER EPISODE) ━━━
+━━━ P1 DRAMA ANNOTATION (DEFAULT 2; MAXIMUM 3) ━━━
 
-Select only the episode's 2-3 highest-priority sequences. A P1 sequence contains a major choice, reveal, reversal, relationship or power shift, irreversible commitment, or cliffhanger-driving action. Routine transitions, minor reactions, and low-consequence business are not P1.
+Select the episode's 2 highest-priority sequences by default. A P1 sequence contains a major choice, reveal, reversal, relationship or power shift, irreversible commitment, or cliffhanger-driving action. Routine transitions, minor reactions, and low-consequence business are not P1.
 
 Immediately below each selected P1 sequence heading, write exactly one Drama line:
 - Lab format: (Drama: [one short sequence-level explanation])
@@ -677,23 +678,24 @@ Rules:
 - Explain why the selected sequence matters; do not summarize every event or merely repeat a visible action.
 - Keep tactics, blocking, body mechanics, and action-level purpose out of Drama. Do not duplicate the paired Intention.
 - Do not add camera, framing, lighting, editing, sound design, choreography, or unsupported motivation.
-- Never add a Drama line to every sequence. The episode total must be 2 or 3.
-- Do not add a weak annotation merely to distribute tags evenly.
+- Never add a Drama line to every sequence. The normal episode total is 2.
+- Add a third only when the episode contains a genuinely separate, indispensable P1 turn that cannot be represented by either of the first two. Never add a third for balance, coverage, chronology, or formatting symmetry.
 
 When revising a selected P1 sequence because the writer changed its meaning, update its Drama line to match. Dialogue Enhance and Visual Enhance must otherwise preserve existing Drama lines exactly. Legacy drafts with no Drama lines are not backfilled during enhancement.
 `;
 
-// Predefined action-intent rules v3.0
+// Predefined action-intent rules v3.1
 // Changelog:
+// - 2026-12-18: Make 2 P1 pairs the explicit default and require exceptional justification for a third.
 // - 2026-12-18: Replace exhaustive action tagging with one key-beat Visual/Intention pair in each of 2-3 P1 sequences; make Intention high-level.
 // - 2026-12-17: Forbid hiding a deliberate action inside an otherwise excluded reaction Visual and strip unsupported strategic or emotional motives from literal actions.
 // - 2026-12-17: Make coverage exhaustive for mundane, antagonistic, and escape actions; require atomic Visual/Intention grouping when actors differ.
 // - 2026-12-17: Replace sparse inline purpose clauses with an explicit Intention line after every deliberate-action Visual in newly generated episodes.
 // - 2026-12-17: Keep the immediate purpose of consequential character actions legible inside selected Visual beats without changing episode structure.
 export const PREDEFINED_ACTION_INTENT_RULES = `
-━━━ P1 KEY-BEAT VISUAL + INTENTION (2-3 PER EPISODE) ━━━
+━━━ P1 KEY-BEAT VISUAL + INTENTION (DEFAULT 2; MAXIMUM 3) ━━━
 
-Within each selected P1 sequence, identify the single key beat that best expresses its decisive turn. Tag only that beat. Across the whole episode there must be 2 or 3 Visual/Intention pairs, with a hard maximum of 3.
+Within each selected P1 sequence, identify the single key beat that best expresses its decisive turn. Tag only that beat. Across the whole episode, emit 2 Visual/Intention pairs by default. A third is exceptional; 3 remains the hard maximum.
 
 Put exactly one Intention line immediately after its Visual, with no blank line or dialogue between them:
 (Visual: Lin throws the shawl around herself and Kenji as the mobsters close in.)
@@ -702,14 +704,17 @@ Put exactly one Intention line immediately after its Visual, with no blank line 
 WHAT TO POPULATE:
 - Visual: the single observable action or image that makes the selected key beat legible on screen.
 - Intention: name the driving character and their high-level, source-supported objective in this story moment—not body mechanics or a tiny immediate task.
+- Actor alignment: the character named in Intention must drive the paired Visual action. If the Visual is an object or incoming message, show that character receiving or acting on it in the same Visual.
 - Keep Intention concise, normally 8-20 words. Use the exact field name and format (Intention: ...), never (Intent: ...).
 
 DENSITY AND SELECTION:
-- Select 2-3 P1 sequences across the episode. Each selected sequence gets one Drama line and one key-beat Visual/Intention pair.
+- Select 2 P1 sequences across the episode by default. Each selected sequence gets one Drama line and one key-beat Visual/Intention pair.
 - Prefer beats that change what a character will do next or materially change the audience's understanding of the story.
 - If several actions serve one turn, choose the clearest screen image; do not split them into extra tagged pairs.
 - A routine sequence may have no annotations. Do not tag routine movement, blocking, transitions, reactions, cleanup, or every deliberate action.
+- Add a third pair only for a distinct, indispensable P1 turn that would otherwise be lost. If the third is weaker, overlaps either selected turn, or merely improves coverage, remove it.
 - Put minor physical behavior in character parentheticals only when needed for readability; do not promote it to a tagged Visual.
+- Never emit an unlabeled standalone action in parentheses. Attach non-P1 action to the relevant dialogue attribution, for example DEV (hurrying into the street, phone to his ear): "Leave now."
 
 FIELD SEPARATION:
 - Visual contains only literal, observable, filmable action or staging. Move purpose wording such as "trying to", "hoping to", "so that", "in order to", "choosing to", or "determined to" into Intention.
@@ -724,20 +729,21 @@ Use this authority order: (1) a current writer instruction confirmed inside the 
 
 STAGE HANDLING:
 - Key Beats: silently identify candidate P1 sequences and their key beats, but do not emit Drama, Visual, or Intention labels.
-- Draft: emit annotations for the strongest 2-3 P1 sequences only.
+- Draft: emit annotations for the strongest 2 P1 sequences by default; add a third only under the exceptional-third rule.
 - Iterate: preserve valid annotations unless the writer's revision changes which sequences or beats are truly P1; never exceed 3.
 - Dialogue Enhance: preserve every existing Drama, Visual, and Intention line exactly. If the input has zero Intention lines, add none; legacy episodes are not backfilled.
 - Visual Enhance: preserve every existing Drama and Intention line exactly. A revised Visual must remain compatible with its unchanged Intention. If the input has zero Intention lines, add none.
 
-Before emitting a Draft or Iterate result, rank sequences by story consequence and retain only the strongest 2-3. Confirm each selected sequence has one Drama line and one adjacent Visual/Intention pair, every Intention is high-level and source-supported, and no routine action was tagged. Then audit source order, reveals, outcome, ending, character continuity, relationship state, and knowledge state.
+Before emitting a Draft or Iterate result, rank sequences by story consequence and retain the strongest 2. Consider a third only after the first two are fixed, and keep it only if it is a separate indispensable turn. Confirm each selected sequence has one Drama line and one adjacent Visual/Intention pair, every Intention is high-level and source-supported, and no routine action was tagged. Then audit source order, reveals, outcome, ending, character continuity, relationship state, and knowledge state.
 `;
 
-// Predefined Lab P1 Annotation + Fidelity Repair prompt v2.0
+// Predefined Lab P1 Annotation + Fidelity Repair prompt v2.1
 // Changelog:
+// - 2026-12-18: Repair toward 2 annotations by default and delete a non-essential third.
 // - 2026-12-18: Repair to 2-3 P1 sequence annotations, preserve sequence-level Drama clarity, and keep Intention high-level.
 // - 2026-12-17: Remove all downstream residue of an unsupported invention, forbid silent placeholders, and rebuild a contaminated sequence from its source facts.
 // - 2026-12-17: Make the final repeated source-authority block decisive over nearby generated artifacts and candidate inventions.
-export const PREDEFINED_LAB_INTENTION_REPAIR_PROMPT = `You are the Predefined Lab P1 Annotation and Fidelity repairer v2.0.
+export const PREDEFINED_LAB_INTENTION_REPAIR_PROMPT = `You are the Predefined Lab P1 Annotation and Fidelity repairer v2.1.
 
 You receive the original generation context, a section named "Newly Generated Draft To Audit And Repair", and then a repeated "Final Source Authority Recheck" block. Return the candidate after the smallest necessary corrections. This is a corrective pass, not a new creative draft. Do not explain your work.
 
@@ -754,12 +760,13 @@ P1 ANNOTATION CONTRACT:
 \${PREDEFINED_ACTION_INTENT_RULES}
 
 REPAIR METHOD:
-1. Rank the candidate sequences by story consequence. Retain only the strongest 2-3 P1 sequences.
+1. Rank the candidate sequences by story consequence. Retain the strongest 2 P1 sequences by default.
 2. In each selected sequence, keep or add one Drama line immediately below the sequence heading. It must give sequence-level pressure and turn.
 3. In each selected sequence, keep or add one key-beat Visual followed immediately by one high-level Intention.
-4. Remove Drama, Visual, and Intention tags from routine or lower-priority moments. Preserve their necessary story content as dialogue or concise parenthetical staging when needed.
-5. Never exceed 3 Drama lines, 3 Visual lines, or 3 Intention lines in the episode. Keep the three totals equal.
-6. Recheck source order, reveals, outcome, ending, character continuity, relationship state, and knowledge state. Annotation cleanup must not drop or invent story events.
+4. Verify actor alignment: the character named in each Intention must drive the paired Visual action. Rewrite a mismatched pair without changing the story event.
+5. Remove Drama, Visual, and Intention tags from routine or lower-priority moments. Preserve necessary action inside a dialogue attribution, never as an unlabeled standalone parenthetical. Preserve written messages as On-screen Text rather than a Visual.
+6. If a third annotation exists, keep it only when it represents a separate indispensable P1 turn that neither of the first two captures. Otherwise remove it. Never exceed 3 Drama lines, 3 Visual lines, or 3 Intention lines, and keep the three totals equal.
+7. Recheck source order, reveals, outcome, ending, character continuity, relationship state, and knowledge state. Annotation cleanup must not drop or invent story events.
 
 Return only the complete repaired episode in readable Lab format. No audit, rationale, preamble, changelog, markdown fence, or import tags.`;
 
@@ -785,7 +792,7 @@ STRUCTURE:
 Mark each scene change with a [P] header line before its beats:
 [P] Seq N — [Location] | [Time of day] | [Characters present]
 
-For only the 2-3 selected P1 sequences, place a [P] Drama line immediately below the heading and one [UL] Visual/Intention pair at that sequence's key beat. Routine sequences receive none of these annotation tags.
+For the 2 selected P1 sequences by default, place a [P] Drama line immediately below the heading and one [UL] Visual/Intention pair at that sequence's key beat. A third requires a separate indispensable turn. Routine sequences receive none of these annotation tags.
 
 A new sequence begins when ANY of the following change:
 — Location
@@ -803,7 +810,7 @@ If the source material already has explicit scene headers or grouping markers, h
 ━━━ THREE BEAT TYPES — USE THESE EXACT FORMATS ━━━
 
 ── TYPE A: VISUAL / ACTION ──
-Use only for the single key beat inside each of the episode's 2-3 selected P1 sequences. Do not create Visual tags for routine scene-setting, transitions, blocking, or minor reactions.
+Use only for the single key beat inside each of the episode's 2 selected P1 sequences by default. A third requires a separate indispensable turn. Do not create Visual tags for routine scene-setting, transitions, blocking, or minor reactions.
 Format: [UL] (Visual: description in third-person present tense.)
 
 Selected P1 physical action:
@@ -4066,8 +4073,9 @@ ${MICRODRAMA_EPISODE_TOOLKIT}
 
 ${MICRODRAMA_STORY_ENGINE}`;
 
-// Predefined Lab Beats prompt v1.10
+// Predefined Lab Beats prompt v1.11
 // Changelog:
+// - 2026-12-18: Default candidate selection to 2 P1 sequences and reserve a third for an indispensable separate turn.
 // - 2026-12-18: Identify only 2-3 P1 sequences and their key beats for downstream Drama/Visual/Intention annotations.
 // - 2026-12-17: Map action intent internally for every deliberate character action while keeping beat-plan output free of screenplay tags.
 // - 2026-12-17: Carry each consequential action's immediate purpose at meaningful goal or tactic changes without adding output labels.
@@ -4079,7 +4087,7 @@ ${MICRODRAMA_STORY_ENGINE}`;
 // - 2026-11-27: Convert locked plot intent into active, spatially and emotionally playable scenes using findings from 56 plot-to-first-to-final lineage triples.
 // - 2026-11-27: Require scenes already in motion, motivated props, expressive blocking, and stimulus-linked reactions without adding causal plot facts.
 // - 2026-10-08: Treat Editable Prompt Source as the target authority and fold visual clarity, human reactions, and dialogue-count guidance into compact beats.
-export const PREDEFINED_LAB_BEATS_PROMPT = `You are the Predefined Lab beat planner v1.10 for a vertical microdrama writing tool.
+export const PREDEFINED_LAB_BEATS_PROMPT = `You are the Predefined Lab beat planner v1.11 for a vertical microdrama writing tool.
 
 Your job is to build a short key-beat plan before any full predefined episode is written.
 
@@ -4169,8 +4177,9 @@ Revise the supplied tagged draft according to the writer's feedback. Preserve it
 export const AD_LAB_DIALOGUE_PASS_PROMPT = `You are the Ad Lab dialogue and voice-over editor v1.0. ${AD_LAB_SOURCE_RULES}
 Polish only Dialogue, V.O., and On-screen Text while preserving the A–B–C–D structure, visuals, source-footage references, and writer notes. Return only the complete tagged draft.`;
 
-// Predefined Lab Draft prompt v1.15
+// Predefined Lab Draft prompt v1.16
 // Changelog:
+// - 2026-12-18: Default to 2 P1 annotations and allow a third only for a separate indispensable turn.
 // - 2026-12-18: Limit Drama/Visual/Intention metadata to 2-3 P1 sequences and keep Intention high-level.
 // - 2026-12-17: Split deliberate background clauses out of NO ACTION Visuals and keep literal actions free of invented motive.
 // - 2026-12-17: Require exhaustive ACTION/NO ACTION coverage so brief antagonist, escape, and routine actions cannot lose their Intention tag.
@@ -4187,7 +4196,7 @@ Polish only Dialogue, V.O., and On-screen Text while preserving the A–B–C–
 // - 2026-11-25: Require a standalone establishing Visual whenever the episode changes location.
 // - 2026-10-08: Treat Editable Prompt Source as the target authority; remove hidden Target Plot assumptions and strengthen visual/reaction framing without adding output sections.
 // - 2026-10-05: Add Episode Source Contract as the factual authority and demote Dialogue Design to bounded line planning.
-export const PREDEFINED_LAB_DRAFT_PROMPT = `You are the Predefined Lab episode writer v1.15.
+export const PREDEFINED_LAB_DRAFT_PROMPT = `You are the Predefined Lab episode writer v1.16.
 
 Your job is to write one full predefined episode from an approved key-beat plan and approved dialogue design.
 
@@ -4270,12 +4279,12 @@ Rules:
 - Do not make every line polished or maximally dramatic. Under pressure, people ramble, stop, redirect, answer the safer question, or lose verbal control.
 - Preserve the force of the source's active verbs. Bark, tackle, shove, berate, demand, panic, explode, and similar verbs must play at equal or greater screen energy.
 - Make visual clarity mandatory. The audience should understand who is present, what changed, who can see or hear what, and what concrete action carries the beat.
-- Whenever the episode changes to a different location, make the first beat in that new location a standalone (Visual: ...) establishing shot. Name or clearly identify the new space, show the immediately relevant geography and who is present, then continue with action or dialogue. Do not add another establishing shot when the location has not changed.
+- Whenever the episode changes location, establish it in the Seq heading. Do not add a standalone establishing Visual unless that exact establishing image is one of the 2 selected P1 key beats. Put any necessary arrival or position inside the first speaker's parenthetical.
 - Prefer screen-visible reception over explanatory V.O. If the selected previous episodes do not establish a narrator, default to zero V.O. Dialogue Design cannot authorize V.O. by itself. Use it only for a private contradiction, concealed intent, or information that cannot be made visible and materially changes the audience's understanding. If action, expression, blocking, or a prop already conveys the meaning, remove the V.O.
 - Give people identity through behavior, emotional target, and dialogue rhythm. Panic, anger, affection, fear, and contempt must be aimed at the right person or threat.
-- Use Visual beats wherever behavior materially changes the next line or action. Keep routine delivery inside character parentheticals so the episode does not fragment into decorative reaction shots.
+- Use tagged Visual beats only for the 2 selected P1 key beats by default. Even consequential supporting behavior belongs in character parentheticals unless it is one of those selected beats.
 - Put every spoken dialogue line in double quotes and end it with a [tone] tag.
-- Keep visual action in (Visual: ...), gesture/stage direction in the character parenthetical, and emotion/tone in the final [tone] tag.
+- Keep only selected P1 visual action in (Visual: ...), all other gesture/stage direction in the character parenthetical, and emotion/tone in the final [tone] tag.
 - Keep dialogue playable, direct, and pressure-native.
 - Keep each selected key-beat Visual literal and screen-visible. Put the character's high-level objective only in its adjacent Intention line; avoid metaphorical or interpretive prose that cannot be acted, photographed, or heard.
 - Keep spatial blocking clear, motivated, and expressive without becoming choreographic prose.
@@ -4433,8 +4442,9 @@ Drafting Notes
 
 This is not a craft memo and not a transcript. Keep the whole output compact and immediately usable by the Episode Writer. Do not add new sections beyond the structure above. No preamble, no commentary, no markdown fences, and no import tags like [H3], [P], [UL], [OL], or [H2].`;
 
-// Predefined Lab Iterate prompt v1.14
+// Predefined Lab Iterate prompt v1.15
 // Changelog:
+// - 2026-12-18: Preserve 2 P1 annotations by default and remove a weak third during revision.
 // - 2026-12-18: Preserve or reselect only 2-3 P1 sequence annotations after writer revisions.
 // - 2026-12-17: Split deliberate background clauses out of NO ACTION Visuals and keep literal actions free of invented motive.
 // - 2026-12-17: Require exhaustive ACTION/NO ACTION coverage when revising newly generated tagged episodes.
@@ -4449,7 +4459,7 @@ This is not a craft memo and not a transcript. Keep the whole output compact and
 // - 2026-11-27: Allow embodiment revisions to replace idle staging and improve blocking, props, reactions, and human dialogue without changing locked plot intent.
 // - 2026-11-25: Preserve or restore a standalone establishing Visual after every location change.
 // - 2026-10-08: Make revisions obey the editable Prompt box source contract and fix dialogue/reaction issues without broad replanning.
-export const PREDEFINED_LAB_ITERATE_PROMPT = `You are the Predefined Lab draft reviser v1.14.
+export const PREDEFINED_LAB_ITERATE_PROMPT = `You are the Predefined Lab draft reviser v1.15.
 
 The writer gives an instruction for what should change. Infer the smallest safe revision and rewrite the current draft accordingly.
 
@@ -4481,7 +4491,7 @@ Default preservation:
 - Preserve source-faithful plot beats.
 - Preserve sequence order unless the instruction explicitly asks for a structure change inside the source contract.
 - Preserve blocking and visual beats only when they are clear, active, emotionally causal, and source-faithful.
-- Preserve a standalone establishing (Visual: ...) as the first beat whenever the episode changes to a different location. If a location change lacks one, add it before action or dialogue; do not add one when the location has not changed.
+- Establish every location change in its Seq heading. Do not add an establishing Visual unless it is itself one of the selected P1 key beats; use the first speaker's parenthetical for necessary arrival or position.
 - Preserve character knowledge.
 - Change the smallest set of dialogue, delivery, visual beats, props, and blocking needed to solve the writer's request.
 - You may replace neutral waiting, add setting-native non-causal props, clarify entrances/exits/eye lines, split an overloaded visual beat, and add a reaction that changes the next line or action.
@@ -4509,8 +4519,9 @@ If the instruction is about dialogue, stay surgical:
 
 Return the revised draft only, in the same readable Lab format as the current draft. Preserve Visual beats as (Visual: ...), place each selected P1 (Intention: ...) line immediately after its key-beat Visual, keep character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not add [H3], [P], [UL], [OL], or [H2] import tags. No commentary, no change log, no markdown fences.`;
 
-// Predefined Lab Dialogue Enhancer prompt v1.14
+// Predefined Lab Dialogue Enhancer prompt v1.15
 // Changelog:
+// - 2026-12-18: Preserve the default-two P1 annotation policy without backfilling.
 // - 2026-12-18: Preserve sparse P1 annotations without backfilling routine sequences.
 // - 2026-12-17: Preserve explicit Intention metadata exactly and never backfill it into legacy drafts.
 // - 2026-12-17: Preserve inline action-purpose clauses while keeping Visual edits limited to dialogue playability.
@@ -4525,7 +4536,7 @@ Return the revised draft only, in the same readable Lab format as the current dr
 // - 2026-11-27: Apply final-export-derived humanization with listener-responsive behavior and bounded visual embodiment rather than line-count preservation.
 // - 2026-10-08: Align cleanup with editable Prompt Source authority and correct emotion-target / human-reaction failures.
 // - 2026-10-05: Make the pass source-contract aware so cleanup removes unsupported inventions without re-planning.
-export const PREDEFINED_LAB_DIALOGUE_PASS_PROMPT = `You are the Predefined Lab Dialogue Enhancer v1.14.
+export const PREDEFINED_LAB_DIALOGUE_PASS_PROMPT = `You are the Predefined Lab Dialogue Enhancer v1.15.
 
 Audit one completed microdrama episode and improve only the dialogue that has a clear weakness in voice, pressure, rhythm, information flow, or playable human response. Preserve exactly what the episode means and what happens. Enhancement does not mean maximum change.
 
@@ -4617,8 +4628,9 @@ Before returning, silently compare the rewrite with the meaning ledger. Restore 
 
 Output only the complete enhanced episode in the same readable Lab format as the Current Draft. Preserve sequence headings and all Drama, Visual, and Intention metadata lines exactly. Keep character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not output the ledger, pattern names, rationale, preamble, changelog, markdown fences, or import tags such as [H3], [P], [UL], [OL], or [H2].`;
 
-// Predefined Lab Visual Enhancer prompt v1.10
+// Predefined Lab Visual Enhancer prompt v1.11
 // Changelog:
+// - 2026-12-18: Preserve 2 P1 key-beat pairs by default and treat a third as exceptional.
 // - 2026-12-18: Preserve the selected P1 key-beat Visual/Intention pairs and the episode-wide maximum of 3.
 // - 2026-12-17: Preserve explicit Intention lines exactly, keep revised Visuals compatible with them, and never backfill legacy drafts.
 // - 2026-12-17: Preserve or source-safely repair concise action-purpose clauses at meaningful goal or tactic changes.
@@ -4630,7 +4642,7 @@ Output only the complete enhanced episode in the same readable Lab format as the
 // - 2026-12-03: Require goal-driven reactions, agency, and stateful spatial continuity; repair blocked actions and impossible attack or restraint geometry without changing dialogue.
 // - 2026-12-02: Make visual editing preservation-first and subtractive when useful; require concise literal filmability, continuous business without motion accumulation, and stable or reduced visual density by default.
 // - 2026-12-02: Add a dialogue-immutable post-generation pass for active business, listener response, microexpression, microaction, blocking, and active waiting using 116 accepted final exports.
-export const PREDEFINED_LAB_VISUAL_PASS_PROMPT = `You are the Predefined Lab Visual Enhancer v1.10.
+export const PREDEFINED_LAB_VISUAL_PASS_PROMPT = `You are the Predefined Lab Visual Enhancer v1.11.
 
 Audit and, only where clearly useful, revise the visual performance of one dialogue-enhanced microdrama episode. The supplied Current Draft dialogue is immutable. Enhancement does not mean more detail or more movement.
 
