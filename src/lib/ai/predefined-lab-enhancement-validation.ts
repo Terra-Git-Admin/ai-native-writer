@@ -16,7 +16,6 @@ const TONE_RE = /\s+\[[^\]]+\]\s*$/;
 const VISUAL_LINE_RE = /^\s*\(Visual:\s*\S.*\)\s*$/;
 const INTENTION_LINE_RE = /^\s*\(Intention:\s*\S.*\)\s*$/;
 const CONCRETE_TOKEN_RE = /(?:[$€£¥₹]\s*\d[\d.,]*|\b\d[\d.,]*(?:%|:\d\d|\/[\d/]+|-\d+)?\b)/g;
-const DELIBERATE_ACTION_VERB_RE = /\b(?:adjust(?:s|ed|ing)?|aim(?:s|ed|ing)?|approach(?:es|ed|ing)?|bolt(?:s|ed|ing)?|close(?:s|d|ing)?|draw(?:s|ing)?|drop(?:s|ped|ping)?|enter(?:s|ed|ing)?|exit(?:s|ed|ing)?|grab(?:s|bed|bing)?|hide(?:s|d|ing)?|holster(?:s|ed|ing)?|leave(?:s|ing)?|lock(?:s|ed|ing)?|open(?:s|ed|ing)?|pull(?:s|ed|ing)?|push(?:es|ed|ing)?|reach(?:es|ed|ing)?|run(?:s|ning)?|secure(?:s|d|ing)?|sit(?:s|ting)?|stand(?:s|ing)?|throw(?:s|ing)?|turn(?:s|ed|ing)?|walk(?:s|ed|ing)?|wipe(?:s|d|ing)?)\b/gi;
 
 export function normalizePredefinedLabReadableOutput(script: string): string {
   return script
@@ -25,14 +24,11 @@ export function normalizePredefinedLabReadableOutput(script: string): string {
 }
 
 export function intentionCoverageWarnings(script: string): string[] {
-  return script.split(/\r?\n/).flatMap((line, index) => {
-    if (!VISUAL_LINE_RE.test(line) || !/(?:\b(?:and|then)\b|;)/i.test(line)) return [];
-    const deliberateActions = Array.from(line.matchAll(DELIBERATE_ACTION_VERB_RE), (match) => match[0]);
-    if (deliberateActions.length < 2) return [];
-    return [
-      `Visual line ${index + 1} may combine multiple deliberate actions (${deliberateActions.join(", ")}); confirm one Intention covers the whole action chain or split it into atomic Visual/Intention pairs.`,
-    ];
-  });
+  const dramaCount = dramaLines(script).length;
+  const visualCount = visualLines(script).length;
+  const intentionCount = intentionLines(script).length;
+  if (dramaCount <= 3 && visualCount <= 3 && intentionCount <= 3) return [];
+  return [`P1 annotation density exceeds the episode maximum: ${dramaCount} Drama, ${visualCount} Visual, ${intentionCount} Intention lines; keep no more than 3 of each.`];
 }
 
 function normalizeSpeaker(value: string): string {
@@ -101,7 +97,7 @@ function visualLines(script: string): string[] {
     .map((line) => line.trim());
 }
 
-function intentionContractErrors(script: string, requireAny: boolean): string[] {
+function intentionContractErrors(script: string): string[] {
   const lines = script.split(/\r?\n/);
   const errors: string[] = [];
   const metadataMentions = lines.filter(
@@ -112,10 +108,6 @@ function intentionContractErrors(script: string, requireAny: boolean): string[] 
   if (metadataMentions.length !== validIndexes.length) {
     errors.push("Every Intention line must use the exact non-empty format (Intention: ...).");
   }
-  if (requireAny && validIndexes.length === 0) {
-    errors.push("A newly generated Predefined episode must contain at least one Intention line.");
-  }
-
   for (const index of validIndexes) {
     const previous = lines[index - 1] ?? "";
     if (INTENTION_LINE_RE.test(previous)) {
@@ -138,7 +130,6 @@ function dramaContractErrors(script: string): string[] {
   if (allDramaLines.length !== validDramaLines.length) {
     errors.push("Every Drama line must use the exact format (Drama: ...).");
   }
-
   const headerIndexes = lines.flatMap((line, index) => (/^\s*Seq\s+\d+\s+[—-].+$/.test(line) ? [index] : []));
   for (let sequenceIndex = 0; sequenceIndex < headerIndexes.length; sequenceIndex += 1) {
     const start = headerIndexes[sequenceIndex];
@@ -146,15 +137,11 @@ function dramaContractErrors(script: string): string[] {
     const body = lines.slice(start + 1, end);
     const nonEmpty = body.filter((line) => line.trim().length > 0);
     const sequenceDrama = nonEmpty.filter((line) => /^\s*\(Drama:\s*\S.*\)\s*$/.test(line));
-    if (sequenceDrama.length !== 1) {
-      errors.push(`Sequence ${sequenceIndex + 1} must contain exactly one Drama line.`);
-    } else if (nonEmpty[0] !== sequenceDrama[0]) {
-      errors.push(`Sequence ${sequenceIndex + 1} must place its Drama line immediately below the sequence heading.`);
+    if (sequenceDrama.length > 1) {
+      errors.push(`Sequence ${sequenceIndex + 1} may contain at most one P1 Drama line.`);
+    } else if (sequenceDrama.length === 1 && nonEmpty[0] !== sequenceDrama[0]) {
+      errors.push(`Selected P1 sequence ${sequenceIndex + 1} must place its Drama line immediately below the sequence heading.`);
     }
-  }
-
-  if (validDramaLines.length !== headerIndexes.length) {
-    errors.push("Drama lines must appear once per sequence and nowhere else.");
   }
   return errors;
 }
@@ -174,7 +161,7 @@ function concreteTokens(script: string): Set<string> {
   return new Set(Array.from(script.matchAll(CONCRETE_TOKEN_RE), (match) => match[0].toLowerCase()));
 }
 
-function baseErrors(script: string, requireIntention: boolean): string[] {
+function baseErrors(script: string): string[] {
   const errors: string[] = [];
   if (!/^\s*Episode\s+\d+/im.test(script)) errors.push("Episode heading is missing.");
   if (sequenceHeaders(script).length === 0) errors.push("No sequence heading was found.");
@@ -187,7 +174,7 @@ function baseErrors(script: string, requireIntention: boolean): string[] {
     errors.push("A reveal marker is attached anywhere other than a sequence heading.");
   }
   errors.push(...dramaContractErrors(script));
-  errors.push(...intentionContractErrors(script, requireIntention));
+  errors.push(...intentionContractErrors(script));
   return errors;
 }
 
@@ -221,7 +208,7 @@ function preservationErrors(before: string, after: string): string[] {
 }
 
 export function validateDialogueEnhancement(before: string, after: string): EnhancementValidation {
-  const errors = [...baseErrors(after, false), ...preservationErrors(before, after)];
+  const errors = [...baseErrors(after), ...preservationErrors(before, after)];
   if (JSON.stringify(visualLines(before)) !== JSON.stringify(visualLines(after))) {
     errors.push("Dialogue Enhance changed Visual lines; Visual metadata must be preserved exactly.");
   }
@@ -234,7 +221,7 @@ export function validateDialogueEnhancement(before: string, after: string): Enha
 }
 
 export function validateVisualEnhancement(before: string, after: string): EnhancementValidation {
-  const errors = [...baseErrors(after, false), ...preservationErrors(before, after)];
+  const errors = [...baseErrors(after), ...preservationErrors(before, after)];
   if (JSON.stringify(dialogueFingerprint(before)) !== JSON.stringify(dialogueFingerprint(after))) {
     errors.push("Visual Enhance changed dialogue words, speakers, modality, or turn order.");
   }
@@ -242,6 +229,6 @@ export function validateVisualEnhancement(before: string, after: string): Enhanc
 }
 
 export function validateNewPredefinedDraft(script: string): EnhancementValidation {
-  const errors = baseErrors(script, true);
+  const errors = baseErrors(script);
   return { ok: errors.length === 0, errors };
 }

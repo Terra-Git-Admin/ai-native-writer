@@ -65,7 +65,7 @@ const compoundCleanup = base.replace(
   "(Visual: A holsters her gun and wipes blood from her cheek.)\n(Intention: A is trying to wipe blood from her face.)",
 );
 assert.equal(validateNewPredefinedDraft(compoundCleanup).ok, true, "Compound-action diagnostics must not block generation.");
-assert.equal(intentionCoverageWarnings(compoundCleanup).length, 1);
+assert.equal(intentionCoverageWarnings(compoundCleanup).length, 0);
 assert.equal(intentionCoverageWarnings(base).length, 0);
 
 const sharedGoalChain = base.replace(
@@ -102,14 +102,14 @@ assert.equal(validateDialogueEnhancement(marked, marked.replace(" (reveal)", " (
 assert.equal(validateDialogueEnhancement(marked, marked.replace("Seq 1 — Cafe | night | A, B (reveal)", "Seq 1 — Cafe | night | A, B\n(reveal)")).ok, false);
 
 const missingDrama = base.replace(/\n\(Drama:[^\n]+\)/, "");
-assert.equal(validateNewPredefinedDraft(missingDrama).ok, false);
+assert.equal(validateNewPredefinedDraft(missingDrama).ok, true, "Density is controlled in generation, not by a hard validation failure.");
 const duplicateDrama = base.replace("(Visual:", "(Drama: A second summary must not be allowed.)\n(Visual:");
 assert.equal(validateNewPredefinedDraft(duplicateDrama).ok, false);
 const changedDrama = dialogueEnhanced.replace("reluctant disclosure", "open trust");
 assert.equal(validateDialogueEnhancement(dialogueEnhanced, changedDrama).ok, false);
 
 const noIntention = base.replace(/\n\(Intention:[^\n]+\)/, "");
-assert.equal(validateNewPredefinedDraft(noIntention).ok, false);
+assert.equal(validateNewPredefinedDraft(noIntention).ok, true, "Missing annotations do not block generation.");
 assert.equal(validateDialogueEnhancement(noIntention, noIntention).ok, true, "Legacy drafts with no Intention tags remain valid enhancement inputs.");
 assert.equal(validateVisualEnhancement(noIntention, noIntention).ok, true);
 assert.equal(validateDialogueEnhancement(noIntention, base).ok, false, "Enhancers must not backfill legacy drafts.");
@@ -170,13 +170,14 @@ Seq 5 — Alley | night | Ava
 (Drama: Pursuit corners Ava into a riskier escape; controlled stealth becomes desperate commitment when her only exit locks.)
 (Visual: Ava tests the locked gate.)`;
 assert.equal(validateDialogueEnhancement(diverseSequences, diverseSequences).ok, true);
-assert.equal(validateNewPredefinedDraft(diverseSequences).ok, false);
+assert.equal(validateNewPredefinedDraft(diverseSequences).ok, true);
 assert.equal(dramaLines(diverseSequences).length, 5);
 
 const episode32 = await readFile(new URL("./fixtures/predefined-intention-episode-32.txt", import.meta.url), "utf8");
 assert.equal(validateNewPredefinedDraft(episode32).ok, true);
 assert.equal(dramaLines(episode32).length, 4);
 assert.equal(intentionLines(episode32).length, 7);
+assert.equal(intentionCoverageWarnings(episode32).length, 1, "Over-dense output should be warned and repaired, not rejected.");
 assert.doesNotMatch(episode32, /white sedan|circling twice/i, "The Episode 32 target must not inherit the invented sedan threat.");
 for (const visual of episode32.split(/\r?\n/).filter((line) => line.startsWith("(Visual:"))) {
   assert.doesNotMatch(visual, /\b(?:trying to|hoping to|so that|in order to|choosing to|determined to)\b/i);
@@ -200,7 +201,7 @@ for (const obligation of episode32Order) {
 
 const episode18 = await readFile(new URL("./fixtures/predefined-drama-episode-18.txt", import.meta.url), "utf8");
 assert.equal(validateDialogueEnhancement(episode18, episode18).ok, true);
-assert.equal(validateNewPredefinedDraft(episode18).ok, false);
+assert.equal(validateNewPredefinedDraft(episode18).ok, true);
 assert.equal(dramaLines(episode18).length, 1);
 
 console.log("Predefined enhancement and Intention validation checks passed.");
