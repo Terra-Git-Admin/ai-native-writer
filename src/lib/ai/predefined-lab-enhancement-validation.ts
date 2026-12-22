@@ -97,6 +97,33 @@ function visualLines(script: string): string[] {
     .map((line) => line.trim());
 }
 
+export interface P1AnnotationCoverage {
+  visualCount: number;
+  intentionCount: number;
+  adjacentPairCount: number;
+  complete: boolean;
+}
+
+export function p1AnnotationCoverage(script: string): P1AnnotationCoverage {
+  const lines = script.split(/\r?\n/);
+  const visualCount = visualLines(script).length;
+  const intentionCount = intentionLines(script).length;
+  const adjacentPairCount = lines.reduce((count, line, index) => {
+    if (!INTENTION_LINE_RE.test(line)) return count;
+    return count + (VISUAL_LINE_RE.test(lines[index - 1] ?? "") ? 1 : 0);
+  }, 0);
+  return {
+    visualCount,
+    intentionCount,
+    adjacentPairCount,
+    complete:
+      visualCount >= 2 &&
+      visualCount <= 3 &&
+      intentionCount === visualCount &&
+      adjacentPairCount === visualCount,
+  };
+}
+
 function intentionContractErrors(script: string): string[] {
   const lines = script.split(/\r?\n/);
   const errors: string[] = [];

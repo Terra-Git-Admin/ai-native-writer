@@ -5,6 +5,7 @@ import {
   dramaLines,
   intentionLines,
   intentionCoverageWarnings,
+  p1AnnotationCoverage,
   normalizePredefinedLabReadableOutput,
   revealSequenceHeaders,
   validateDialogueEnhancement,
@@ -110,10 +111,26 @@ assert.equal(validateDialogueEnhancement(dialogueEnhanced, changedDrama).ok, fal
 
 const noIntention = base.replace(/\n\(Intention:[^\n]+\)/, "");
 assert.equal(validateNewPredefinedDraft(noIntention).ok, true, "Missing annotations do not block generation.");
+assert.equal(p1AnnotationCoverage(noIntention).complete, false, "A new generation with no pairs must request annotation regeneration.");
 assert.equal(validateDialogueEnhancement(noIntention, noIntention).ok, true, "Legacy drafts with no Intention tags remain valid enhancement inputs.");
 assert.equal(validateVisualEnhancement(noIntention, noIntention).ok, true);
 assert.equal(validateDialogueEnhancement(noIntention, base).ok, false, "Enhancers must not backfill legacy drafts.");
 assert.equal(validateVisualEnhancement(noIntention, base).ok, false);
+
+const twoPairs = `${base}
+
+Seq 2 â€” Hall | later | B
+(Drama: B's attempted retreat becomes a decision to confront A when the exit closes.)
+(Visual: B releases the door handle and turns back toward A.)
+(Intention: B wants to confront A before the truth becomes impossible to contain.)`;
+assert.deepEqual(p1AnnotationCoverage(twoPairs), {
+  visualCount: 2,
+  intentionCount: 2,
+  adjacentPairCount: 2,
+  complete: true,
+});
+assert.equal(p1AnnotationCoverage(base).complete, false, "One pair must request annotation regeneration.");
+assert.equal(p1AnnotationCoverage(twoPairs.replace("\n(Intention: B wants", "\n\n(Intention: B wants")).complete, false, "Pairs must remain adjacent.");
 
 const blankBeforeIntention = base.replace("receipt.)\n(Intention:", "receipt.)\n\n(Intention:");
 assert.equal(validateNewPredefinedDraft(blankBeforeIntention).ok, false);

@@ -19,6 +19,7 @@ import PredefinedBulkWorkspace, { type PredefinedBulkRunSummary } from "@/compon
 import {
   intentionCoverageWarnings,
   normalizePredefinedLabReadableOutput,
+  p1AnnotationCoverage,
   validateDialogueEnhancement,
   validateNewPredefinedDraft,
   validateVisualEnhancement,
@@ -948,8 +949,47 @@ export default function PredefinedLabStageWorkspace({
             if (done) break;
             repairedDraft += repairDecoder.decode(value, { stream: true });
           }
-          const normalizedRepairedDraft = normalizePredefinedLabReadableOutput(repairedDraft);
-          const repairedValidation = validateNewPredefinedDraft(normalizedRepairedDraft);
+          let normalizedRepairedDraft = normalizePredefinedLabReadableOutput(repairedDraft);
+          let repairedValidation = validateNewPredefinedDraft(normalizedRepairedDraft);
+          const firstCoverage = p1AnnotationCoverage(normalizedRepairedDraft);
+          if (normalizedRepairedDraft && (!repairedValidation.ok || !firstCoverage.complete)) {
+            clientTrace("predefined_lab.annotation_regeneration_requested", {
+              documentId,
+              mode,
+              turnStage,
+              ...firstCoverage,
+            });
+            const retryRes = await fetch("/api/ai/edit", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                mode: "predef_lab_intention_repair",
+                documentId,
+                modelId,
+                thinking,
+                messages: [{
+                  role: "user",
+                  content: `${context}\n\n## Newly Generated Draft To Audit And Repair\n${normalizedRepairedDraft}\n\n## Required Correction\nThe previous annotation pass returned ${firstCoverage.adjacentPairCount} complete adjacent Visual/Intention pairs. Regenerate the complete episode now with exactly 2 strong adjacent pairs. Do not return zero or one pair.\n\n## Final Source Authority Recheck\n### Effective Target Episode\n${runSource.effectiveTargetEpisode}\n\n### Generation Instruction\n${runSource.writerGuidance || "(none)"}\n\n### Episode Source Contract\n${finalSourceContract}`,
+                }],
+              }),
+            });
+            if (retryRes.ok) {
+              const retryReader = retryRes.body?.getReader();
+              const retryDecoder = new TextDecoder();
+              let retriedDraft = "";
+              while (retryReader) {
+                const { done, value } = await retryReader.read();
+                if (done) break;
+                retriedDraft += retryDecoder.decode(value, { stream: true });
+              }
+              const normalizedRetriedDraft = normalizePredefinedLabReadableOutput(retriedDraft);
+              const retriedValidation = validateNewPredefinedDraft(normalizedRetriedDraft);
+              if (normalizedRetriedDraft && retriedValidation.ok) {
+                normalizedRepairedDraft = normalizedRetriedDraft;
+                repairedValidation = retriedValidation;
+              }
+            }
+          }
           if (!normalizedRepairedDraft || !repairedValidation.ok) {
             clientTrace("predefined_lab.intention_repair_rejected", {
               documentId,
