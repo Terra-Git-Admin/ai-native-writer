@@ -1,6 +1,5 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { generateText, jsonSchema, Output, type LanguageModel } from "ai";
-import { composePromptForOrientation } from "@/lib/ai/content-profile";
 import { getProviderApiKey } from "@/lib/ai/providers";
 import type { DocumentOrientation } from "@/lib/document-orientation";
 import type {
@@ -29,6 +28,7 @@ import {
   SEASON_IDEA_PORTFOLIO_PROMPT,
   SEASON_IDEA_VARIANT_PROMPT,
   SEASON_MAPPER_PROMPT,
+  seasonPromptForOrientation,
   SEASON_SPINE_REVISION_PROMPT,
 } from "@/lib/plot-lab-v2/season-plan-prompts";
 
@@ -297,8 +297,8 @@ async function call<T>(model: LanguageModel, system: string, prompt: unknown, ou
   return result.output as T;
 }
 
-function seasonSystemPrompt(base: string, promptId: string, orientation: DocumentOrientation): string {
-  return composePromptForOrientation(base, promptId, orientation);
+export function seasonSystemPrompt(base: string, _promptId: string, orientation: DocumentOrientation): string {
+  return seasonPromptForOrientation(base, orientation);
 }
 
 export function validateSeasonMonetizationBoundary(input: {
@@ -322,7 +322,7 @@ export function seasonEpisodeCountRule(input: {
   routeEndEpisode?: number;
 }): string {
   if (input.routeEndEpisode) return `End exactly at ${input.orientation === "landscape" ? "Milestone" : "Episode"} ${input.routeEndEpisode}.`;
-  if (input.orientation === "landscape") return `Plan one complete landscape chapter as 5-6 sequential episode milestones beginning at compatibility-labelled Episode ${input.startEpisode}. Choose an ending at Episode ${input.startEpisode + 4} or ${input.startEpisode + 5}; do not expand toward the portrait Episode 30-35 convention.`;
+  if (input.orientation === "landscape") return `Plan one complete landscape chapter as 5-6 sequential episode milestones beginning at compatibility-labelled Episode ${input.startEpisode}. Choose an ending at Episode ${input.startEpisode + 4} or ${input.startEpisode + 5}; do not expand beyond this chapter boundary.`;
   return `Choose a natural ending no earlier than Episode ${Math.max(30, input.startEpisode)}. Episodes 33-35 are typical only when they are after the required start; extend farther when the story or existing canon needs it. Do not fail because the ending exceeds that typical range.`;
 }
 

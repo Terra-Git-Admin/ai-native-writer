@@ -35,6 +35,7 @@ import {
   PLOT_LAB_CREATIVE_SYSTEM_PROMPT,
   PLOT_LAB_INTERVIEWER_PROMPT_VERSION,
   PLOT_LAB_INTERVIEWER_SYSTEM_PROMPT,
+  plotLabPromptForOrientation,
 } from "@/lib/plot-lab-v2/prompts";
 import {
   PLOT_LAB_PACING_FRAMEWORK,
@@ -584,7 +585,7 @@ export async function generateRealInterviewTurn(input: {
     : "Decide whether another creative question is genuinely necessary.";
   const result = await generateText({
     model,
-    system: PLOT_LAB_INTERVIEWER_SYSTEM_PROMPT,
+    system: plotLabPromptForOrientation(PLOT_LAB_INTERVIEWER_SYSTEM_PROMPT, input.session.orientation),
     prompt: contextPacket(input.session, input.messages) + "\n\n" + instruction,
     output: interviewOutput,
   });
@@ -806,7 +807,7 @@ export async function generatePurposeMap(input: {
   const brief = input.session.interviewCheckpoint.characterBrief;
   const result = await structuredCall<PurposePlannerOutput>({
     model: input.model,
-    system: PLOT_LAB_PURPOSE_PLANNER_SYSTEM_PROMPT,
+    system: plotLabPromptForOrientation(PLOT_LAB_PURPOSE_PLANNER_SYSTEM_PROMPT, input.session.orientation),
     prompt: {
       packet: JSON.parse(contextPacket(input.session, input.messages)),
       requiredRange: input.session.orientation === "portrait"
@@ -850,7 +851,7 @@ export async function writePlotsFromPurposeMap(input: {
 }): Promise<PlotLabConnectedBatch> {
   const result = await structuredCall<PurposeWriterOutput>({
     model: input.model,
-    system: PLOT_LAB_PURPOSE_WRITER_SYSTEM_PROMPT,
+    system: plotLabPromptForOrientation(PLOT_LAB_PURPOSE_WRITER_SYSTEM_PROMPT, input.session.orientation),
     prompt: {
       packet: JSON.parse(contextPacket(input.session, input.messages)),
       approvedPurposeMap: input.purposeMap.units.map((unit) => ({
@@ -921,7 +922,7 @@ export async function exploreEndpoints(input: {
   sourceTruth: PlotLabSourceTruthBrief; orientation: PlotLabSessionState["orientation"]; model: PlotLabModelChoice;
   revisionInstruction?: string;
 }): Promise<PlotLabEndpointCandidate[]> {
-  const result = await structuredCall<{ candidates: PlotLabEndpointCandidate[] }>({ model: input.model, system: PLOT_LAB_ENDPOINT_EXPLORER_SYSTEM_PROMPT, prompt: input, output: endpointOutput });
+  const result = await structuredCall<{ candidates: PlotLabEndpointCandidate[] }>({ model: input.model, system: plotLabPromptForOrientation(PLOT_LAB_ENDPOINT_EXPLORER_SYSTEM_PROMPT, input.orientation), prompt: input, output: endpointOutput });
   const candidates = result.candidates.filter((candidate) => candidate?.finalTurn?.trim());
   if (candidates.length === 0) throw new Error("Endpoint exploration did not return a usable candidate.");
   return candidates.slice(0, 2);
@@ -931,7 +932,7 @@ export async function exploreRoutes(input: {
   sourceTruth: PlotLabSourceTruthBrief; endpointCandidates: PlotLabEndpointCandidate[]; orientation: PlotLabSessionState["orientation"]; model: PlotLabModelChoice;
   revisionInstruction?: string;
 }): Promise<PlotLabRouteCandidate[]> {
-  const result = await structuredCall<{ candidates: PlotLabRouteCandidate[] }>({ model: input.model, system: PLOT_LAB_ROUTE_EXPLORER_SYSTEM_PROMPT, prompt: input, output: routeOutputForOrientation(input.orientation) });
+  const result = await structuredCall<{ candidates: PlotLabRouteCandidate[] }>({ model: input.model, system: plotLabPromptForOrientation(PLOT_LAB_ROUTE_EXPLORER_SYSTEM_PROMPT, input.orientation), prompt: input, output: routeOutputForOrientation(input.orientation) });
   const candidates = result.candidates.filter((route) => Array.isArray(route?.unitSpine) && route.unitSpine.length > 0);
   if (candidates.length === 0) throw new Error("Route exploration did not return a usable route.");
   for (const route of candidates) {
@@ -979,7 +980,7 @@ export async function repairCreativeRoute(input: {
   qa: PlotLabQAResult;
   model: PlotLabModelChoice;
 }): Promise<CreativeRoute> {
-  const result = await structuredCall<CreativeRoute>({ model: input.model, system: PLOT_LAB_TARGETED_REPAIR_SYSTEM_PROMPT, prompt: input, output: creativeOutput });
+  const result = await structuredCall<CreativeRoute>({ model: input.model, system: plotLabPromptForOrientation(PLOT_LAB_TARGETED_REPAIR_SYSTEM_PROMPT, input.session.orientation), prompt: input, output: creativeOutput });
   return parsePlotLabCreativeResponse(JSON.stringify(result), input.session.orientation);
 }
 
@@ -999,7 +1000,7 @@ export async function generateCreativeRoute(input: {
   const model = await getAIModel(input.model.modelId, input.model.thinking);
   const result = await generateText({
     model,
-    system: PLOT_LAB_CREATIVE_SYSTEM_PROMPT,
+    system: plotLabPromptForOrientation(PLOT_LAB_CREATIVE_SYSTEM_PROMPT, input.session.orientation),
     prompt: JSON.stringify({ packet: JSON.parse(contextPacket(input.session, input.messages)), orchestration: input.orchestration ?? null }),
     output: creativeOutput,
   });
@@ -1020,7 +1021,7 @@ export async function connectCreativeRoute(input: {
   const model = await getAIModel(input.model.modelId, input.model.thinking);
   const request = {
     model,
-    system: PLOT_LAB_CONNECTOR_SYSTEM_PROMPT,
+    system: plotLabPromptForOrientation(PLOT_LAB_CONNECTOR_SYSTEM_PROMPT, input.session.orientation),
     prompt: JSON.stringify({
       packet: JSON.parse(contextPacket(input.session, input.messages)),
       creativeRoute: input.creativeRoute,

@@ -1633,6 +1633,7 @@ export default function DocumentPage() {
           plotLabAccess.usePlotLabV2 ? (
             <PlotLabV2Workspace
               documentId={doc.id}
+              orientation={doc.orientation}
               onFlushPendingSave={async () => {
                 await editorRef.current?.flushPendingSave?.();
               }}
