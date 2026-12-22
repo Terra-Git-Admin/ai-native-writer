@@ -49,12 +49,12 @@ assert.match(
 );
 assert.match(purposeSchemaSource, /minItems:\s*unitCount[\s\S]*?maxItems:\s*unitCount/, "Purpose output must use the exact app-owned unit count.");
 assert.match(purposeSchemaSource, /required:\s*\["centralTransformation", "monetizationDelivery", "units"\]/, "Purpose planning must construct one batch-level transformation and exact monetization delivery.");
-assert.match(purposeSchemaSource, /required:\s*\["title", "completeEvent", "meaningfulChange", "purposeLine"\]/, "Each purpose unit must carry only the minimal construction behind its writer-facing line.");
+assert.match(purposeSchemaSource, /required:\s*\["title", "completeEvent", "meaningfulChange", "endingTurn", "purposeLine"\]/, "Each purpose unit must carry the minimal construction and explicit causal ending behind its writer-facing line.");
 assert.doesNotMatch(purposeSchemaSource, /strategyOptions|dominantExperience|timePhase|locationFunction|storyCharacters|informationMove|relationshipMove|monetizationContribution|sourceAnchors/, "Purpose planning must not turn creative reasoning into a field-heavy form.");
 assert.doesNotMatch(purposeSchemaSource, /incomingPressure|decisiveMove|stateDelta|outgoingHook|purposeUnitId/, "Purpose transport must keep app-owned lineage metadata out of model output.");
 assert.doesNotMatch(purposeGenerationSource, /new Map\(result\.units|written\.number|purposeUnitId, unit/, "Approved plots must be matched by app-owned order, not model-generated IDs or numbers.");
 assert.match(purposeGenerationSource, /centralTransformation[\s\S]*?monetizationDelivery/, "The Plot Writer must receive the batch-level construction direction.");
-assert.match(purposeGenerationSource, /completeEvent[\s\S]*?meaningfulChange[\s\S]*?purposeLine/, "The Plot Writer must receive each complete episode event and changed state rather than only a purpose line.");
+assert.match(purposeGenerationSource, /completeEvent[\s\S]*?meaningfulChange[\s\S]*?endingTurn[\s\S]*?purposeLine/, "The Plot Writer must receive each complete episode event, changed state, and approved ending turn rather than only a purpose line.");
 assert.match(purposeGenerationSource, /Some expanded plots repeat[\s\S]*?readable batch was preserved/, "Duplicate readable plots must warn instead of failing the entire batch.");
 assert.match(
   creativeSchemaSource,
@@ -132,6 +132,7 @@ assert.match(runnerSource, /"source_truth"[\s\S]*?"endpoint_exploration"[\s\S]*?
 assert.match(runnerSource, /artifacts\.repairAttempted = true[\s\S]*?catch \(repairError\)[\s\S]*?creativeRoute = artifacts\.preRepairRoute/, "A failed semantic repair must fall back to the readable pre-repair route.");
 assert.match(runnerSource, /catch \(qaError\)[\s\S]*?verdict: "strong"[\s\S]*?readable authored route was preserved/, "Unavailable holistic QA must never block a readable authored route.");
 assert.match(runnerSource, /catch \(specialistError\)[\s\S]*?specialist_degraded/, "Optional specialist failure must degrade gracefully.");
+assert.match(runnerSource, /completeGeneration\(\{ jobId, batch \}\)[\s\S]*?capturePurposeBatchLineage/, "Every completed Purpose Plot batch must capture generation lineage before returning.");
 assert.match(promptSource, /exactly two distinct[\s\S]*?exactly two compact hidden route candidates/i, "Endpoint and route exploration must each create two candidates.");
 assert.match(promptSource, /Trigger specialists only when their expertise can materially improve/i, "Levi must conditionally trigger specialists.");
 assert.match(promptSource, /two or three natural, vivid sentences/i, "The connector must produce compact natural writer-facing plots.");

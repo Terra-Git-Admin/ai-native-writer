@@ -26,6 +26,7 @@
     "test:plot-lab-v2:api": "node scripts/plot-lab-v2-api.test.mjs",
     "test:plot-lab-v2:real-ai": "node scripts/plot-lab-v2-real-ai.test.mjs",
     "test:plot-lab-v2:corrective": "node --experimental-strip-types scripts/plot-lab-v2-corrective.regression-1.test.mjs",
+    "test:plot-lab-training-p1": "node --experimental-strip-types scripts/plot-lab-training-p1.test.mjs",
     "test:plot-lab-v2:migration": "node scripts/plot-lab-v2-migration.test.mjs",
     "test:plot-lab-season-plan": "node --experimental-strip-types scripts/plot-lab-season-plan.test.mjs",
     "test:pitch-lab": "node --experimental-strip-types scripts/pitch-lab-regression.test.mjs",
