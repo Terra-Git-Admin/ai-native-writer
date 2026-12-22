@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db";
-import { tabs, handoffExports, contentLineages, contentTextSnapshots, storySpineRevisions } from "@/lib/db/schema";
+import { tabs, handoffExports, contentExportEvents, contentLineages, contentTextSnapshots, storySpineRevisions } from "@/lib/db/schema";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { tiptapJsonToTagged } from "@/lib/ai/context-engine";
 import {
@@ -159,23 +159,99 @@ export async function buildExport(
       sourceId: exportId,
       exportUrl,
       createdBy: userId,
+      capturedAt: now,
     });
 
-    for (const [index, result] of captureResults.entries()) {
-      if (!result.spineId || !result.spineRevisionId) continue;
-      const revision = await db.query.storySpineRevisions.findFirst({
-        where: and(eq(storySpineRevisions.documentId, documentId), eq(storySpineRevisions.id, result.spineRevisionId)),
+    let plotSnapshotsCreated = 0;
+    let plotSnapshotsSkipped = 0;
+    let plotRevisionsRecovered = 0;
+    const plotLineageGaps: Record<string, number> = {};
+    const recordGap = (reason: string, result: (typeof captureResults)[number]) => {
+      plotLineageGaps[reason] = (plotLineageGaps[reason] ?? 0) + 1;
+      logEvent("export.build.plot_lineage_gap", {
+        documentId,
+        userId,
+        exportId,
+        reason,
+        episodeNumber: result.episodeNumber ?? null,
+        sectionUid: result.sectionUid ?? null,
+        spineId: result.spineId ?? null,
+        spineRevisionId: result.spineRevisionId ?? null,
+        generationRunId: result.generationRunId ?? null,
       });
-      if (!revision) continue;
+    };
+
+    for (const result of captureResults) {
+      const exportedEpisode = selectedEpisodes.find((episode) => episode.episodeNumber === result.episodeNumber);
+      const exportedEpisodeNumber = exportedEpisode?.episodeNumber ?? result.episodeNumber ?? null;
+      let revision = result.spineRevisionId
+        ? await db.query.storySpineRevisions.findFirst({
+            where: and(eq(storySpineRevisions.documentId, documentId), eq(storySpineRevisions.id, result.spineRevisionId)),
+          })
+        : null;
+      let spineId = result.spineId ?? revision?.spineId ?? null;
+      const directRevisionEpisodeMismatch = Boolean(
+        revision && exportedEpisodeNumber != null && revision.episodeNumber != null && revision.episodeNumber !== exportedEpisodeNumber
+      );
+
+      if ((!revision || directRevisionEpisodeMismatch) && spineId) {
+        const acceptedSnapshots = await db
+          .select({ spineRevisionId: contentTextSnapshots.spineRevisionId })
+          .from(contentTextSnapshots)
+          .where(
+            and(
+              eq(contentTextSnapshots.documentId, documentId),
+              eq(contentTextSnapshots.artifactType, "plot_lab_plot"),
+              eq(contentTextSnapshots.snapshotKind, "final_saved"),
+              eq(contentTextSnapshots.spineId, spineId)
+            )
+          )
+          .orderBy(desc(contentTextSnapshots.createdAt), desc(contentTextSnapshots.id))
+          .limit(25);
+        for (const accepted of acceptedSnapshots) {
+          if (!accepted.spineRevisionId) continue;
+          const candidate = await db.query.storySpineRevisions.findFirst({
+            where: and(eq(storySpineRevisions.documentId, documentId), eq(storySpineRevisions.id, accepted.spineRevisionId)),
+          });
+          if (!candidate) continue;
+          if (exportedEpisodeNumber != null && candidate.episodeNumber !== exportedEpisodeNumber) continue;
+          revision = candidate;
+          spineId = candidate.spineId;
+          plotRevisionsRecovered += 1;
+          break;
+        }
+      }
+
+      if (!spineId) {
+        recordGap("missing_spine_id", result);
+        continue;
+      }
+      if (!revision) {
+        recordGap(result.spineRevisionId ? "revision_not_found" : "missing_spine_revision_id", result);
+        continue;
+      }
+      if (exportedEpisodeNumber != null && revision.episodeNumber != null && revision.episodeNumber !== exportedEpisodeNumber) {
+        recordGap("revision_episode_mismatch", result);
+        continue;
+      }
+      if (revision.id !== result.spineRevisionId && result.snapshotId) {
+        await db
+          .update(contentTextSnapshots)
+          .set({ spineId, spineRevisionId: revision.id })
+          .where(eq(contentTextSnapshots.id, result.snapshotId));
+        await db
+          .update(contentExportEvents)
+          .set({ spineId, spineRevisionId: revision.id })
+          .where(and(eq(contentExportEvents.exportId, exportId), eq(contentExportEvents.snapshotId, result.snapshotId)));
+      }
       const lineage = await db.query.contentLineages.findFirst({
-        where: and(eq(contentLineages.documentId, documentId), eq(contentLineages.artifactType, "plot_lab_plot"), eq(contentLineages.spineId, result.spineId)),
+        where: and(eq(contentLineages.documentId, documentId), eq(contentLineages.artifactType, "plot_lab_plot"), eq(contentLineages.spineId, spineId)),
       });
       const parent = lineage ? await db.query.contentTextSnapshots.findFirst({
         where: eq(contentTextSnapshots.lineageId, lineage.id),
         orderBy: [desc(contentTextSnapshots.createdAt), desc(contentTextSnapshots.id)],
       }) : null;
-      const exportedEpisode = selectedEpisodes[index];
-      await captureTextSnapshot({
+      const plotCapture = await captureTextSnapshot({
         documentId,
         tabId: plotsTab?.id ?? null,
         artifactType: "plot_lab_plot",
@@ -183,16 +259,19 @@ export async function buildExport(
         snapshotKind: "final_export",
         createdBy: userId,
         textRaw: revision.textRaw,
-        episodeNumber: revision.episodeNumber ?? exportedEpisode?.episodeNumber ?? null,
-        episodeTitle: revision.episodeTitle ?? exportedEpisode?.title ?? null,
+        episodeNumber: exportedEpisodeNumber ?? revision.episodeNumber ?? null,
+        episodeTitle: exportedEpisode?.title ?? result.episodeTitle ?? revision.episodeTitle ?? null,
         sectionUid: revision.sectionUid,
-        spineId: result.spineId,
-        spineRevisionId: result.spineRevisionId,
+        spineId,
+        spineRevisionId: revision.id,
         generationRunId: result.generationRunId,
         sourceId: exportId,
         parentSnapshotId: parent?.id ?? null,
         matchConfidence: "high",
-        matchReason: "writer_export_exact_spine_revision",
+        matchReason: revision.id === result.spineRevisionId
+          ? "writer_export_exact_spine_revision"
+          : "writer_export_recovered_accepted_spine_revision",
+        capturedAt: now,
         metadata: {
           exportId,
           exportUrl,
@@ -202,6 +281,8 @@ export async function buildExport(
           exportedPredefinedEpisodeNumber: exportedEpisode?.episodeNumber ?? null,
         },
       });
+      if (plotCapture.skipped) plotSnapshotsSkipped += 1;
+      else plotSnapshotsCreated += 1;
     }
 
     logEvent("export.build.lineage_capture", {
@@ -210,6 +291,10 @@ export async function buildExport(
       exportId,
       snapshotsCreated: captureResults.filter((result) => !result.skipped).length,
       snapshotsSkipped: captureResults.filter((result) => result.skipped).length,
+      plotSnapshotsCreated,
+      plotSnapshotsSkipped,
+      plotRevisionsRecovered,
+      plotLineageGaps,
     });
   }
 

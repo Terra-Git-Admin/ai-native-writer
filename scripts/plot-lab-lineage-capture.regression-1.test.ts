@@ -36,8 +36,9 @@ function seedDatabase(databasePath: string): void {
 async function runChild(): Promise<void> {
   const { and, eq, sql } = await import("drizzle-orm");
   const { db } = await import("../src/lib/db/index");
-  const { contentTextSnapshots, generationRuns, plotLabActions, plotLabSessions } = await import("../src/lib/db/schema");
+  const { contentExportEvents, contentTextSnapshots, generationRuns, plotLabActions, plotLabSessions, storySpineRevisions, tabs } = await import("../src/lib/db/schema");
   const { capturePredefinedTiptapSnapshots, captureTextSnapshot, createOrReuseGenerationRun } = await import("../src/lib/lineage/content-lineage");
+  const { buildExport } = await import("../src/lib/export/writer-export");
   const { DrizzlePlotLabRepository } = await import("../src/lib/plot-lab-v2/repository");
   const { createEmptySeasonPlanDraft, syncSeasonEpisodeWorkflow } = await import("../src/lib/plot-lab-v2/season-plan-contracts");
   const { executeSeasonPlanAction } = await import("../src/lib/plot-lab-v2/season-plan-service");
@@ -180,6 +181,52 @@ async function runChild(): Promise<void> {
   assert.equal(predefined[0].spineId, generated.spineId);
   assert.equal(predefined[0].spineRevisionId, generated.spineRevisionId, "the generation run must rehydrate the missing revision attribute");
 
+  await captureTextSnapshot({
+    documentId: successDocument,
+    tabId: `${successDocument}-plots`,
+    artifactType: "plot_lab_plot",
+    sourceSurface: "plot_lab",
+    snapshotKind: "final_saved",
+    createdBy: "lineage-user",
+    textRaw: successDraft.episodes[0].plot,
+    episodeNumber: 2,
+    episodeTitle: successDraft.episodes[0].title,
+    sectionUid: `${successSession}:episode:2`,
+    spineId: generated.spineId,
+    spineRevisionId: generated.spineRevisionId,
+    generationRunId: generated.generationRunId,
+    matchConfidence: "high",
+    matchReason: "fixture_exact_accepted_revision",
+  });
+
+  const correctRevision = await db.select().from(storySpineRevisions).where(eq(storySpineRevisions.id, generated.spineRevisionId!)).limit(1);
+  assert.ok(correctRevision[0]);
+  const staleRevisionId = randomUUID();
+  await db.insert(storySpineRevisions).values({
+    ...correctRevision[0],
+    id: staleRevisionId,
+    episodeNumber: 9,
+    episodeTitle: "Episode 9: Stale metadata",
+    createdAt: new Date(Date.now() + 1_000),
+  });
+  await db.update(generationRuns).set({ spineRevisionId: staleRevisionId }).where(eq(generationRuns.id, generated.generationRunId));
+  await db.update(tabs).set({ content: predefinedContent }).where(eq(tabs.id, `${successDocument}-predefined`));
+  const writerExport = await buildExport(successDocument, "Lineage success", "lineage-user", "http://localhost:3000");
+  const exportedPlots = await db.select().from(contentTextSnapshots).where(and(
+    eq(contentTextSnapshots.documentId, successDocument),
+    eq(contentTextSnapshots.artifactType, "plot_lab_plot"),
+    eq(contentTextSnapshots.snapshotKind, "final_export"),
+    eq(contentTextSnapshots.sourceId, writerExport.exportId),
+  ));
+  assert.equal(exportedPlots.length, 1, "writer export must recover the accepted revision when the run points at stale episode metadata");
+  assert.equal(exportedPlots[0].spineRevisionId, generated.spineRevisionId);
+  assert.equal(exportedPlots[0].episodeNumber, 2, "the exported Predefined episode is authoritative for episode identity");
+  assert.equal(exportedPlots[0].matchReason, "writer_export_recovered_accepted_spine_revision");
+  const exportEvents = await db.select().from(contentExportEvents).where(eq(contentExportEvents.exportId, writerExport.exportId));
+  assert.equal(exportEvents.length, 1);
+  assert.equal(exportEvents[0].spineRevisionId, generated.spineRevisionId, "the export event must use the recovered canonical Plot revision");
+  assert.equal(exportedPlots[0].createdAt.getTime(), exportEvents[0].createdAt.getTime(), "correlated export records must share one capture timestamp");
+
   const exactIncompleteRun = await createOrReuseGenerationRun({
     documentId: successDocument,
     createdBy: "lineage-user",
@@ -263,7 +310,7 @@ async function runChild(): Promise<void> {
   assert.equal(nonBlockingAction[0].status, "completed", "lineage storage failure must not fail approval");
   const updatedSession = await db.select().from(plotLabSessions).where(eq(plotLabSessions.id, failureSession));
   assert.equal(JSON.parse(updatedSession[0].seasonPlanDraftJson ?? "{}").episodeBatches[0].status, "approved");
-  console.log(JSON.stringify({ acceptedFinals: accepted.length, approvalStatus: completedAction[0].status, recoveredSpineRevision: predefined[0].spineRevisionId === generated.spineRevisionId, preservedExplicitIncompleteRun: exactIncomplete[0].generationRunId === exactIncompleteRun.generationRunId, captureFailureApprovalStatus: nonBlockingAction[0].status }));
+  console.log(JSON.stringify({ acceptedFinals: accepted.length, approvalStatus: completedAction[0].status, recoveredSpineRevision: predefined[0].spineRevisionId === generated.spineRevisionId, writerExportRecoveredAcceptedRevision: exportedPlots[0].spineRevisionId === generated.spineRevisionId, preservedExplicitIncompleteRun: exactIncomplete[0].generationRunId === exactIncompleteRun.generationRunId, captureFailureApprovalStatus: nonBlockingAction[0].status }));
 }
 
 async function main(): Promise<void> {
