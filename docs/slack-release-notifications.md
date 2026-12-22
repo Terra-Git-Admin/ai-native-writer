@@ -23,12 +23,16 @@ previous_sha="$(git rev-parse HEAD)"
 # Existing pull, install, build, migration/startup, PM2 restart, and health checks.
 
 deployed_sha="$(git rev-parse HEAD)"
-if ! node scripts/notify-slack-release.mjs \
-  --from "$previous_sha" \
-  --to "$deployed_sha" \
-  --environment Production \
-  --deployed-by "${RELEASE_DEPLOYED_BY:-GitHub webhook}"; then
-  echo "WARNING: deployment succeeded, but the Slack release notification failed" >&2
+if [[ -n "${SLACK_BOT_TOKEN:-}" && -n "${SLACK_RELEASE_CHANNEL_ID:-}" ]]; then
+  if ! node scripts/notify-slack-release.mjs \
+    --from "$previous_sha" \
+    --to "$deployed_sha" \
+    --environment Production \
+    --deployed-by "${RELEASE_DEPLOYED_BY:-GitHub webhook}"; then
+    echo "WARNING: deployment succeeded, but the Slack release notification failed" >&2
+  fi
+else
+  echo "Slack release notification skipped: bot token or channel ID is not configured"
 fi
 ```
 
