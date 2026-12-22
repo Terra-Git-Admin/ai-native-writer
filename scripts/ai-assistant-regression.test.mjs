@@ -74,11 +74,11 @@ includes(promptsRoute, "!RETIRED_PROMPT_IDS.has(row.id)", "Retired prompts shoul
 includes(promptsRoute, "status: 410", "Retired prompts should not be updateable.");
 excludes(seedPrompts, 'id: "prepare_character_questionnaire"', "Retired questionnaire prompt should not be seeded.");
 includes(seedPrompts, 'label: "Workbook Chat Mode v1.3"', "The revised Workbook chat prompt should carry a new version label.");
-includes(seedPrompts, 'label: "Predefined Lab: Write Episode Draft v1.16"', "The predefined draft prompt should carry the current version.");
-includes(seedPrompts, 'label: "Predefined Lab: Iterate Draft v1.15"', "The predefined revision prompt should carry the current version.");
-includes(seedPrompts, 'label: "Predefined Lab: P1 Annotation + Fidelity Repair v2.1"', "The non-blocking repair prompt should carry a versioned label.");
-includes(prompts, "Whenever the episode changes location, establish it in the Seq heading", "Predefined drafts should establish location without adding routine Visual tags.");
-includes(prompts, "Establish every location change in its Seq heading", "Predefined revisions should preserve sparse P1 Visual tagging across location changes.");
+includes(seedPrompts, 'label: "Predefined Lab: Write Episode Draft v1.17"', "The predefined draft prompt should carry the current version.");
+includes(seedPrompts, 'label: "Predefined Lab: Iterate Draft v1.16"', "The predefined revision prompt should carry the current version.");
+includes(seedPrompts, 'label: "Predefined Lab: Sequence Annotation + Fidelity Finisher v2.3"', "The non-blocking repair prompt should carry a versioned label.");
+includes(prompts, "make the first beat a standalone (Visual: ...)", "Predefined drafts should restore an establishing Visual after location changes.");
+includes(prompts, "Establish every location change in its Seq heading and restore a standalone first Visual", "Predefined revisions should preserve full screenplay Visual coverage across location changes.");
 
 includes(prompts, "Chat Mode prompt v1.3", "Chat prompt should document its version.");
 includes(prompts, "2026-12-10", "Workbook direct-action prompt should include the dated changelog entry.");

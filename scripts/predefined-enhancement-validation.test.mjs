@@ -111,7 +111,7 @@ assert.equal(validateDialogueEnhancement(dialogueEnhanced, changedDrama).ok, fal
 
 const noIntention = base.replace(/\n\(Intention:[^\n]+\)/, "");
 assert.equal(validateNewPredefinedDraft(noIntention).ok, true, "Missing annotations do not block generation.");
-assert.equal(p1AnnotationCoverage(noIntention).complete, false, "A new generation with no pairs must request annotation regeneration.");
+assert.equal(p1AnnotationCoverage(noIntention).complete, false, "A new generation with a sequence missing Intention must request annotation regeneration.");
 assert.equal(validateDialogueEnhancement(noIntention, noIntention).ok, true, "Legacy drafts with no Intention tags remain valid enhancement inputs.");
 assert.equal(validateVisualEnhancement(noIntention, noIntention).ok, true);
 assert.equal(validateDialogueEnhancement(noIntention, base).ok, false, "Enhancers must not backfill legacy drafts.");
@@ -119,18 +119,33 @@ assert.equal(validateVisualEnhancement(noIntention, base).ok, false);
 
 const twoPairs = `${base}
 
-Seq 2 â€” Hall | later | B
+Seq 2 — Hall | later | B
 (Drama: B's attempted retreat becomes a decision to confront A when the exit closes.)
 (Visual: B releases the door handle and turns back toward A.)
 (Intention: B wants to confront A before the truth becomes impossible to contain.)`;
 assert.deepEqual(p1AnnotationCoverage(twoPairs), {
+  sequenceCount: 2,
+  dramaCount: 2,
   visualCount: 2,
   intentionCount: 2,
   adjacentPairCount: 2,
+  dramaCoveredSequenceCount: 2,
+  intentionCoveredSequenceCount: 2,
   complete: true,
 });
-assert.equal(p1AnnotationCoverage(base).complete, false, "One pair must request annotation regeneration.");
+assert.equal(p1AnnotationCoverage(base).complete, true, "A one-sequence fixture is covered by one Drama and one Intention.");
 assert.equal(p1AnnotationCoverage(twoPairs.replace("\n(Intention: B wants", "\n\n(Intention: B wants")).complete, false, "Pairs must remain adjacent.");
+
+const restoredVisualDensity = twoPairs.replace(
+  '(Intention: A is trying to stop B from hiding behind busywork and force an answer.)',
+  `(Intention: A is trying to stop B from hiding behind busywork and force an answer.)
+(Visual: B's fingers tighten around the receipt.)
+(Visual: A blocks the cafe exit with the cleaning cart.)
+(Visual: The receipt tears between their hands.)`,
+);
+assert.equal(p1AnnotationCoverage(restoredVisualDensity).visualCount, 5);
+assert.equal(p1AnnotationCoverage(restoredVisualDensity).complete, true, "Additional screenplay Visual beats must not make sequence annotation coverage incomplete.");
+assert.equal(intentionCoverageWarnings(restoredVisualDensity).length, 0, "Visual count is not capped by the Drama/Intention density rule.");
 
 const blankBeforeIntention = base.replace("receipt.)\n(Intention:", "receipt.)\n\n(Intention:");
 assert.equal(validateNewPredefinedDraft(blankBeforeIntention).ok, false);

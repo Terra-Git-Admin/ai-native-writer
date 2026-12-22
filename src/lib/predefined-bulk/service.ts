@@ -683,7 +683,7 @@ async function repairGeneratedDraft(input: {
         modelId: input.run.modelId,
         orientation: input.orientation,
         signal: input.signal,
-        context: `${input.sourceContext}\n\n## Newly Generated Draft To Audit And Repair\n${normalizedRepaired}\n\n## Required Correction\nThe previous annotation pass returned ${firstCoverage.adjacentPairCount} complete adjacent Visual/Intention pairs. Regenerate the complete episode now with exactly 2 strong adjacent pairs. Do not return zero or one pair.\n\n## Final Source Authority Recheck\n${input.finalAuthority}`,
+        context: `${input.sourceContext}\n\n## Newly Generated Draft To Audit And Repair\n${normalizedRepaired}\n\n## Required Correction\nThe previous annotation pass covered ${firstCoverage.dramaCoveredSequenceCount}/${firstCoverage.sequenceCount} sequences with Drama and ${firstCoverage.intentionCoveredSequenceCount}/${firstCoverage.sequenceCount} with an adjacent key-Visual Intention. Regenerate the complete episode with exactly one Drama and one key-Visual Intention per sequence, no more than 3 of either per episode. Preserve all other useful Visual beats; Visual count is not capped.\n\n## Final Source Authority Recheck\n${input.finalAuthority}`,
       });
       const normalizedRetried = normalizePredefinedLabReadableOutput(retried);
       const retriedFormatError = validateDraft(normalizedRetried);
