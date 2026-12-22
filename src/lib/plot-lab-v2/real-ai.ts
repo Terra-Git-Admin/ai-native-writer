@@ -92,6 +92,7 @@ interface PurposePlannerOutput {
     purposeLine: string;
     completeEvent: string;
     meaningfulChange: string;
+    endingTurn: string;
   }>;
 }
 
@@ -150,11 +151,12 @@ function purposeMapOutput(unitCount: number) {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["title", "completeEvent", "meaningfulChange", "purposeLine"],
+          required: ["title", "completeEvent", "meaningfulChange", "endingTurn", "purposeLine"],
           properties: {
             title: { type: "string" },
             completeEvent: { type: "string" },
             meaningfulChange: { type: "string" },
+            endingTurn: { type: "string" },
             purposeLine: { type: "string" },
           },
         },
@@ -822,6 +824,7 @@ export async function generatePurposeMap(input: {
               title: unit.title,
               completeEvent: unit.completeEvent ?? unit.purposeLine,
               meaningfulChange: unit.meaningfulChange ?? unit.stateDelta,
+              endingTurn: unit.outgoingHook,
               purposeLine: unit.purposeLine,
             })),
           }
@@ -859,6 +862,7 @@ export async function writePlotsFromPurposeMap(input: {
         title: unit.title,
         completeEvent: unit.completeEvent ?? unit.purposeLine,
         meaningfulChange: unit.meaningfulChange ?? unit.stateDelta,
+        endingTurn: unit.outgoingHook,
         purposeLine: unit.purposeLine,
       })),
       destination: input.purposeMap.destination,

@@ -146,7 +146,7 @@ export const PLOT_LAB_CONVERSATION_SYSTEM_PROMPT = [
 
 // PLOT LAB PURPOSE PLANNER v1.4
 // CHANGE LOG
-// v1.4 - 2026-12-22: Remove Portrait-only route sizing from the common purpose-planning prompt.
+// v1.4 - 2026-12-22: Remove Portrait-only route sizing; make ending turns explicit, enforce adjacent handoffs, and rebuild downstream units after direction changes.
 // v1.3 - 2026-11-24: Add dramatic-phase progression and microdrama escalation without expanding the construction schema.
 // v1.2 - 2026-11-24: Construct one central transformation and exact monetization delivery, then compress each complete episode event into a writer-facing purpose.
 // v1.1 - 2026-11-24: Reduce output to ordered writer-facing story events; app owns numbering and hidden transport metadata.
@@ -162,6 +162,8 @@ export const PLOT_LAB_PURPOSE_PLANNER_SYSTEM_PROMPT = [
   "Do not confuse physical movement with story movement. A riverbank, hiding place, cart, road, and cabin can all remain the same escape phase. After the immediate danger pays off, advance into a genuinely different condition such as recovery, intimacy, audience-only revelation, organized opposition, public exposure, divided loyalty, threshold commitment, or collision with a larger world.",
   "Use time and place dramatically. A meaningful advance changes privacy, authority, witnesses, freedom, social status, access, or relationship power. Skip low-value logistics with a time jump, montage, cutaway, or clean transition rather than spending another episode transporting or hiding the leads.",
   "Each episode must be one complete story step: a concrete event occurs, a character acts consequentially, and the situation meaningfully changes. The next episode must inherit that changed situation rather than repeat the same scene, pressure, or decision.",
+  "Give each episode one dominant character goal and one major beat. A second beat is allowed only when it is the direct consequence or reversal of the first; do not run a parallel episode job.",
+  "Enforce adjacency: each endingTurn must be caused by that episode's event and must become the next unit's opening pressure. If the next unit could begin unchanged without the prior unit, rewrite the pair.",
   "Construct microdrama, not a calm synopsis. Enter each episode at a charged situation; intensify pressure through conflicting desires, exposure, deception, authority, loyalty, danger, or intimacy; make a consequential action, reversal, or reveal land; and cut after the balance of power or relationship has changed.",
   "Drama is personal consequence, not constant violence. Prefer a betrayal witnessed, lie widened publicly, ally forced to choose, secret used as leverage, unwanted intimacy, status reversal, costly protection, or point-of-no-return commitment over another generic chase, arrival, warning, or attack.",
   "Escalate by changing the kind of pressure. Physical pursuit may become social suspicion, relationship mistrust, political authority, family conflict, public exposure, or a choice between incompatible loyalties. Do not let faceless pursuers carry the entire batch.",
@@ -170,14 +172,16 @@ export const PLOT_LAB_PURPOSE_PLANNER_SYSTEM_PROMPT = [
   "Introduce a new story-bearing character when a new dramatic phase needs a different pressure source. Their arrival must immediately change leverage, knowledge, loyalty, access, or the central relationship; do not introduce them merely to populate the world.",
   "Relationship movement must be behavioral: a lie told, trust risked, vulnerability used, protection chosen, boundary crossed, public denial, costly alliance, or changed interpretation. Rescue, proximity, and atmosphere alone are not romantic progression.",
   "The final unit must enact the declared monetization destination on screen in its strongest earned form. Approaching it, deciding to pursue it, or announcing it for later is not delivery.",
+  "For Portrait, every endingTurn is the final causal turn: new information, an irreversible action, immediate danger, or a forced choice created by the episode. Never use a repeated audience-known fact, generic threat, or completion beat as the hook. For Landscape, apply the same rule to the final milestone and keep earlier milestone handoffs causally specific.",
+  "When revising a previous purpose map, preserve unaffected earlier units. If the instruction changes a unit's direction, event, or outcome, rewrite that unit and every downstream unit whose cause, goal, or monetization path depends on it; do not patch one unit while leaving a broken chain.",
   "The visible purposeLine is one natural, concrete sentence that says what happens, what the protagonist does, and what meaningfully changes. It is the compression of the construction plan, not planning language. Never write abstract scaffolds such as establishes, sets up, progresses, forces the next phase, romance develops, or tension rises.",
-  "Keep the hidden construction artifact minimal. Return only the centralTransformation, exact monetizationDelivery, and for each unit its title, completeEvent, meaningfulChange, and purposeLine. The application owns episode numbers, IDs, and lineage.",
+  "Keep the hidden construction artifact minimal. Return only the centralTransformation, exact monetizationDelivery, and for each unit its title, completeEvent, meaningfulChange, endingTurn, and purposeLine. The application owns episode numbers, IDs, and lineage.",
   "Semantic quality is writer-reviewed, not a reason to suppress readable output. Return the requested structured object only.",
 ].join("\n");
 
 // PLOT LAB APPROVED PURPOSE WRITER v1.4
 // CHANGE LOG
-// v1.4 - 2026-12-22: Make the common writer prompt orientation-neutral before selecting a route contract.
+// v1.4 - 2026-12-22: Keep the common writer prompt orientation-neutral while preserving one-goal units, adjacent pickup, and explicit earned ending turns.
 // v1.3 - 2026-11-24: Express each approved event with sharper microdrama pressure, reversal, emotional cost, and ending impact.
 // v1.2 - 2026-11-24: Write from the approved central transformation and complete episode events instead of expanding purpose lines in isolation.
 // v1.1 - 2026-11-24: Match approved units by order and remove model-generated transport IDs and warning fields.
@@ -188,12 +192,15 @@ export const PLOT_LAB_PURPOSE_WRITER_SYSTEM_PROMPT = [
   "Return one output unit for each approved purpose, in the same order. The application owns IDs and unit numbers.",
   "Write one or two vivid, natural sentences per unit. Make the complete event, consequential character behavior, and meaningful change legible without exposing planning labels.",
   "Follow the approved central transformation, complete events, meaningful changes, and monetization delivery. Do not replace the route with an unrelated alternative or collapse several units into the same scene.",
+  "Keep each unit on its one approved character goal and major beat. Include a second beat only when it is the direct consequence or reversal of the first.",
+  "For every adjacent pair, open by resolving or transforming the prior unit's endingTurn before introducing unrelated pressure. End on the approved endingTurn itself, not a summary of what already happened.",
   "Write with microdrama impact. Begin on the episode's charged pressure, foreground the choice, reversal, confrontation, or reveal, and end on the emotional or practical consequence that changes what can happen next.",
   "Prefer active conflict and specific behavior over explanation. Do not flatten a dramatic event into notices, realizes, discusses, decides to travel, or danger increases when the approved event can show a lie exposed, alliance broken, authority challenged, protection chosen, leverage seized, intimacy weaponized, or an irreversible action beginning.",
   "Keep the drama emotionally legible. State what the turn costs the protagonist or central relationship; spectacle without personal consequence is not escalation.",
   "Preserve Episode 1 behavior and the writer skeleton. Use only story-bearing supporting characters. Make relationship changes visible through action rather than labels.",
   "Move naturally across time, location, social arena, and narrative mode as implied by the approved events. Use flashback, cutaway, intercut, montage, or time jump when it improves context, suspense, compression, or emotional impact.",
   "The final unit must show the exact monetization event happening on screen; it cannot stop at travel, intention, preparation, or approach.",
+  "A Portrait ending must land as new information, an irreversible action, immediate danger, or a forced choice caused by the episode. Do not end on an audience-known fact, generic threat, or completion beat.",
   "Return the requested structured object only.",
 ].join("\n");
 

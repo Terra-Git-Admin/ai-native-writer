@@ -38,6 +38,7 @@ export function normalizePurposeMap(
       purposeLine?: string;
       completeEvent?: string;
       meaningfulChange?: string;
+      endingTurn?: string;
     }>;
   },
   orientation: PlotLabSessionState["orientation"],
@@ -78,10 +79,10 @@ export function normalizePurposeMap(
       purposeLine: lines[index],
       incomingPressure: index === 0
         ? context?.unresolvedPressure?.trim() || "The unresolved opening pressure is still in motion."
-        : lines[index - 1],
+        : units[index - 1]?.endingTurn?.trim() || lines[index - 1],
       decisiveMove: unit.completeEvent?.trim() || lines[index],
       stateDelta: unit.meaningfulChange?.trim() || lines[index],
-      outgoingHook: units[index + 1]?.completeEvent?.trim() || lines[index + 1] || destination,
+      outgoingHook: unit.endingTurn?.trim() || units[index + 1]?.completeEvent?.trim() || lines[index + 1] || destination,
       dominantFunction: index === units.length - 1 ? "monetization_turn" : "story_progression",
       changedDimensions: [],
       scenePhase: "",
