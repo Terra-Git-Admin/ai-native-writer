@@ -6,6 +6,7 @@ import type { PlotLabConnectedBatch, PlotLabEndpointCandidate, PlotLabGeneration
 import { DrizzlePlotLabRepository } from "@/lib/plot-lab-v2/repository";
 import { connectCreativeRoute, exploreEndpoints, exploreRoutes, generateCreativeRoute, generatePurposeMap, generateSourceTruth, generateSpecialistBrief, repairCreativeRoute, runHolisticQA, selectRouteAndSpecialists, writePlotsFromPurposeMap, type CreativeRoute, type PlotLabModelChoice } from "@/lib/plot-lab-v2/real-ai";
 import { fallbackBatchFromPurposeMap, inferPurposeDestination } from "@/lib/plot-lab-v2/purpose-map";
+import { capturePurposeBatchLineage } from "@/lib/plot-lab-v2/purpose-lineage";
 
 interface PlotLabGenerationInput {
   mode?: "purpose_planning" | "plot_writing" | "legacy";
@@ -257,6 +258,16 @@ async function runPlotLabGenerationJob(jobId: string): Promise<void> {
       await repository.saveGenerationCheckpoint({ jobId, checkpoint: { purposeMap: input.purposeMap, batch } });
       await begin("connecting");
       await repository.completeGeneration({ jobId, batch });
+      await capturePurposeBatchLineage({
+        documentId: job.documentId,
+        createdBy: job.createdBy,
+        sessionId: input.session.sessionId,
+        jobId,
+        batch,
+        modelId: input.model.modelId,
+        mutationKind: input.mutationKind,
+        promptVersions: input.session.promptVersions,
+      });
       logEvent("plot_lab_v2.generation.completed", { jobId, units: batch.units.length, version: batch.version, path: "approved_purpose_map" });
       return;
     }
@@ -407,6 +418,16 @@ async function runPlotLabGenerationJob(jobId: string): Promise<void> {
     artifacts.finalBatch = batch;
     await checkpoint();
     await repository.completeGeneration({ jobId, batch });
+    await capturePurposeBatchLineage({
+      documentId: job.documentId,
+      createdBy: job.createdBy,
+      sessionId: input.session.sessionId,
+      jobId,
+      batch,
+      modelId: input.model.modelId,
+      mutationKind: input.mutationKind,
+      promptVersions: input.session.promptVersions,
+    });
     logEvent("plot_lab_v2.generation.completed", { jobId, units: batch.units.length, version: batch.version, repairAttempted: artifacts.repairAttempted === true, repairSucceeded: artifacts.repairSucceeded });
   } catch (error) {
     const publicError = publicGenerationError(error);

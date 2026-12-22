@@ -1,4 +1,4 @@
-import { and, desc, eq, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, notInArray, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db";
 import {
@@ -6,6 +6,7 @@ import {
   contentLineages,
   contentTextSnapshots,
   generationRuns,
+  plotLabOutputs,
   storySpineRevisions,
   storySpines,
 } from "@/lib/db/schema";
@@ -480,6 +481,7 @@ export async function captureMicrodramaPlotSpines(input: {
   const flush = async () => {
     if (!currentHeading) return;
     const textRaw = stripStructuralTags(currentLines.join("\n"));
+    const bodyTextRaw = stripStructuralTags(currentLines.slice(1).join("\n"));
     if (!textRaw) return;
     const sectionUid = readAttr(currentHeading, "anwSectionUid");
     const positionIndex = sectionsSeen++;
@@ -514,6 +516,44 @@ export async function captureMicrodramaPlotSpines(input: {
       changed = true;
     }
     if (input.captureFinalSnapshots) {
+      const savedTextHash = contentHash(normalizeComparableText(bodyTextRaw || textRaw));
+      const acceptedParentBase = () => db
+        .select({
+          id: contentTextSnapshots.id,
+          lineageId: contentTextSnapshots.lineageId,
+          labRunId: contentTextSnapshots.labRunId,
+          metadataJson: contentTextSnapshots.metadataJson,
+          snapshotKind: contentTextSnapshots.snapshotKind,
+        })
+        .from(contentTextSnapshots)
+        .innerJoin(plotLabOutputs, eq(plotLabOutputs.jobId, contentTextSnapshots.sourceId));
+      const exactAcceptedParent = currentNumber == null
+        ? []
+        : await acceptedParentBase()
+            .where(and(
+              eq(contentTextSnapshots.documentId, input.documentId),
+              eq(contentTextSnapshots.artifactType, "plot_lab_plot"),
+              eq(contentTextSnapshots.episodeNumber, currentNumber),
+              eq(contentTextSnapshots.textHash, savedTextHash),
+              eq(contentTextSnapshots.snapshotStatus, "active"),
+              isNotNull(plotLabOutputs.acceptedAt)
+            ))
+            .orderBy(desc(plotLabOutputs.acceptedAt), desc(contentTextSnapshots.createdAt), sql`content_text_snapshots.rowid desc`)
+            .limit(1);
+      const acceptedParent = exactAcceptedParent[0]
+        ? exactAcceptedParent
+        : currentNumber == null
+          ? []
+          : await acceptedParentBase()
+              .where(and(
+                eq(contentTextSnapshots.documentId, input.documentId),
+                eq(contentTextSnapshots.artifactType, "plot_lab_plot"),
+                eq(contentTextSnapshots.episodeNumber, currentNumber),
+                eq(contentTextSnapshots.snapshotStatus, "active"),
+                isNotNull(plotLabOutputs.acceptedAt)
+              ))
+              .orderBy(desc(plotLabOutputs.acceptedAt), desc(contentTextSnapshots.createdAt), sql`content_text_snapshots.rowid desc`)
+              .limit(1);
       const existingLineages = currentNumber == null
         ? []
         : await db
@@ -528,19 +568,25 @@ export async function captureMicrodramaPlotSpines(input: {
               )
             )
             .orderBy(desc(contentLineages.updatedAt), sql`rowid desc`);
-      const lineageId = existingLineages[0]?.id ?? null;
-      const parent = lineageId
+      const lineageId = acceptedParent[0]?.lineageId ?? existingLineages[0]?.id ?? null;
+      const latestLineageParent = lineageId
         ? await db
             .select({
               id: contentTextSnapshots.id,
               labRunId: contentTextSnapshots.labRunId,
               metadataJson: contentTextSnapshots.metadataJson,
+              snapshotKind: contentTextSnapshots.snapshotKind,
             })
             .from(contentTextSnapshots)
             .where(eq(contentTextSnapshots.lineageId, lineageId))
             .orderBy(desc(contentTextSnapshots.createdAt), sql`rowid desc`)
             .limit(1)
         : [];
+      const parent = latestLineageParent[0]?.snapshotKind === "final_saved"
+        ? latestLineageParent
+        : acceptedParent[0]
+          ? acceptedParent
+          : latestLineageParent;
       const parentMetadata = recordFromJson(parent[0]?.metadataJson);
       const plotLabSessionId = plotLabSessionIdFrom(parent[0]?.labRunId, parentMetadata);
       await captureTextSnapshot({
@@ -562,7 +608,13 @@ export async function captureMicrodramaPlotSpines(input: {
         labRunId: parent[0]?.labRunId ?? null,
         parentSnapshotId: parent[0]?.id ?? null,
         matchConfidence: lineageId ? "high" : "medium",
-        matchReason: lineageId ? "microdrama_plot_episode_identity" : "microdrama_plot_spine_identity",
+        matchReason: exactAcceptedParent[0]
+          ? "microdrama_plot_exact_accepted_output"
+          : acceptedParent[0]
+            ? "microdrama_plot_latest_accepted_output"
+            : lineageId
+              ? "microdrama_plot_episode_identity"
+              : "microdrama_plot_spine_identity",
         metadata: {
           source: "microdrama_plots_save",
           finalAcceptance: true,

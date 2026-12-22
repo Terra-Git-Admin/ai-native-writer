@@ -19,7 +19,7 @@ function seedDatabase(databasePath: string): void {
     migrate(drizzle(sqlite), { migrationsFolder: join(projectRoot, "drizzle") });
     const now = Date.now();
     sqlite.prepare("insert into users (id, email, role, active, plot_lab_access, created_at) values (?, ?, 'admin', 1, 1, ?)").run("lineage-user", "lineage@example.com", now);
-    for (const suffix of ["success", "capture-failure"]) {
+    for (const suffix of ["success", "purpose", "capture-failure"]) {
       const documentId = `lineage-doc-${suffix}`;
       sqlite.prepare("insert into documents (id, title, orientation, owner_id, created_at, updated_at, canonical_tabs_version) values (?, ?, 'portrait', ?, ?, ?, 0)").run(documentId, `Lineage ${suffix}`, "lineage-user", now, now);
       const insertTab = sqlite.prepare("insert into tabs (id, document_id, title, type, content, position, is_protected, created_at, updated_at) values (?, ?, ?, ?, ?, ?, 1, ?, ?)");
@@ -34,14 +34,15 @@ function seedDatabase(databasePath: string): void {
 }
 
 async function runChild(): Promise<void> {
-  const { and, eq, sql } = await import("drizzle-orm");
+  const { and, desc, eq, sql } = await import("drizzle-orm");
   const { db } = await import("../src/lib/db/index");
-  const { contentExportEvents, contentTextSnapshots, generationRuns, plotLabActions, plotLabSessions, storySpineRevisions, tabs } = await import("../src/lib/db/schema");
-  const { capturePredefinedTiptapSnapshots, captureTextSnapshot, createOrReuseGenerationRun } = await import("../src/lib/lineage/content-lineage");
+  const { aiJobs, contentExportEvents, contentTextSnapshots, generationRuns, plotLabActions, plotLabOutputs, plotLabSessions, storySpineRevisions, tabs } = await import("../src/lib/db/schema");
+  const { captureMicrodramaPlotSpines, capturePredefinedTiptapSnapshots, captureTextSnapshot, createOrReuseGenerationRun } = await import("../src/lib/lineage/content-lineage");
   const { buildExport } = await import("../src/lib/export/writer-export");
   const { DrizzlePlotLabRepository } = await import("../src/lib/plot-lab-v2/repository");
   const { createEmptySeasonPlanDraft, syncSeasonEpisodeWorkflow } = await import("../src/lib/plot-lab-v2/season-plan-contracts");
   const { executeSeasonPlanAction } = await import("../src/lib/plot-lab-v2/season-plan-service");
+  const { capturePurposeBatchLineage } = await import("../src/lib/plot-lab-v2/purpose-lineage");
 
   const makeDraft = (now: string) => {
     const episode = {
@@ -74,6 +75,35 @@ async function runChild(): Promise<void> {
     draft.episodeReviews["2"] = { status: "kept", artifactVersion: 1, updatedAt: now };
     return draft;
   };
+
+  const purposeBatch = (version: number, visiblePlot: string) => ({
+    format: "portrait" as const,
+    version,
+    units: [{
+      purposeUnitId: "purpose-2",
+      number: 2,
+      title: "Episode 2: The Choice",
+      cause: "The prior reveal forces a choice.",
+      soulConnection: "Mira must choose truth over safety.",
+      episodeFunction: "Force an irreversible commitment.",
+      timePhase: "Immediate continuation.",
+      locationFunction: "The evidence room makes concealment impossible.",
+      characterChoice: "Tell the truth.",
+      consequence: "Her protector is exposed.",
+      nextPressure: "The exposed protector must respond.",
+      emotionalChange: "Mira accepts the cost of acting alone.",
+      endingTurn: "The protector calls her directly.",
+      cliffhangerType: "danger",
+      relationshipChange: "Protection becomes open conflict.",
+      antagonistPressure: "The protector can retaliate.",
+      fidelityProof: "Continues the reveal from Episode 1.",
+      skeletonElementsUsed: ["truth choice"],
+      revelationPurpose: "Expose the protector.",
+      visiblePlot,
+    }],
+    seedCoverage: [{ element: "truth choice", unitNumbers: [2] }],
+    warnings: [],
+  });
 
   const prepareSession = async (documentId: string, sessionId: string) => {
     const now = new Date().toISOString();
@@ -293,6 +323,99 @@ async function runChild(): Promise<void> {
   assert.equal(exactIncomplete[0].generationRunId, exactIncompleteRun.generationRunId, "an explicit incomplete run must never be replaced by a similarity match");
   assert.equal(exactIncomplete[0].spineId, exactIncompleteRun.spineId);
   assert.equal(exactIncomplete[0].spineRevisionId, null);
+
+  const purposeDocument = "lineage-doc-purpose";
+  const purposeSession = "lineage-session-purpose";
+  await prepareSession(purposeDocument, purposeSession);
+  const initialPlot = "Mira opens the evidence and chooses to expose the protector.";
+  const acceptedPlot = "Mira opens the evidence, names the protector, and receives a threatening call.";
+  const unacceptedPlot = "Mira destroys the evidence and disappears before anyone can stop her.";
+  const lineageJobs = [
+    { id: "purpose-lineage-job-1", version: 1, plot: initialPlot, status: "superseded", acceptedAt: new Date(Date.now() - 2_000) },
+    { id: "purpose-lineage-job-2", version: 2, plot: acceptedPlot, status: "current", acceptedAt: new Date(Date.now() - 1_000) },
+    { id: "purpose-lineage-job-3", version: 3, plot: unacceptedPlot, status: "candidate", acceptedAt: null },
+  ] as const;
+  for (const item of lineageJobs) {
+    await db.insert(aiJobs).values({
+      id: item.id,
+      documentId: purposeDocument,
+      promptKind: "plot_lab_v2",
+      status: "completed",
+      modelId: "fixture-model",
+      thinking: false,
+      createdBy: "lineage-user",
+      plotLabSessionId: purposeSession,
+      inputSnapshotJson: "{}",
+      completedAt: new Date(),
+    });
+    await capturePurposeBatchLineage({
+      documentId: purposeDocument,
+      createdBy: "lineage-user",
+      sessionId: purposeSession,
+      jobId: item.id,
+      batch: purposeBatch(item.version, item.plot),
+      modelId: "fixture-model",
+      mutationKind: item.version === 1 ? "initial_generation" : "confirmed_route_change",
+      promptVersions: { purposeWriter: "1.4" },
+    });
+    await db.insert(plotLabOutputs).values({
+      id: `${item.id}:output:${item.version}`,
+      sessionId: purposeSession,
+      version: item.version,
+      parentVersion: item.version === 1 ? null : item.version - 1,
+      jobId: item.id,
+      status: item.status,
+      mutationKind: item.version === 1 ? "initial_generation" : "confirmed_route_change",
+      batchJson: JSON.stringify(purposeBatch(item.version, item.plot)),
+      acceptedAt: item.acceptedAt,
+      acceptedBy: item.acceptedAt ? "lineage-user" : null,
+    });
+  }
+  const plotDoc = (body: string) => JSON.stringify({
+    type: "doc",
+    content: [
+      { type: "heading", attrs: { level: 3, anwSectionUid: "workbook-episode-2" }, content: [{ type: "text", text: "Episode 2: The Choice" }] },
+      { type: "paragraph", content: [{ type: "text", text: body }] },
+    ],
+  });
+  await captureMicrodramaPlotSpines({
+    documentId: purposeDocument,
+    tabId: `${purposeDocument}-plots`,
+    contentJson: plotDoc(acceptedPlot),
+    createdBy: "lineage-user",
+    captureFinalSnapshots: true,
+    sourceId: "purpose-workbook-save-1",
+  });
+  const purposeSnapshots = await db.select().from(contentTextSnapshots).where(and(
+    eq(contentTextSnapshots.documentId, purposeDocument),
+    eq(contentTextSnapshots.episodeNumber, 2),
+    eq(contentTextSnapshots.artifactType, "plot_lab_plot"),
+  )).orderBy(desc(contentTextSnapshots.createdAt), sql`rowid desc`);
+  const purposeFirst = purposeSnapshots.find((snapshot) => snapshot.sourceId === "purpose-lineage-job-1");
+  const purposeAccepted = purposeSnapshots.find((snapshot) => snapshot.sourceId === "purpose-lineage-job-2");
+  const purposeUnaccepted = purposeSnapshots.find((snapshot) => snapshot.sourceId === "purpose-lineage-job-3");
+  const purposeFinal = purposeSnapshots.find((snapshot) => snapshot.sourceId?.startsWith("purpose-workbook-save-1:"));
+  assert.equal(purposeFirst?.snapshotKind, "first_generation");
+  assert.equal(purposeAccepted?.snapshotKind, "interim_generation");
+  assert.equal(purposeUnaccepted?.snapshotKind, "interim_generation");
+  assert.equal(purposeFinal?.parentSnapshotId, purposeAccepted?.id, "workbook save must attach to the accepted Plot output, not the newest unaccepted candidate");
+  assert.equal(purposeFinal?.matchReason, "microdrama_plot_exact_accepted_output");
+
+  await captureMicrodramaPlotSpines({
+    documentId: purposeDocument,
+    tabId: `${purposeDocument}-plots`,
+    contentJson: plotDoc(`${acceptedPlot} Mira refuses to answer.`),
+    createdBy: "lineage-user",
+    captureFinalSnapshots: true,
+    sourceId: "purpose-workbook-save-2",
+  });
+  const editedCandidates = await db.select().from(contentTextSnapshots).where(and(
+    eq(contentTextSnapshots.documentId, purposeDocument),
+    eq(contentTextSnapshots.snapshotKind, "final_saved"),
+  ));
+  const editedFinal = editedCandidates.find((snapshot) => snapshot.sourceId?.startsWith("purpose-workbook-save-2:"));
+  assert.equal(editedFinal?.parentSnapshotId, purposeFinal?.id, "later writer saves must continue the final-saved chain");
+  assert.equal(editedFinal?.matchReason, "microdrama_plot_latest_accepted_output");
 
   const failureDocument = "lineage-doc-capture-failure";
   const failureSession = "lineage-session-capture-failure";

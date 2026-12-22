@@ -132,6 +132,7 @@ assert.match(runnerSource, /"source_truth"[\s\S]*?"endpoint_exploration"[\s\S]*?
 assert.match(runnerSource, /artifacts\.repairAttempted = true[\s\S]*?catch \(repairError\)[\s\S]*?creativeRoute = artifacts\.preRepairRoute/, "A failed semantic repair must fall back to the readable pre-repair route.");
 assert.match(runnerSource, /catch \(qaError\)[\s\S]*?verdict: "strong"[\s\S]*?readable authored route was preserved/, "Unavailable holistic QA must never block a readable authored route.");
 assert.match(runnerSource, /catch \(specialistError\)[\s\S]*?specialist_degraded/, "Optional specialist failure must degrade gracefully.");
+assert.match(runnerSource, /completeGeneration\(\{ jobId, batch \}\)[\s\S]*?capturePurposeBatchLineage/, "Every completed Purpose Plot batch must capture generation lineage before returning.");
 assert.match(promptSource, /exactly two distinct[\s\S]*?exactly two compact hidden route candidates/i, "Endpoint and route exploration must each create two candidates.");
 assert.match(promptSource, /Trigger specialists only when their expertise can materially improve/i, "Levi must conditionally trigger specialists.");
 assert.match(promptSource, /two or three natural, vivid sentences/i, "The connector must produce compact natural writer-facing plots.");
