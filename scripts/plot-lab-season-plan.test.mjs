@@ -574,9 +574,10 @@ assert.match(prompts, /current central route, not the creative boundary for Stor
 assert.match(prompts, /Do not derive them from the spine, limit them to events already visible there, or use Episode 1 as an idea gate/i);
 assert.match(prompts, /empty arrays are valid when integration should be decided later/i);
 assert.match(prompts, /TARGET-EPISODE BACKPLANNING/);
-assert.match(prompts, /Every episode ends on an earned cliffhanger/);
+assert.match(prompts, /For Portrait routes, every episode ends on an earned cliffhanger/);
+assert.match(prompts, /For Landscape routes, only the final milestone owns the chapter-ending turn/);
 assert.match(prompts, /first playable movement must visibly answer, evade, continue, or consequentially refuse/);
-assert.match(prompts, /strongest conversion cliffhanger/);
+assert.match(prompts, /strongest conversion turn/);
 assert.match(prompts, /In a Pre Monet route, choose an earned monetization episode/i);
 assert.match(prompts, /In a Post Monet route, monetization is immutable history and must not be replanned/i);
 assert.match(prompts, /pulls? (?:the )?characters closer|pull_closer/i);

@@ -1056,7 +1056,7 @@ export default function SeasonPlanWorkspace({
           <h3 className="mt-4 text-xl font-semibold">Choose the Plot Lab route</h3>
           <p className="mt-2 text-base leading-7 text-muted-foreground">
             {isLandscape
-              ? `Chapter 1 runs from Episode 1 through the monetization episode. Later chapters continue from the episodes after it. Existing episodes: ${lockedCanonLabel}.`
+              ? `Chapter 1 runs from Episode 1 through its chapter-ending milestone. Later chapters continue from the episodes after it. Existing episodes: ${lockedCanonLabel}.`
               : `Episodes in Microdrama Plots: ${lockedCanonLabel}. Choose what you want to plan.`}
           </p>
           <fieldset className="mt-6 grid gap-3 sm:grid-cols-2">
@@ -1079,9 +1079,9 @@ export default function SeasonPlanWorkspace({
                     <span className="block font-semibold">{isLandscape ? (candidate === "pre_monet" ? "Chapter 1 · Pre Monet" : "Build next chapter · Post Monet") : (candidate === "pre_monet" ? "Pre Monet" : "Post Monet")}</span>
                     <span className="mt-1 block text-sm leading-5 text-muted-foreground">{isLandscape
                       ? candidate === "pre_monet"
-                        ? "Plan Chapter 1 from Episode 1 through the monetization episode."
+                        ? "Plan Chapter 1 from Episode 1 through its ending milestone."
                         : unavailable
-                          ? "Finalize Chapter 1 with its monetization episode before building the next chapter."
+                          ? "Finalize Chapter 1 with its ending milestone before building the next chapter."
                           : "Build one 5–6 episode chapter after the latest published canon."
                       : candidate === "pre_monet"
                         ? "Build the opening through the monetization episode."
@@ -1096,7 +1096,9 @@ export default function SeasonPlanWorkspace({
           </fieldset>
           {flowType === "pre_monet" ? (
             <p className="mt-4 text-sm leading-6 text-muted-foreground">
-              Levi will choose the strongest earned monetization episode and label it in Microdrama Plots. You do not need to enter a number.
+              {isLandscape
+                ? "Levi will choose the strongest earned Chapter 1 ending milestone and label it in Microdrama Plots. Earlier milestones build toward it without needing their own cliffhangers."
+                : "Levi will choose the strongest earned monetization episode and label it in Microdrama Plots. You do not need to enter a number."}
             </p>
           ) : flowType === "post_monet" && !isLandscape ? (
             <button type="button" onClick={() => setPostRouteSetupOpen(true)} className={`${buttonBase} mt-4 w-full border border-border bg-background`}>
@@ -1143,7 +1145,11 @@ export default function SeasonPlanWorkspace({
             Writer instruction
           </label>
           <p className="mt-1 text-sm text-muted-foreground">
-             {flowType === "post_monet" ? `What should happen in the next chapter? Focus only on ${routeChoiceValid ? selectedRouteMissingLabel : "the next chapter"}.` : "What should Plot Lab establish and protect on the way to monetization?"}
+             {flowType === "post_monet"
+               ? `What should happen in the next chapter? Focus only on ${routeChoiceValid ? selectedRouteMissingLabel : "the next chapter"}.`
+               : isLandscape
+                 ? "What should Plot Lab establish and protect on the way to the Chapter 1 ending turn?"
+                 : "What should Plot Lab establish and protect on the way to monetization?"}
           </p>
           <div className="mt-2 grid grid-cols-[1fr_auto] items-end gap-2">
             <textarea
@@ -1251,7 +1257,7 @@ export default function SeasonPlanWorkspace({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 id="post-monet-range-title" className="text-lg font-semibold">{isLandscape ? "Set where Chapter 1 ends" : "Choose the monetization episode"}</h3>
-                  <p className="mt-1 text-sm leading-6 text-muted-foreground">{isLandscape ? "Chapter 1 ends at the monetization episode. The next chapter begins with the first missing episode after it." : "Post Monet starts after this episode. Existing episodes will stay unchanged unless you choose to restart Post Monet."}</p>
+                  <p className="mt-1 text-sm leading-6 text-muted-foreground">{isLandscape ? "Chapter 1 ends at its selected ending milestone. The next chapter begins with the first missing episode after it." : "Post Monet starts after this episode. Existing episodes will stay unchanged unless you choose to restart Post Monet."}</p>
                 </div>
                 <button type="button" autoFocus={Boolean(savedMonetizationEpisode)} onClick={() => setPostRouteSetupOpen(false)} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Close Post Monet range">
                   <X className="h-4 w-4" aria-hidden="true" />
@@ -1270,7 +1276,7 @@ export default function SeasonPlanWorkspace({
                       <option value="">Choose an episode</option>
                       {postMonetCanonicalChoices.map((episode) => <option key={episode} value={episode}>Episode {episode}</option>)}
                     </select>
-                    <span className="mt-2 block text-xs font-normal text-muted-foreground">{isLandscape ? "Choose the monetization episode that closes Chapter 1." : "Plot Lab asks only because these episodes do not have a saved monetization label."}</span>
+                    <span className="mt-2 block text-xs font-normal text-muted-foreground">{isLandscape ? "Choose the episode milestone that closes Chapter 1." : "Plot Lab asks only because these episodes do not have a saved monetization label."}</span>
                   </label>
                 )}
               </div>

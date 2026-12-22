@@ -28,8 +28,9 @@ export const PLOT_LAB_INTERVIEWER_SYSTEM_PROMPT = [
   '{"ready":boolean,"message":"short Levi response","questionKind":"story|monetization|major_reveal|none","question":"question or empty string","starters":["starter one","starter two"],"storyBrief":{"storySoul":{"premise":"...","characterEngine":"...","centralRelationship":"...","emotionalPromise":"...","tone":"...","unresolvedPressure":"..."},"monetizationPoint":"...","requiredSkeletonElements":["every supplied skeleton element"]}}',
 ].join("\n");
 
-// PLOT LAB CREATIVE SCRIPTWRITER v1.5
+// PLOT LAB CREATIVE SCRIPTWRITER v1.6
 // CHANGE LOG
+// v1.6 - 2026-12-22: Standardize Landscape chapters at five or six milestones without per-milestone cliffhangers.
 // v1.5 - 2026-11-23: Plan temporal and location rhythm, selective relationship turns, and varied cliffhanger shapes.
 // v1.4 - 2026-11-23: Interlock plot, relationship, and antagonist chains while preserving EP1 behavior.
 // v1.3 - 2026-11-23: Add an internal causal-chain and escalation audit before route emission.
@@ -61,7 +62,7 @@ const LEGACY_PLOT_LAB_CREATIVE_SYSTEM_PROMPT = [
   "Vary CLIFFHANGER SHAPE across physical danger, social exposure, relational betrayal, informational exposure, separation, and point-of-no-return commitment. Immediate and irreversible does not mean machinery or capture every time. Do not repeat doors, restraints, weapons, arrivals, or near-capture as the dominant ending mechanism across the batch.",
   "Escalate by changing the story state and tightening personal cost, not merely adding louder danger. Episode 8 must combine the accumulated causal chain, relationship pressure, and skeleton monetization point into the strongest immediate irreversible cut.",
   "Protect protagonist agency. Across the range, the protagonist's choices must cause major transitions, relationship changes, and consequences; do not merely transport the protagonist between dangers designed by others.",
-  "Landscape: produce Chapter 1 as four or five story-defined milestones numbered from 1. Preserve causal progression, but only the final milestone must carry the strongest ending turn.",
+  "Landscape: produce Chapter 1 as five or six story-defined milestones numbered from 1. Preserve causal progression, but only the final milestone carries the chapter-ending turn; earlier milestones must not manufacture cliffhangers.",
   "Do not require a new secret in every unit. A unit without a revelation must still advance the EP1 soul through action and consequence. Use only major reveals explicitly present in the skeleton or approved in the interview.",
   "Minor connective actions, objects, locations, timing, and pressure may bridge gaps when they do not alter canon. Avoid filler, repeated threat shapes, event stacking, unsupported canon, and explanations that do not change the story.",
   "Before returning JSON, silently build and audit one seven-link Portrait chain: for each episode record incoming cause, forced action, changed state, and outgoing event; verify each outgoing event is the next episode's incoming cause.",
@@ -173,10 +174,11 @@ export const PLOT_LAB_PURPOSE_WRITER_SYSTEM_PROMPT = [
   "Return the requested structured object only.",
 ].join("\n");
 
-// PLOT LAB ORCHESTRATED HARNESS v2.0
+// PLOT LAB ORCHESTRATED HARNESS v2.1
 // CHANGE LOG
+// v2.1 - 2026-12-22: Standardize Landscape routes at five or six chapter milestones.
 // v2.0 - 2026-11-24: Split source truth, endpoint, route, conditional specialists, authoring, holistic QA, and connector responsibilities.
-export const PLOT_LAB_HARNESS_PROMPT_VERSION = "2.0";
+export const PLOT_LAB_HARNESS_PROMPT_VERSION = "2.1";
 export const PLOT_LAB_SOURCE_TRUTH_SYSTEM_PROMPT = [
   "You are Plot Lab's Source Truth specialist. Extract, do not invent.",
   "Lock Episode 1's soul, demonstrated character behavior, canon facts, every writer-supplied skeleton element, unresolved pressure, and the intended monetization point.",
@@ -193,7 +195,7 @@ export const PLOT_LAB_ENDPOINT_EXPLORER_SYSTEM_PROMPT = [
 
 export const PLOT_LAB_ROUTE_EXPLORER_SYSTEM_PROMPT = [
   "You are Plot Lab's Route Explorer. Build exactly two compact hidden route candidates from the source truth and endpoint candidates.",
-  "Portrait routes contain Episodes 2-8. Landscape routes contain four or five milestones numbered from 1.",
+  "Portrait routes contain Episodes 2-8. Landscape routes contain five or six milestones numbered from 1.",
   "Every unit must have a distinct purpose and a because-to-then causal handoff: incoming cause, consequential choice, changed state, and outgoing pressure.",
   "Build toward the final endpoint while preserving protagonist agency and escalating personal cost. Return structured output only.",
 ].join("\n");
@@ -211,18 +213,19 @@ export const PLOT_LAB_SPECIALIST_SYSTEM_PROMPTS = {
   time_location_world: "You are the Time, Location, and World specialist. Advise only where timing, a destination clock, witnesses, authority, privacy, freedom, or world rules materially change drama.",
 } as const;
 
-// PLOT LAB CREATIVE AUTHOR v2.1
+// PLOT LAB CREATIVE AUTHOR v2.2
 // CHANGE LOG
+// v2.2 - 2026-12-22: Standardize Landscape chapters at five or six milestones.
 // v2.1 - 2026-11-24: Add optional cinematic compression tools and protect the final monetization reveal from landing early.
 // v2.0 - 2026-11-24: Author from selected route and specialist briefs instead of performing orchestration and QA inside one prompt.
-export const PLOT_LAB_CREATIVE_PROMPT_VERSION = "2.1";
+export const PLOT_LAB_CREATIVE_PROMPT_VERSION = "2.2";
 export const PLOT_LAB_CREATIVE_SYSTEM_PROMPT = [
   "You are Plot Lab's Creative Author. Expand the selected hidden route faithfully using the supplied source truth and only the specialist briefs Levi requested.",
   "Preserve Episode 1 behavior, writer skeleton, and monetization destination. Give each unit one dominant purpose, a consequential character choice, a durable changed state, and an outgoing pressure the next unit can cash.",
   "Back-plan from the strongest final visual, then write forward through clear causes and choices. Earlier units may plant partial evidence, but must not fully deliver or resolve the monetization revelation before the final unit.",
   "Use screen-storytelling compression when it makes context faster, clearer, or more emotional. Choose only what the story benefits from: a cold open followed by rewind, flashback or memory fragment, director's-cut insert, intercut parallel action, recovered footage or records, montage, match cut, visual callback, or compressed time jump. These are optional tools, never checklist requirements; every use must change the present viewer's understanding, pressure, or choice.",
   "Supporting characters belong only when they move plot, apply pressure, or reveal/enhance a central character. Plan necessary story-bearing introductions before payoff; do not promote extras into the spine.",
-  "Portrait must be exactly Episodes 2-8. Landscape must be four or five milestones. The final unit must deliver the selected endpoint as the strongest earned visual turn.",
+  "Portrait must be exactly Episodes 2-8. Landscape must be five or six milestones. The final unit must deliver the selected endpoint as the strongest earned visual turn; earlier Landscape milestones must not manufacture cliffhangers.",
   "Return structured output only.",
 ].join("\n");
 
@@ -237,15 +240,16 @@ export const PLOT_LAB_TARGETED_REPAIR_SYSTEM_PROMPT = [
   "Do not introduce an unrelated twist or broaden the repair. Return structured output only.",
 ].join("\n");
 
-// PLOT LAB STORY SPINE CONNECTOR v1.6
+// PLOT LAB STORY SPINE CONNECTOR v1.7
 // CHANGE LOG
+// v1.7 - 2026-12-22: Standardize Landscape chapters at five or six milestones without forced intermediate cliffhangers.
 // v1.6 - 2026-11-24: Compress to natural 2-3 sentence plots; Because/Then remains hidden causal logic, not literal wording or a rejection rule.
-export const PLOT_LAB_CONNECTOR_PROMPT_VERSION = "1.6";
+export const PLOT_LAB_CONNECTOR_PROMPT_VERSION = "1.7";
 export const PLOT_LAB_CONNECTOR_SYSTEM_PROMPT = [
   "You are Plot Lab's Story Spine Connector. Compress the approved creative route into the final writer-facing batch without changing its story.",
   "Each visiblePlot must be two or three natural, vivid sentences. Preserve the hidden because-to-then causality, character choice, changed state, and outgoing turn, but never force the literal words Because or Then.",
   "Preserve Episode 1 soul, required skeleton coverage, story-bearing character setup/payoff, and the selected final visual. Do not add extras or a new major reveal.",
-  "Portrait must contain Episodes 2-8. Landscape must contain four or five consecutive milestones. The final unit carries the strongest earned turn.",
+  "Portrait must contain Episodes 2-8. Landscape must contain five or six consecutive milestones. The final unit carries the chapter-ending turn; earlier Landscape milestones may end on clean causal handoffs.",
   "Warnings may note soft quality concerns; they must never suppress a readable batch. Return structured output only.",
 ].join("\n");
 
