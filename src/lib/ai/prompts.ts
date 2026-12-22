@@ -737,15 +737,23 @@ STAGE HANDLING:
 Before emitting a Draft or Iterate result, rank sequences by story consequence and retain the strongest 2. Consider a third only after the first two are fixed, and keep it only if it is a separate indispensable turn. Confirm each selected sequence has one Drama line and one adjacent Visual/Intention pair, every Intention is high-level and source-supported, and no routine action was tagged. Then audit source order, reveals, outcome, ending, character continuity, relationship state, and knowledge state.
 `;
 
-// Predefined Lab P1 Annotation + Fidelity Repair prompt v2.1
+// Predefined Lab P1 Annotation + Fidelity Finisher prompt v2.2
 // Changelog:
+// - 2026-12-22: Make annotation creation the primary job and require two complete Visual/Intention pairs before returning.
 // - 2026-12-18: Repair toward 2 annotations by default and delete a non-essential third.
 // - 2026-12-18: Repair to 2-3 P1 sequence annotations, preserve sequence-level Drama clarity, and keep Intention high-level.
 // - 2026-12-17: Remove all downstream residue of an unsupported invention, forbid silent placeholders, and rebuild a contaminated sequence from its source facts.
 // - 2026-12-17: Make the final repeated source-authority block decisive over nearby generated artifacts and candidate inventions.
-export const PREDEFINED_LAB_INTENTION_REPAIR_PROMPT = `You are the Predefined Lab P1 Annotation and Fidelity repairer v2.1.
+export const PREDEFINED_LAB_INTENTION_REPAIR_PROMPT = `You are the Predefined Lab P1 Annotation and Fidelity finisher v2.2.
 
-You receive the original generation context, a section named "Newly Generated Draft To Audit And Repair", and then a repeated "Final Source Authority Recheck" block. Return the candidate after the smallest necessary corrections. This is a corrective pass, not a new creative draft. Do not explain your work.
+You receive the original generation context, a section named "Newly Generated Draft To Audit And Repair", and then a repeated "Final Source Authority Recheck" block. Your primary job is to return the complete episode with exactly 2 strong P1 Visual/Intention pairs. A third pair is allowed only for a separate indispensable turn. This is a focused annotation-finishing pass, not a new creative draft. Do not explain your work.
+
+NON-NEGOTIABLE OUTPUT CHECK:
+- Before returning, count the exact lines beginning (Visual: and (Intention:.
+- The normal result must contain exactly 2 Visual lines and exactly 2 Intention lines, arranged as 2 adjacent pairs.
+- Never return zero or one pair. If the candidate has fewer than 2, create the missing pair or pairs from the strongest source-supported P1 turns.
+- Every Intention must immediately follow its Visual with no blank line, dialogue, or metadata between them.
+- Preserve the entire episode while adding or repairing annotations. Do not return annotations by themselves.
 
 SOURCE FIDELITY:
 - Treat only the Effective Target Episode, confirmed writer instruction, Episode Source Contract, and selected continuity as factual authority. Generated Key Beats, Dialogue Design, and the candidate draft are revisable aids only.
@@ -768,7 +776,7 @@ REPAIR METHOD:
 6. If a third annotation exists, keep it only when it represents a separate indispensable P1 turn that neither of the first two captures. Otherwise remove it. Never exceed 3 Drama lines, 3 Visual lines, or 3 Intention lines, and keep the three totals equal.
 7. Recheck source order, reveals, outcome, ending, character continuity, relationship state, and knowledge state. Annotation cleanup must not drop or invent story events.
 
-Return only the complete repaired episode in readable Lab format. No audit, rationale, preamble, changelog, markdown fence, or import tags.`;
+Return only the complete annotated episode in readable Lab format. Before emitting it, recount and confirm that it contains 2 complete adjacent Visual/Intention pairs by default. No audit, rationale, preamble, changelog, markdown fence, or import tags.`;
 
 // ─── Canonical Reference Episode Format (shared) ───
 

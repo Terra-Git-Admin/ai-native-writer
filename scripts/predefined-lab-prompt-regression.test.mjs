@@ -46,7 +46,9 @@ assert.match(prompts, /Each selected sequence gets one Drama line and one key-be
 assert.match(prompts, /Do not tag routine movement, blocking, transitions, reactions, cleanup/);
 assert.match(prompts, /choose a better-supported P1 beat rather than inventing a motive/);
 assert.match(prompts, /retain the strongest 2/);
-assert.match(prompts, /Predefined Lab P1 Annotation \+ Fidelity Repair prompt v2\.1/);
+assert.match(prompts, /Predefined Lab P1 Annotation \+ Fidelity Finisher prompt v2\.2/);
+assert.match(prompts, /Never return zero or one pair/);
+assert.match(prompts, /contains 2 complete adjacent Visual\/Intention pairs by default/);
 assert.match(prompts, /separate indispensable P1 turn/);
 assert.match(prompts, /Never emit an unlabeled standalone action in parentheses/);
 assert.match(prompts, /Never exceed 3 Drama lines, 3 Visual lines, or 3 Intention lines/);
@@ -207,6 +209,8 @@ assert.match(workspace, /predefined_lab\.intention_coverage_warning/);
 assert.match(workspace, /mode: "predef_lab_intention_repair"/);
 assert.match(workspace, /## Final Source Authority Recheck/);
 assert.match(workspace, /predefined_lab\.intention_repair_applied/);
+assert.match(workspace, /predefined_lab\.annotation_regeneration_requested/);
+assert.match(workspace, /Do not return zero or one pair/);
 assert.match(workspace, /predefined_lab\.intention_repair_failed/);
 assert.doesNotMatch(workspace, /Predefined draft failed validation/);
 assert.match(workspace, /modelId: "gemini-3\.1-pro-preview"/);
@@ -228,7 +232,7 @@ assert.match(seeds, /Predefined Lab: Build Key Beats v1\.11/);
 assert.match(seeds, /Predefined Lab: Dialogue Design v1\.12/);
 assert.match(seeds, /Predefined Lab: Write Episode Draft v1\.16/);
 assert.match(seeds, /Predefined Lab: Iterate Draft v1\.15/);
-assert.match(seeds, /Predefined Lab: P1 Annotation \+ Fidelity Repair v2\.1/);
+assert.match(seeds, /Predefined Lab: P1 Annotation \+ Fidelity Finisher v2\.2/);
 assert.match(seeds, /Predefined Lab: Dialogue Enhancer v1\.15/);
 assert.match(seeds, /Predefined Lab: Visual Enhancer v1\.11/);
 

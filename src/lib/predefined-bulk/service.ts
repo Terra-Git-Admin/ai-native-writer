@@ -42,6 +42,7 @@ import { buildBulkPreview, parseEpisodeSections, type BulkPreview } from "@/lib/
 import {
   intentionCoverageWarnings,
   normalizePredefinedLabReadableOutput,
+  p1AnnotationCoverage,
   validateDialogueEnhancement,
   validateNewPredefinedDraft,
   validateVisualEnhancement,
@@ -657,16 +658,42 @@ async function repairGeneratedDraft(input: {
   signal: AbortSignal;
 }): Promise<string> {
   try {
+    const repairContext = `${input.sourceContext}\n\n## Newly Generated Draft To Audit And Repair\n${input.draft}\n\n## Final Source Authority Recheck\n${input.finalAuthority}`;
     const repaired = await generateStage({
       mode: "predef_lab_intention_repair",
       modelId: input.run.modelId,
       orientation: input.orientation,
       signal: input.signal,
-      context: `${input.sourceContext}\n\n## Newly Generated Draft To Audit And Repair\n${input.draft}\n\n## Final Source Authority Recheck\n${input.finalAuthority}`,
+      context: repairContext,
     });
-    const normalizedRepaired = normalizePredefinedLabReadableOutput(repaired);
-    const formatError = validateDraft(normalizedRepaired);
-    const contract = validateNewPredefinedDraft(normalizedRepaired);
+    let normalizedRepaired = normalizePredefinedLabReadableOutput(repaired);
+    let formatError = validateDraft(normalizedRepaired);
+    let contract = validateNewPredefinedDraft(normalizedRepaired);
+    const firstCoverage = p1AnnotationCoverage(normalizedRepaired);
+    if (formatError || !contract.ok || !firstCoverage.complete) {
+      warnTrace("predefined_bulk.annotation_regeneration_requested", {
+        runId: input.run.id,
+        episodeNumber: input.item.episodeNumber,
+        formatError,
+        contractErrors: contract.errors,
+        ...firstCoverage,
+      });
+      const retried = await generateStage({
+        mode: "predef_lab_intention_repair",
+        modelId: input.run.modelId,
+        orientation: input.orientation,
+        signal: input.signal,
+        context: `${input.sourceContext}\n\n## Newly Generated Draft To Audit And Repair\n${normalizedRepaired}\n\n## Required Correction\nThe previous annotation pass returned ${firstCoverage.adjacentPairCount} complete adjacent Visual/Intention pairs. Regenerate the complete episode now with exactly 2 strong adjacent pairs. Do not return zero or one pair.\n\n## Final Source Authority Recheck\n${input.finalAuthority}`,
+      });
+      const normalizedRetried = normalizePredefinedLabReadableOutput(retried);
+      const retriedFormatError = validateDraft(normalizedRetried);
+      const retriedContract = validateNewPredefinedDraft(normalizedRetried);
+      if (!retriedFormatError && retriedContract.ok) {
+        normalizedRepaired = normalizedRetried;
+        formatError = null;
+        contract = retriedContract;
+      }
+    }
     if (formatError || !contract.ok) {
       warnTrace("predefined_bulk.intention_repair_rejected", {
         runId: input.run.id,
