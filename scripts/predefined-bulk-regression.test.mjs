@@ -99,6 +99,8 @@ assert.match(service, /## Final Source Authority Recheck/);
 assert.match(service, /input\.mode === "predef_lab_dialogue_design" \|\| input\.mode === "predef_lab_intention_repair"/);
 assert.match(service, /predefined_bulk\.intention_repair_rejected/);
 assert.match(service, /predefined_bulk\.intention_repair_failed/);
+assert.match(service, /predefined_bulk\.annotation_regeneration_requested/);
+assert.match(service, /Visual count is not capped/);
 assert.doesNotMatch(service, /Predefined draft failed validation/);
 assert.match(service, /validateVisualEnhancement/);
 assert.match(service, /getAIModel\("gemini-3\.1-pro-preview", true\)/);

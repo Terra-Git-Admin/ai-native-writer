@@ -55,6 +55,28 @@ function episodeHeadingFromNode(
   return parseEpisodeHeading(textOf(node).trim());
 }
 
+function chapterHeadingFromNode(node: TiptapNode): number | null {
+  if (node.type !== "heading") return null;
+  const match = textOf(node)
+    .trim()
+    .match(/^Chapter\s+(\d+)(?:\s*[:\u2014\u2013-]\s*.*)?$/i);
+  if (!match) return null;
+  const chapterNumber = Number(match[1]);
+  return Number.isInteger(chapterNumber) && chapterNumber > 0
+    ? chapterNumber
+    : null;
+}
+
+interface ChapterBlock {
+  nodes: TiptapNode[];
+}
+
+interface EpisodeBlock {
+  episodeNumber: number;
+  chapter: ChapterBlock | null;
+  nodes: TiptapNode[];
+}
+
 export function filterTiptapEpisodesByRange(
   contentJson: string | null,
   range?: EpisodeRange
@@ -70,24 +92,55 @@ export function filterTiptapEpisodesByRange(
 
   if (!Array.isArray(doc.content)) return contentJson;
 
-  const filtered: TiptapNode[] = [];
-  let seenFirstEpisode = false;
-  let includeCurrentEpisode = false;
+  const preamble: TiptapNode[] = [];
+  const episodes: EpisodeBlock[] = [];
+  let activeChapter: ChapterBlock | null = null;
+  let activeEpisode: EpisodeBlock | null = null;
+
+  const flushEpisode = () => {
+    if (activeEpisode) episodes.push(activeEpisode);
+    activeEpisode = null;
+  };
 
   for (const node of doc.content) {
     const episodeHeading = episodeHeadingFromNode(node);
     if (episodeHeading) {
-      seenFirstEpisode = true;
-      includeCurrentEpisode =
-        episodeHeading.episodeNumber >= range.from &&
-        episodeHeading.episodeNumber <= range.to;
-      if (includeCurrentEpisode) filtered.push(node);
+      flushEpisode();
+      activeEpisode = {
+        episodeNumber: episodeHeading.episodeNumber,
+        chapter: activeChapter,
+        nodes: [node],
+      };
       continue;
     }
 
-    if (!seenFirstEpisode || includeCurrentEpisode) {
-      filtered.push(node);
+    if (chapterHeadingFromNode(node) !== null) {
+      flushEpisode();
+      activeChapter = { nodes: [node] };
+      continue;
     }
+
+    if (activeEpisode) activeEpisode.nodes.push(node);
+    else if (activeChapter) activeChapter.nodes.push(node);
+    else preamble.push(node);
+  }
+  flushEpisode();
+
+  const filtered: TiptapNode[] = [...preamble];
+  let emittedChapter: ChapterBlock | null = null;
+  for (const episode of episodes) {
+    if (
+      episode.episodeNumber < range.from ||
+      episode.episodeNumber > range.to
+    ) {
+      continue;
+    }
+
+    if (episode.chapter && episode.chapter !== emittedChapter) {
+      filtered.push(...episode.chapter.nodes);
+      emittedChapter = episode.chapter;
+    }
+    filtered.push(...episode.nodes);
   }
 
   return JSON.stringify({ ...doc, content: filtered });

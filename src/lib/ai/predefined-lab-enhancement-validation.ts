@@ -25,10 +25,9 @@ export function normalizePredefinedLabReadableOutput(script: string): string {
 
 export function intentionCoverageWarnings(script: string): string[] {
   const dramaCount = dramaLines(script).length;
-  const visualCount = visualLines(script).length;
   const intentionCount = intentionLines(script).length;
-  if (dramaCount <= 3 && visualCount <= 3 && intentionCount <= 3) return [];
-  return [`P1 annotation density exceeds the episode maximum: ${dramaCount} Drama, ${visualCount} Visual, ${intentionCount} Intention lines; keep no more than 3 of each.`];
+  if (dramaCount <= 3 && intentionCount <= 3) return [];
+  return [`Sequence annotation density exceeds the episode maximum: ${dramaCount} Drama and ${intentionCount} Intention lines; keep one of each per sequence and no more than 3 of each per episode. Visual lines are not capped.`];
 }
 
 function normalizeSpeaker(value: string): string {
@@ -97,6 +96,59 @@ function visualLines(script: string): string[] {
     .map((line) => line.trim());
 }
 
+export interface P1AnnotationCoverage {
+  sequenceCount: number;
+  dramaCount: number;
+  visualCount: number;
+  intentionCount: number;
+  adjacentPairCount: number;
+  dramaCoveredSequenceCount: number;
+  intentionCoveredSequenceCount: number;
+  complete: boolean;
+}
+
+export function p1AnnotationCoverage(script: string): P1AnnotationCoverage {
+  const lines = script.split(/\r?\n/);
+  const headerIndexes = lines.flatMap((line, index) => (/^\s*Seq\s+\d+\s+[—-].+$/.test(line) ? [index] : []));
+  const sequenceCount = headerIndexes.length;
+  const dramaCount = dramaLines(script).length;
+  const visualCount = visualLines(script).length;
+  const intentionCount = intentionLines(script).length;
+  const adjacentPairCount = lines.reduce((count, line, index) => {
+    if (!INTENTION_LINE_RE.test(line)) return count;
+    return count + (VISUAL_LINE_RE.test(lines[index - 1] ?? "") ? 1 : 0);
+  }, 0);
+  const sequenceCoverage = headerIndexes.map((start, sequenceIndex) => {
+    const end = headerIndexes[sequenceIndex + 1] ?? lines.length;
+    const body = lines.slice(start + 1, end);
+    const nonEmpty = body.filter((line) => line.trim().length > 0);
+    const hasDrama = /^\s*\(Drama:\s*\S.*\)\s*$/.test(nonEmpty[0] ?? "");
+    const hasAdjacentIntention = body.some((line, index) => (
+      INTENTION_LINE_RE.test(line) && VISUAL_LINE_RE.test(body[index - 1] ?? "")
+    ));
+    return { hasDrama, hasAdjacentIntention };
+  });
+  const dramaCoveredSequenceCount = sequenceCoverage.filter((coverage) => coverage.hasDrama).length;
+  const intentionCoveredSequenceCount = sequenceCoverage.filter((coverage) => coverage.hasAdjacentIntention).length;
+  return {
+    sequenceCount,
+    dramaCount,
+    visualCount,
+    intentionCount,
+    adjacentPairCount,
+    dramaCoveredSequenceCount,
+    intentionCoveredSequenceCount,
+    complete:
+      sequenceCount >= 1 &&
+      sequenceCount <= 3 &&
+      dramaCount === sequenceCount &&
+      intentionCount === sequenceCount &&
+      adjacentPairCount === intentionCount &&
+      dramaCoveredSequenceCount === sequenceCount &&
+      intentionCoveredSequenceCount === sequenceCount,
+  };
+}
+
 function intentionContractErrors(script: string): string[] {
   const lines = script.split(/\r?\n/);
   const errors: string[] = [];
@@ -138,9 +190,9 @@ function dramaContractErrors(script: string): string[] {
     const nonEmpty = body.filter((line) => line.trim().length > 0);
     const sequenceDrama = nonEmpty.filter((line) => /^\s*\(Drama:\s*\S.*\)\s*$/.test(line));
     if (sequenceDrama.length > 1) {
-      errors.push(`Sequence ${sequenceIndex + 1} may contain at most one P1 Drama line.`);
+      errors.push(`Sequence ${sequenceIndex + 1} may contain at most one Drama line.`);
     } else if (sequenceDrama.length === 1 && nonEmpty[0] !== sequenceDrama[0]) {
-      errors.push(`Selected P1 sequence ${sequenceIndex + 1} must place its Drama line immediately below the sequence heading.`);
+      errors.push(`Sequence ${sequenceIndex + 1} must place its Drama line immediately below the sequence heading.`);
     }
   }
   return errors;

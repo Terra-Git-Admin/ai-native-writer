@@ -36,10 +36,12 @@ import type {
   PlotLabSessionHistoryEntry,
 } from "@/lib/plot-lab-v2/contracts";
 import SeasonPlanWorkspace from "@/components/labs/SeasonPlanWorkspace";
+import type { DocumentOrientation } from "@/lib/document-orientation";
 import { formatEpisodeNumberRanges, type SeasonPlanFlowType } from "@/lib/plot-lab-v2/season-plan-contracts";
 
 interface PlotLabV2WorkspaceProps {
   documentId: string;
+  orientation: DocumentOrientation;
   onFlushPendingSave?: () => Promise<void>;
   onClose: () => void;
 }
@@ -90,11 +92,11 @@ function phaseLabel(session: PlotLabSessionState | null): string {
       ? "Ready to generate"
       : "Understanding your story";
   }
-  if (session.phase === "purpose_review") return "Review the episode purposes";
+  if (session.phase === "purpose_review") return session.orientation === "landscape" ? "Review the milestone purposes" : "Review the episode purposes";
   if (["queued", "orchestrating", "creative", "reviewing", "connecting"].includes(session.phase)) {
     return session.seasonPlanDraft?.status === "generating_episodes"
-      ? "Generating the remaining episodes"
-      : "Planning the remaining story";
+      ? session.orientation === "landscape" ? "Generating the chapter milestones" : "Generating the remaining episodes"
+      : session.orientation === "landscape" ? "Planning the active chapter" : "Planning the remaining season";
   }
   if (session.phase === "complete") return "Your latest story route";
   return "Needs attention";
@@ -180,7 +182,7 @@ function validateReferences(drafts: ReferenceDraft[]): ReferenceDraft[] {
   });
 }
 
-export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onClose }: PlotLabV2WorkspaceProps) {
+export default function PlotLabV2Workspace({ documentId, orientation, onFlushPendingSave, onClose }: PlotLabV2WorkspaceProps) {
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const widthRef = useRef(DEFAULT_WIDTH);
   const [thread, setThread] = useState<ThreadResponse>({ session: null, messages: [] });
@@ -759,7 +761,9 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
             </div>
             <h3 className="text-base font-semibold text-foreground">What should Levi help you build?</h3>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
-              Add the required story skeleton, rough episode notes, and monetization destination.
+              {orientation === "landscape"
+                ? "Add the required chapter shape, rough milestone notes, and chapter-ending destination."
+                : "Add the required story skeleton, rough episode notes, and monetization destination."}
             </p>
             <label htmlFor="plot-lab-seed" className="mt-4 block text-xs font-medium text-foreground">
               Story skeleton / notes <span className="text-red-600">*</span>
@@ -769,7 +773,9 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
               value={seed}
               onChange={(event) => setSeed(event.target.value)}
               rows={6}
-              placeholder="Paste the required story beats and where the Episode 8 or chapter-ending monetization turn should land…"
+              placeholder={orientation === "landscape"
+                ? "Paste the required chapter beats and where the chapter-ending turn should land…"
+                : "Paste the required story beats and where the Episode 8 paywall should land…"}
               className="mt-1.5 w-full resize-y rounded-lg border border-border bg-background px-3 py-2.5 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground focus:border-indigo-400 focus:ring-2 focus:ring-indigo-200 dark:focus:ring-indigo-900"
             />
             <button
@@ -1230,7 +1236,7 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
               {thread.session
                 ? restartFlowType === "pre_monet"
                   ? restartIsLandscape ? "Resetting Chapter 1 keeps Episode 1, saves a recoverable version, and removes every later episode across all chapters." : "Resetting Pre Monet restarts the full series. Episode 1 stays, a recoverable version is saved, and every later episode is removed."
-                  : restartIsLandscape ? "Restarting later chapters keeps Chapter 1 through its monetization episode, saves a recoverable version, and removes every episode after it." : "Restart Post Monet keeps episodes through the monetization episode, saves a recoverable version, and removes every later episode."
+                  : restartIsLandscape ? "Restarting later chapters keeps Chapter 1 through its chapter-ending episode, saves a recoverable version, and removes every episode after it." : "Restart Post Monet keeps episodes through the monetization episode, saves a recoverable version, and removes every later episode."
                 : "This clears the current seed, references, and any unsent feedback so you can begin again with a clean Levi workspace."}
             </p>
             {thread.session ? (
@@ -1242,7 +1248,7 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
             ) : null}
             {thread.session && restartFlowType === "pre_monet" ? (
               <div className="mt-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm leading-6 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
-                <p><span className="font-semibold">Retained:</span> Episode 1</p><p><span className="font-semibold">{restartIsLandscape ? "Chapter episodes deleted" : "Deleted"}:</span> {formatEpisodeNumberRanges(restartCanonicalEpisodeNumbers.filter((episode) => episode > 1)) || "None"}</p><p><span className="font-semibold">{restartIsLandscape ? "Chapter 1 replanning begins" : "New planning begins"}:</span> Episode 2 through a new monetization turn</p><p className="mt-1">A full version snapshot is saved first for recovery.{thread.session.activeJobId ? " The active generation job will be cancelled; provider cost may already have been incurred." : ""}</p>
+                <p><span className="font-semibold">Retained:</span> Episode 1</p><p><span className="font-semibold">{restartIsLandscape ? "Chapter episodes deleted" : "Deleted"}:</span> {formatEpisodeNumberRanges(restartCanonicalEpisodeNumbers.filter((episode) => episode > 1)) || "None"}</p><p><span className="font-semibold">{restartIsLandscape ? "Chapter 1 replanning begins" : "New planning begins"}:</span> Episode 2 through {restartIsLandscape ? "a new chapter-ending turn" : "a new monetization turn"}</p><p className="mt-1">A full version snapshot is saved first for recovery.{thread.session.activeJobId ? " The active generation job will be cancelled; provider cost may already have been incurred." : ""}</p>
               </div>
             ) : null}
             {error ? (
@@ -1253,7 +1259,7 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
                 ) : null}
               </div>
             ) : null}
-            {thread.session ? <fieldset className="mt-4 space-y-2"><legend className="text-sm font-semibold">What do you want to restart?</legend>{(["pre_monet", "post_monet"] as const).map((candidate) => <label key={candidate} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 ${restartFlowType === candidate ? "border-red-500 bg-red-50/60 dark:bg-red-950/20" : "border-border"}`}><input type="radio" name="restart-flow" checked={restartFlowType === candidate} onChange={() => { setRestartFlowType(candidate); setError(null); setLastActionErrorCode(null); }} className="mt-1 h-4 w-4"/><span><span className="block text-sm font-semibold">{restartIsLandscape ? (candidate === "pre_monet" ? "Reset Chapter 1 and later chapters" : "Restart later chapters") : (candidate === "pre_monet" ? "Reset the full series" : "Restart Post Monet")}</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{restartIsLandscape ? (candidate === "pre_monet" ? "Keep Episode 1 and delete the rest of Chapter 1 plus every later chapter." : "Keep Chapter 1 through monetization and delete every later chapter episode.") : (candidate === "pre_monet" ? "Keep Episode 1 and delete every later episode." : "Keep episodes through monetization and delete every later episode.")}</span></span></label>)}</fieldset> : null}
+            {thread.session ? <fieldset className="mt-4 space-y-2"><legend className="text-sm font-semibold">What do you want to restart?</legend>{(["pre_monet", "post_monet"] as const).map((candidate) => <label key={candidate} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 ${restartFlowType === candidate ? "border-red-500 bg-red-50/60 dark:bg-red-950/20" : "border-border"}`}><input type="radio" name="restart-flow" checked={restartFlowType === candidate} onChange={() => { setRestartFlowType(candidate); setError(null); setLastActionErrorCode(null); }} className="mt-1 h-4 w-4"/><span><span className="block text-sm font-semibold">{restartIsLandscape ? (candidate === "pre_monet" ? "Reset Chapter 1 and later chapters" : "Restart later chapters") : (candidate === "pre_monet" ? "Reset the full series" : "Restart Post Monet")}</span><span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{restartIsLandscape ? (candidate === "pre_monet" ? "Keep Episode 1 and delete the rest of Chapter 1 plus every later chapter." : "Keep Chapter 1 through its ending milestone and delete every later chapter episode.") : (candidate === "pre_monet" ? "Keep Episode 1 and delete every later episode." : "Keep episodes through monetization and delete every later episode.")}</span></span></label>)}</fieldset> : null}
             {thread.session && restartFlowType === "post_monet" ? (
               <div className="mt-3 space-y-3">
                 {!restartMonetizationEpisode ? <label className="block text-sm font-semibold">{restartIsLandscape ? "Which episode ends Chapter 1?" : "Which episode is the monetization episode?"}<select autoFocus value="" onChange={(event) => setRestartMonetizationEpisode(Number(event.target.value) || undefined)} className="mt-2 min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><option value="">Choose an episode</option>{restartCanonicalEpisodeNumbers.filter((episode) => episode >= 2).map((episode) => <option key={episode} value={episode}>Episode {episode}</option>)}</select></label> : <p className="text-sm font-semibold">{restartIsLandscape ? "Chapter 1 ends at" : "Monetization episode:"} Episode {restartMonetizationEpisode}</p>}

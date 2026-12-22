@@ -30,14 +30,19 @@ interface TraceAttempt { stage: string; attempt: number; status: "completed" | "
 
 const running = new Set<string>();
 
-function routeInstruction(draft: PlotLabSeasonPlanDraft): string {
+export function routeInstruction(draft: PlotLabSeasonPlanDraft, orientation: SeasonPlanSourcePacket["orientation"]): string {
   if (!draft.flowType || !draft.routeStartEpisode) return "";
   if (draft.flowType === "pre_monet") {
     if (!draft.monetizationEpisode) return `PRE MONET ROUTE: Start at Episode ${draft.routeStartEpisode}. Choose the strongest earned monetization turn, make that episode the route endpoint, and do not plan later episodes.`;
     return `PRE MONET ROUTE: Plan only Episodes ${draft.routeStartEpisode}-${draft.monetizationEpisode}. Episode ${draft.monetizationEpisode} is the configured monetization turn and the route endpoint. Do not plan later episodes.`;
   }
   if (!draft.monetizationEpisode) return "";
-  return `POST MONET ROUTE: Monetization already happened in canonical Episode ${draft.monetizationEpisode}. ${draft.routeEndEpisode ? `Plan only Episodes ${draft.routeStartEpisode}-${draft.routeEndEpisode}.` : `Plan exactly one next chapter of 5-6 episodes beginning at Episode ${draft.routeStartEpisode}.`} All canonical episode numbers are immutable history. Do not backplan, revise, or add setup inside them, and do not create a new monetization plan.`;
+  const routeScope = draft.routeEndEpisode
+    ? `Plan only Episodes ${draft.routeStartEpisode}-${draft.routeEndEpisode}.`
+    : orientation === "landscape"
+      ? `Plan exactly one next chapter of 5-6 episode milestones beginning at Episode ${draft.routeStartEpisode}.`
+      : `Plan the complete remaining season route beginning at Episode ${draft.routeStartEpisode} and continue through its natural ending.`;
+  return `POST MONET ROUTE: Monetization already happened in canonical Episode ${draft.monetizationEpisode}. ${routeScope} All canonical episode numbers are immutable history. Do not backplan, revise, or add setup inside them, and do not create a new monetization plan.`;
 }
 
 function spineForRoute(draft: PlotLabSeasonPlanDraft, spine: SeasonSpineMovement[], orientation: SeasonPlanSourcePacket["orientation"]): SeasonSpineMovement[] {
@@ -440,7 +445,7 @@ async function run(jobId: string): Promise<void> {
     let draft = hydrateSeasonPlanDraft(input.draft);
     const presetMode = isSeasonPlanPresetEnabled();
     const model = presetMode ? { modelId: PRESET_MODEL_ID, model: null as never } : await resolveSeasonPlanGemini();
-    const writerGuidance = [routeInstruction(draft), formatWriterDirectives(draft.writerDirectives, draft.guidance)].filter(Boolean).join("\n");
+    const writerGuidance = [routeInstruction(draft, input.source.orientation), formatWriterDirectives(draft.writerDirectives, draft.guidance)].filter(Boolean).join("\n");
     const startAt = input.startAt ?? "story_spine";
     const fullRunsSpine = input.mode === "full" && startAt === "story_spine";
     const fullRunsIdeas = input.mode === "full" && startAt !== "episode_plan";
