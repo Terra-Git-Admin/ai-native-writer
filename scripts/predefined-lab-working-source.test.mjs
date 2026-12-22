@@ -14,6 +14,12 @@ assert.equal(parsed.error, null);
 assert.equal(parsed.targetEpisode, plot);
 assert.match(parsed.instruction, /playable microdrama episode/);
 
+const landscapePrompt = buildPredefinedPromptBoxValue("landscape", plot);
+const landscapeParsed = parsePredefinedPromptBoxValue(landscapePrompt);
+assert.equal(landscapeParsed.error, null);
+assert.match(landscapeParsed.instruction, /approximately 2-minute story milestone/);
+assert.doesNotMatch(landscapeParsed.instruction, /monetization|cliffhanger/i);
+
 const edited = prompt.replace("hid the route change", "lied about the route change");
 assert.equal(
   parsePredefinedPromptBoxValue(edited).targetEpisode,
