@@ -36,10 +36,12 @@ import type {
   PlotLabSessionHistoryEntry,
 } from "@/lib/plot-lab-v2/contracts";
 import SeasonPlanWorkspace from "@/components/labs/SeasonPlanWorkspace";
+import type { DocumentOrientation } from "@/lib/document-orientation";
 import { formatEpisodeNumberRanges, type SeasonPlanFlowType } from "@/lib/plot-lab-v2/season-plan-contracts";
 
 interface PlotLabV2WorkspaceProps {
   documentId: string;
+  orientation: DocumentOrientation;
   onFlushPendingSave?: () => Promise<void>;
   onClose: () => void;
 }
@@ -90,11 +92,11 @@ function phaseLabel(session: PlotLabSessionState | null): string {
       ? "Ready to generate"
       : "Understanding your story";
   }
-  if (session.phase === "purpose_review") return "Review the episode purposes";
+  if (session.phase === "purpose_review") return session.orientation === "landscape" ? "Review the milestone purposes" : "Review the episode purposes";
   if (["queued", "orchestrating", "creative", "reviewing", "connecting"].includes(session.phase)) {
     return session.seasonPlanDraft?.status === "generating_episodes"
-      ? "Generating the remaining episodes"
-      : "Planning the remaining story";
+      ? session.orientation === "landscape" ? "Generating the chapter milestones" : "Generating the remaining episodes"
+      : session.orientation === "landscape" ? "Planning the active chapter" : "Planning the remaining season";
   }
   if (session.phase === "complete") return "Your latest story route";
   return "Needs attention";
@@ -180,7 +182,7 @@ function validateReferences(drafts: ReferenceDraft[]): ReferenceDraft[] {
   });
 }
 
-export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onClose }: PlotLabV2WorkspaceProps) {
+export default function PlotLabV2Workspace({ documentId, orientation, onFlushPendingSave, onClose }: PlotLabV2WorkspaceProps) {
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const widthRef = useRef(DEFAULT_WIDTH);
   const [thread, setThread] = useState<ThreadResponse>({ session: null, messages: [] });
@@ -759,7 +761,9 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
             </div>
             <h3 className="text-base font-semibold text-foreground">What should Levi help you build?</h3>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
-              Add the required story skeleton, rough episode notes, and monetization destination.
+              {orientation === "landscape"
+                ? "Add the required chapter shape, rough milestone notes, and chapter-ending destination."
+                : "Add the required story skeleton, rough episode notes, and monetization destination."}
             </p>
             <label htmlFor="plot-lab-seed" className="mt-4 block text-xs font-medium text-foreground">
               Story skeleton / notes <span className="text-red-600">*</span>
@@ -769,7 +773,9 @@ export default function PlotLabV2Workspace({ documentId, onFlushPendingSave, onC
               value={seed}
               onChange={(event) => setSeed(event.target.value)}
               rows={6}
-              placeholder="Paste the required story beats and where the Episode 8 paywall or Landscape chapter-ending turn should land…"
+              placeholder={orientation === "landscape"
+                ? "Paste the required chapter beats and where the chapter-ending turn should land…"
+                : "Paste the required story beats and where the Episode 8 paywall should land…"}
               className="mt-1.5 w-full resize-y rounded-lg border border-border bg-background px-3 py-2.5 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground focus:border-indigo-400 focus:ring-2 focus:ring-indigo-200 dark:focus:ring-indigo-900"
             />
             <button

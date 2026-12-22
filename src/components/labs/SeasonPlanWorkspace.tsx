@@ -810,8 +810,8 @@ export default function SeasonPlanWorkspace({
       : draft?.status === "generating_arcs"
         ? `Building the ${isLandscape ? "chapter episode plan" : "episode plan"} for ${remainingEpisodeLabel}`
         : draft?.status === "generating_episodes"
-          ? `Generating ${remainingEpisodeLabel}`
-          : planningOnly ? "Planning only · no new episodes generated yet" : "Existing canon remains unchanged";
+          ? `${isLandscape ? "Generating chapter milestones" : "Generating episodes"} ${remainingEpisodeLabel}`
+          : planningOnly ? `Planning only · no new ${isLandscape ? "milestones" : "episodes"} generated yet` : "Existing canon remains unchanged";
   const publishReviewBatch = draft?.episodeBatches.find((batch) => batch.id === publishReviewBatchId);
   const openingBatchFinalized = firstEpisodeBatch?.status === "published";
   const activeEpisodeBatch = openingBatchFinalized && remainingEpisodeBatch && remainingEpisodeBatch.status !== "not_started"
@@ -1256,8 +1256,8 @@ export default function SeasonPlanWorkspace({
             <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 id="post-monet-range-title" className="text-lg font-semibold">{isLandscape ? "Set where Chapter 1 ends" : "Choose the monetization episode"}</h3>
-                  <p className="mt-1 text-sm leading-6 text-muted-foreground">{isLandscape ? "Chapter 1 ends at its selected ending milestone. The next chapter begins with the first missing episode after it." : "Post Monet starts after this episode. Existing episodes will stay unchanged unless you choose to restart Post Monet."}</p>
+                  <h3 id="post-monet-range-title" className="text-lg font-semibold">Choose the monetization episode</h3>
+                  <p className="mt-1 text-sm leading-6 text-muted-foreground">Post Monet starts after this episode. Existing episodes will stay unchanged unless you choose to restart Post Monet.</p>
                 </div>
                 <button type="button" autoFocus={Boolean(savedMonetizationEpisode)} onClick={() => setPostRouteSetupOpen(false)} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label="Close Post Monet range">
                   <X className="h-4 w-4" aria-hidden="true" />
@@ -1266,33 +1266,33 @@ export default function SeasonPlanWorkspace({
               <div className="mt-4">
                 {savedMonetizationEpisode ? (
                   <div className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
-                    <p className="font-semibold">{isLandscape ? "Chapter 1 ends at" : "Monetization episode:"} Episode {savedMonetizationEpisode}</p>
-                    <p className="mt-1">Saved in Microdrama Plots when {isLandscape ? "Chapter 1" : "Pre Monet"} was finalized.</p>
+                    <p className="font-semibold">Monetization episode: Episode {savedMonetizationEpisode}</p>
+                    <p className="mt-1">Saved in Microdrama Plots when Pre Monet was finalized.</p>
                   </div>
                 ) : (
                   <label className="block text-sm font-semibold">
-                    {isLandscape ? "Which episode ends Chapter 1?" : "Which episode is the monetization episode?"}
+                    Which episode is the monetization episode?
                     <select autoFocus value={monetizationEpisodeInput} onChange={(event) => setMonetizationEpisodeInput(event.target.value)} className="mt-2 min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base font-normal outline-none focus:ring-2 focus:ring-indigo-500">
                       <option value="">Choose an episode</option>
                       {postMonetCanonicalChoices.map((episode) => <option key={episode} value={episode}>Episode {episode}</option>)}
                     </select>
-                    <span className="mt-2 block text-xs font-normal text-muted-foreground">{isLandscape ? "Choose the episode milestone that closes Chapter 1." : "Plot Lab asks only because these episodes do not have a saved monetization label."}</span>
+                    <span className="mt-2 block text-xs font-normal text-muted-foreground">Plot Lab asks only because these episodes do not have a saved monetization label.</span>
                   </label>
                 )}
               </div>
               {hasMonetizationEpisode && !postMonetHasCanonicalTarget ? <p role="alert" className="mt-3 text-sm font-medium text-red-600">Episode {selectedMonetizationEpisode} is not in Microdrama Plots. Choose one of the existing episodes.</p> : null}
               {routeChoiceValid ? (
                 <div className="mt-4 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-100">
-                  <p className="font-semibold">{isLandscape ? "Keep Chapter 1 and plan the next chapter" : "Keep existing episodes and continue"}</p>
-                  <p>{isLandscape ? "Chapter 1 kept" : "Kept"}: {lockedCanonLabel}</p>
+                  <p className="font-semibold">Keep existing episodes and continue</p>
+                  <p>Kept: {lockedCanonLabel}</p>
                   {postKnownGapNumbers.length ? <p>Missing before later episodes: {formatEpisodeNumberRanges(postKnownGapNumbers)}.</p> : null}
-                  <p>{isLandscape ? "Next chapter planning begins" : "Planning begins at the first missing episode after the turn"}: Episode {selectedRouteStart}.</p>
+                  <p>Planning begins at the first missing episode after the turn: Episode {selectedRouteStart}.</p>
                 </div>
               ) : null}
               <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <button type="button" onClick={() => setPostRouteSetupOpen(false)} className={`${buttonBase} border border-border bg-background`}>Cancel</button>
                 {postDeletedEpisodeNumbers.length ? <button type="button" disabled={!routeChoiceValid} onClick={() => { setPostRouteSetupOpen(false); setPostRestartReviewOpen(true); }} className={`${buttonBase} border border-red-400 bg-background text-red-700 dark:text-red-300`}>Review Post Monet restart</button> : null}
-                <button type="button" disabled={!routeChoiceValid} onClick={() => setPostRouteSetupOpen(false)} className={`${buttonBase} bg-indigo-600 text-white`}>{isLandscape ? "Plan the next chapter" : "Keep episodes and continue"}</button>
+                <button type="button" disabled={!routeChoiceValid} onClick={() => setPostRouteSetupOpen(false)} className={`${buttonBase} bg-indigo-600 text-white`}>Keep episodes and continue</button>
               </div>
             </div>
           </div>
@@ -1825,7 +1825,7 @@ export default function SeasonPlanWorkspace({
           <section className="mt-5 rounded-xl border border-indigo-300/70 bg-indigo-50/50 p-4 dark:border-indigo-900 dark:bg-indigo-950/20" aria-labelledby="opening-brief-title">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 id="opening-brief-title" className="text-sm font-semibold">{hasCanonicalEpisodes ? `Canon handoff after Episode ${latestLockedEpisode}` : "Story opening"}</h3>
-              <span className="text-xs text-muted-foreground">These choices will shape the generated episodes</span>
+              <span className="text-xs text-muted-foreground">These choices will shape the generated {isLandscape ? "milestones" : "episodes"}</span>
             </div>
             <p className="mt-3 text-sm leading-6">{openingMovement.whatChanges || openingMovement.irreversibleTurn}</p>
             <div className="mt-3 space-y-2 border-t border-indigo-200 pt-3 dark:border-indigo-900">
@@ -1852,7 +1852,7 @@ export default function SeasonPlanWorkspace({
       {allPlannedEpisodes.length ? (
         <div className="mb-5 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-900 dark:bg-indigo-950/20">
           <p className="text-sm font-semibold">{isLandscape ? "Chapter episodes are ready" : "Episodes are ready"}</p>
-          <p className="mt-1 text-sm text-muted-foreground">Copy every generated episode, or move the complete generated batch to Microdrama Plots.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Copy every generated {isLandscape ? "milestone" : "episode"}, or move the complete generated batch to Microdrama Plots.</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
@@ -1868,7 +1868,7 @@ export default function SeasonPlanWorkspace({
               className={`${buttonBase} border border-border bg-background`}
             >
               <ClipboardCopy className="mr-2 h-4 w-4" aria-hidden="true" />
-              {copiedAllEpisodes ? "All episodes copied" : `Copy all episodes (${formatEpisodeNumberRanges(allPlannedEpisodes.map((episode) => episode.number))})`}
+              {copiedAllEpisodes ? `All ${isLandscape ? "milestones" : "episodes"} copied` : `Copy all ${isLandscape ? "milestones" : "episodes"} (${formatEpisodeNumberRanges(allPlannedEpisodes.map((episode) => episode.number))})`}
             </button>
             {draft.episodeBatches.filter((batch) => batch.status === "approved").map((batch) => (
               <button
@@ -1921,7 +1921,7 @@ export default function SeasonPlanWorkspace({
                     title={
                       <>
                       <span className="text-base font-semibold">
-                        Episode {episode.number}
+                        {isLandscape ? "Milestone" : "Episode"} {episode.number}
                         {episode.title ? ` · ${episode.title}` : ""}
                       </span>
                       {spineMovement ? <span className="rounded-full border border-violet-300 bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-200">{isLandscape ? "Chapter movement" : "Spine"} {spineMovement.order}: {spineMovement.title}</span> : null}
@@ -1953,7 +1953,7 @@ export default function SeasonPlanWorkspace({
                     className="rounded-xl border border-red-300 bg-red-50/40 p-4 dark:border-red-900 dark:bg-red-950/20"
                   >
                     <p className="font-semibold">
-                      Episode {issue.episodeNumber} · Missing
+                      {isLandscape ? "Milestone" : "Episode"} {issue.episodeNumber} · Missing
                     </p>
                     <p className="mt-1 text-sm text-muted-foreground">
                       {issue.message}
@@ -1966,7 +1966,7 @@ export default function SeasonPlanWorkspace({
                       }
                       className={`${buttonBase} mt-2 border border-border bg-background`}
                     >
-                      Retry missing episode
+                      Retry missing {isLandscape ? "milestone" : "episode"}
                     </button>
                   </div>
                 ))}
@@ -1974,12 +1974,12 @@ export default function SeasonPlanWorkspace({
       {!readOnly && (generationBatch || draft.episodeBatches.some((batch) => ["approved", "published"].includes(batch.status))) ? (
         <div className="mt-6 grid gap-3">
           {generationBatch && plannedMissingEpisodeNumbers.length === 0 ? (
-            <p className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground" role="status">All planned episodes already exist in Microdrama Plots.</p>
+            <p className="rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground" role="status">All planned {isLandscape ? "milestones" : "episodes"} already exist in Microdrama Plots.</p>
           ) : null}
           {draft.episodeBatches.length > 0 && draft.episodeBatches.every((batch) => batch.status === "published") ? isLandscape ? (
             <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-4 dark:border-emerald-900 dark:bg-emerald-950/25">
               <p className="font-semibold text-emerald-950 dark:text-emerald-100">Chapter published · {formatEpisodeNumberRanges(draft.episodeBatches.flatMap(episodeNumbersForBatch))}</p>
-              <p className="mt-1 text-sm text-emerald-800 dark:text-emerald-200">These episodes are now locked canon. The next chapter will begin at the first missing episode.</p>
+              <p className="mt-1 text-sm text-emerald-800 dark:text-emerald-200">These milestones are now locked canon. The next chapter will begin at the first missing milestone.</p>
               <button
                 type="button"
                 disabled={mutating || isBusy}
@@ -2089,7 +2089,7 @@ export default function SeasonPlanWorkspace({
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-48 flex-1 text-sm text-muted-foreground">
           <p>{storyBeatSelectionMessage(selectedIdeas.length)}</p>
-          <p className="mt-1">This generates all missing episodes directly. You can then copy them or move them to Microdrama Plots.</p>
+          <p className="mt-1">This generates all missing {isLandscape ? "milestones" : "episodes"} directly. You can then copy them or move them to Microdrama Plots.</p>
           {canonicalPreflightError ? <p role="alert" className="mt-1 font-medium text-red-600 dark:text-red-300">{canonicalPreflightError}</p> : null}
         </div>
         <button
@@ -2114,7 +2114,7 @@ export default function SeasonPlanWorkspace({
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-48 flex-1 text-sm">
           <p className="font-semibold">Ready to generate {formatEpisodeNumberRanges(plannedMissingEpisodeNumbers)}</p>
-          <p className="mt-1 text-muted-foreground">Existing episodes stay unchanged. This generates only the missing episode numbers.</p>
+          <p className="mt-1 text-muted-foreground">Existing {isLandscape ? "milestones" : "episodes"} stay unchanged. This generates only the missing {isLandscape ? "milestone" : "episode"} numbers.</p>
           {draft.warnings.length ? <p className="mt-1 text-amber-700 dark:text-amber-300">{draft.warnings.length} review note{draft.warnings.length === 1 ? "" : "s"} will remain visible.</p> : null}
           {canonicalPreflightError ? <p role="alert" className="mt-1 font-medium text-red-600 dark:text-red-300">{canonicalPreflightError}</p> : null}
         </div>
