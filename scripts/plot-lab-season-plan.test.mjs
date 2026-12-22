@@ -427,7 +427,7 @@ for (const label of [
   "Story spine",
   "Story beats",
   "Episode plan",
-  "Copy all episodes (",
+  'Copy all ${isLandscape ? "milestones" : "episodes"} (',
   "Generate {formatEpisodeNumberRanges(plannedMissingEpisodeNumbers)}",
   "to Microdrama Plots",
   "Approve spine & explore Story beats",
@@ -475,7 +475,7 @@ assert.match(workspace, /hasCanonicalEpisodes \? `Canon handoff after Episode \$
 assert.match(workspace, /firstMissingEpisodeNumberAtOrAfter\(canonicalEpisodeNumbers, selectedMonetizationEpisode \+ 1\)/);
 assert.match(workspace, /Add the monetization episode to Microdrama Plots/);
 assert.match(workspace, /You do not need to enter a number/);
-assert.match(workspace, /Saved in Microdrama Plots when \{isLandscape \? "Chapter 1" : "Pre Monet"\} was finalized/);
+assert.match(workspace, /Saved in Microdrama Plots when Pre Monet was finalized/);
 assert.match(workspace, /Keep episodes and continue/);
 assert.match(workspace, /Delete and restart Post Monet/);
 assert.doesNotMatch(workspace, />\s*Monetization episode\s*<input/);
@@ -544,8 +544,8 @@ assert.match(plotLabWorkspace, /Restart the current Pre or Post Monet route/);
 
 assert.doesNotMatch(prompts, /must fully close the romance, main plot, and every selected story thread/i);
 assert.match(prompts, /v5\.15/);
-assert.match(prompts, /choose a natural ending at Episode 30 or later/i);
-assert.match(prompts, /do not fail merely because the story needs more episodes/i);
+assert.match(prompts, /choose a natural season ending no earlier than Episode 30/i);
+assert.match(prompts, /extend farther when the story or existing canon needs it/i);
 assert.match(prompts, /title of no more than six words and one concrete causal promise of no more than 18 words/i);
 assert.match(ai, /promise: \{ type: "string" as const, maxLength: 140 \}/);
 assert.match(prompts, /Episode 1 establishes the starting state[\s\S]*not a list of ingredients/i);
@@ -644,7 +644,7 @@ assert.match(workspace, /draft\?\.sourceReceipt\?\.canonicalEpisodes/);
 assert.doesNotMatch(workspace, /Math\.max\([\s\S]{0,160}latestScriptedEpisode/);
 assert.match(workspace, /const generationBatch = firstEpisodeBatch\?\.status === "not_started"/);
 assert.match(workspace, /Existing episodes: \{lockedCanonLabel\}/);
-assert.match(workspace, /Planning only · no new episodes generated yet/);
+assert.match(workspace, /Planning only · no new \$\{isLandscape \? "milestones" : "episodes"\} generated yet/);
 assert.match(await read("../src/components/labs/PlotLabV2Workspace.tsx"), /await onFlushPendingSave\?\.\(\)/);
 assert.match(await read("../src/components/labs/PlotLabV2Workspace.tsx"), /refreshRestartCanon/);
 assert.match(await read("../src/lib/plot-lab-v2/season-plan-runner.ts"), /input\.mode === "full" && startAt === "episode_plan"/);
@@ -659,7 +659,7 @@ assert.match(workspace, /Preset test mode · no AI calls/);
 assert.match(service, /absentEpisodeNumbers/);
 assert.match(workspace, /onFlushPendingSave/);
 assert.match(workspace, /\/plot-lab\/source/);
-assert.match(workspace, /All planned episodes already exist in Microdrama Plots/);
+assert.match(workspace, /All planned \{isLandscape \? "milestones" : "episodes"\} already exist in Microdrama Plots/);
 assert.match(sourceRoute, /compileSeasonPlanSource/);
 assert.match(sourceRoute, /canonicalBoundary/);
 assert.match(await read("../src/lib/plot-lab-v2/season-plan-source.ts"), /acceptedPlots:\s*trimContext\(canonicalPlots\.text/);
