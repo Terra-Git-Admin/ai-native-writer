@@ -38,6 +38,8 @@
     "test:predefined-lab-prompts": "node scripts/predefined-lab-prompt-regression.test.mjs && node --experimental-strip-types scripts/predefined-lab-working-source.test.mjs",
     "test:voice-context": "node --experimental-strip-types scripts/voice-context-analyzer.test.mjs",
     "test:local-readiness": "node --test scripts/local-readiness.test.mjs",
+    "test:release-notes": "node --test scripts/notify-slack-release.test.mjs",
+    "release:notify-slack": "node scripts/notify-slack-release.mjs",
     "test:predefined-bulk": "node --experimental-strip-types scripts/predefined-bulk-regression.test.mjs",
     "test:predefined-bulk:v2-smoke": "tsx scripts/predefined-bulk-workflow-v2.smoke.ts",
     "test:predefined-bulk:v2-migration": "node scripts/predefined-bulk-workflow-v2-migration.test.mjs",
