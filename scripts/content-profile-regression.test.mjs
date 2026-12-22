@@ -13,12 +13,14 @@ assert.equal(
 const landscapePlot = composePromptForOrientation(base, "plot_lab_chat", "landscape");
 assert.ok(landscapePlot.startsWith(base), "landscape must preserve the selected base prompt");
 assert.match(landscapePlot, /roughly 2 minutes/i);
-assert.match(landscapePlot, /Four or five sequential milestones/i);
-assert.match(landscapePlot, /8-10 minute chapter/i);
+assert.match(landscapePlot, /Five or six sequential milestones/i);
+assert.match(landscapePlot, /Only the final milestone owns that ending turn/i);
+assert.match(landscapePlot, /must not manufacture a cliffhanger/i);
+assert.match(landscapePlot, /10-12 minute chapter/i);
 assert.match(landscapePlot, /does not need an artificial cliffhanger/i);
-assert.match(landscapePlot, /chapter-end monetization turn/i);
-assert.match(landscapePlot, /interpret E2-E5 as milestones 2-5/i);
-assert.match(landscapePlot, /Do not invent, store, or emit chapter metadata/i);
+assert.match(landscapePlot, /final milestone carry the strongest chapter-end turn/i);
+assert.match(landscapePlot, /configured route range as one chapter of 5-6/i);
+assert.match(landscapePlot, /Keep the existing \[H3\] Episode N headings/i);
 assert.match(landscapePlot, /override conflicting portrait or microdrama pacing rules/i);
 
 const landscapeScript = composePromptForOrientation(base, "next_reference_episode", "landscape");

@@ -2,12 +2,13 @@ import type { DocumentOrientation } from "@/lib/document-orientation";
 
 /**
  * Prompt title: Landscape Content Profile
- * Version: landscape-v2-2026-12-17
+ * Version: landscape-v3-2026-12-22
  * Changelog:
+ * - 2026-12-22: Make the no-per-milestone-cliffhanger rule explicit across Landscape generation and planning.
  * - 2026-12-17: Standardized Landscape chapters at 5-6 sequential episode milestones and exposed chapter hierarchy in Plot Lab planning.
  * - 2026-11-17: Added milestone, chapter-runway, cinematic script, and evaluation contracts.
  */
-export const CONTENT_PROFILE_CONTRACT_VERSION = "landscape-v2-2026-12-17";
+export const CONTENT_PROFILE_CONTRACT_VERSION = "landscape-v3-2026-12-22";
 
 export type PromptContractFamily =
   | "unit_semantics"
@@ -20,17 +21,17 @@ const LANDSCAPE_CONTRACTS: Record<PromptContractFamily, string> = {
   unit_semantics: `## Landscape unit semantics
 - This landscape contract overrides any earlier portrait-only instruction that requires a 60-90 second episode, a fixed opening-beat count, or a cliffhanger at the end of every unit.
 - Treat each compatibility-labelled "Episode N" as one story milestone of roughly 2 minutes, not a complete one-minute episode.
-- Five or six sequential milestones normally form one chapter. Keep the chapter as the parent story unit and its compatibility-labelled episodes as the child milestones.
+- Five or six sequential milestones normally form one roughly 10-12 minute chapter. Keep the chapter as the parent story unit and its compatibility-labelled episodes as the child milestones.
 - Keep the existing [H3] Episode N headings because downstream tools depend on them; the heading is a compatibility label, not a pacing command.`,
   plot_output: `## Landscape plot contract
 - The writer-selected plot is authoritative. Advance its specific causal turn as a meaningful milestone.
 - A milestone should create forward motion and a useful checkpoint, but it does not need an artificial cliffhanger or complete mini-arc.
 - In the existing Plot Lab workflow, treat the configured route range as one chapter of 5-6 sequential episode milestones.
-- Within each 5-6 episode chapter, let tension and value accumulate toward the chapter-end turn. Do not force every episode to perform the chapter ending.`,
+- Within each 5-6 episode chapter, let tension and value accumulate toward the chapter-end turn. Only the final milestone owns that ending turn; earlier milestones may end on a clean causal handoff and must not manufacture a cliffhanger.`,
   script_output: `## Landscape script contract
 - Write for a cinematic landscape frame. Use width, depth, blocking, stable geography, foreground/midground/background relationships, motivated movement, and an environment that carries story.
 - Preserve the existing Seq / Visual / Dialogue / V.O. grammar and tagged output format.
-- Do not obey portrait-only limits for dialogue-line count, opening-beat count, one-minute runtime, or mandatory end-of-unit cliffhangers.
+- Do not obey portrait-only limits for dialogue-line count, opening-beat count, one-minute runtime, or mandatory end-of-unit cliffhangers. Never add a cliffhanger solely because a compatibility-labelled episode is ending.
 - Do not add camera jargon or shot lists. Let staging and readable action communicate the frame.`,
   series_architecture: `## Landscape series architecture and monetization
 - Build chapters from 5-6 causally linked episode milestones.

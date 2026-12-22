@@ -1039,7 +1039,7 @@ export async function connectCreativeRoute(input: {
     const expectedRange =
       input.session.orientation === "portrait"
         ? "Return exactly seven units numbered 2,3,4,5,6,7,8."
-        : "Return four or five units numbered consecutively from 1.";
+        : "Return five or six units numbered consecutively from 1.";
     const repair = await generateText({
       model,
       system: [
