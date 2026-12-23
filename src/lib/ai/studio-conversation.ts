@@ -174,3 +174,11 @@ export function sanitizeStudioOutput(value: string): string {
     })
     .join("\n");
 }
+
+export function requireStudioOutput(value: string): string {
+  const content = value.trim();
+  if (!content) {
+    throw new Error("Studio received no text from the AI provider. Check the provider credentials and try again.");
+  }
+  return content;
+}

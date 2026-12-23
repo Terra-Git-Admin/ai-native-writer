@@ -24,6 +24,7 @@ import type { TabRow } from "@/components/editor/TabRail";
 import {
   buildStudioRequestMessages,
   classifyStudioRequestIntent,
+  requireStudioOutput,
   sameStudioContextSelection,
   sanitizeStudioOutput,
   studioContextFingerprintPayload,
@@ -559,11 +560,9 @@ export default function AIStudioWorkspace({
         if (controller.signal.aborted) {
           throw new DOMException("Studio generation stopped.", "AbortError");
         }
-        const content = sanitizeStudioOutput(cleanStreamPrefix(accumulated)).trim();
-        if (content) {
-          const saved = await persistMessage("assistant", content, receiptFor("completed"));
-          setMessages((current) => [...current, saved]);
-        }
+        const content = requireStudioOutput(sanitizeStudioOutput(cleanStreamPrefix(accumulated)));
+        const saved = await persistMessage("assistant", content, receiptFor("completed"));
+        setMessages((current) => [...current, saved]);
       } catch (requestError) {
         if (controller.signal.aborted) {
           const partialContent = sanitizeStudioOutput(cleanStreamPrefix(accumulated)).trim();

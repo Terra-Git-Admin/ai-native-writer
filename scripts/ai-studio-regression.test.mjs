@@ -90,6 +90,7 @@ includes(studio, '<Square className="h-3.5 w-3.5 fill-current"', "The Stop contr
 includes(studio, "onMouseDown={handleResizeStart}", "Studio must reuse the existing AI sidebar drag-to-resize interaction.");
 includes(studio, "Math.min(containerHeight * 0.5, Math.max(120", "Studio composer resizing must use the existing sidebar bounds.");
 includes(studio, 'generationStatus: "stopped"', "Stopped partial responses must retain an explicit incomplete status.");
+includes(studio, "requireStudioOutput", "Studio must surface provider failures that produce an empty text stream.");
 includes(studioTemplates, 'STUDIO_PROMPT_TEMPLATE_VERSION = "v1.1"', "Default Studio templates must carry the current version.");
 assert.ok(!studioTemplates.includes("[H3] and [P] format"), "Studio templates must not request editor serialization tags.");
 includes(editRoute, '"x-ai-request-sha256"', "Studio responses must expose the exact request hash for forensic replay.");

@@ -4,6 +4,7 @@ import {
   buildStudioRequestMessages,
   classifyStudioRequestIntent,
   renderStudioContextUpdate,
+  requireStudioOutput,
   sameStudioContextSelection,
   sanitizeStudioOutput,
   studioContextFingerprintPayload,
@@ -79,6 +80,11 @@ assert.match(requestMessages[2].content, /<writer_request>[\s\S]*Remove the \[P\
 assert.equal(classifyStudioRequestIntent("Why did you revert to the original text?"), "explain");
 assert.equal(classifyStudioRequestIntent("Explain the problem and rewrite sequence 3."), "transform");
 assert.equal(classifyStudioRequestIntent("Remove the formatting tags."), "transform");
+assert.throws(
+  () => requireStudioOutput("  \n"),
+  /received no text from the AI provider/,
+  "provider failures that collapse to an empty text stream must surface as a visible Studio error"
+);
 
 const taggedRevision = `[H3] Episode 1: The Stranger's Vow
 [P] SEQ 2 — CITY MARRIAGE REGISTRY STEPS
