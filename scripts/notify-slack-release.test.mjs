@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildSlackReleaseMessage,
+  curateCommitSubjects,
   escapeSlackText,
   parseReleaseNotes,
   postSlackRelease,
@@ -13,6 +14,45 @@ test("normalizes manual release notes", () => {
     "Second fix",
     "Third fix",
   ]);
+});
+
+test("curates user-facing notes from conventional commit subjects", () => {
+  assert.deepEqual(curateCommitSubjects([
+    "fix(export): preserve landscape chapter headings",
+    "fix(predefined): generate visual intention pairs",
+    "fix(landscape): remove episode cliffhanger pressure",
+    "fix(landscape): align chapter milestone guidance",
+    "fix(plot-lab): separate portrait and landscape contracts",
+    "fix(predefined): decouple visual and sequence tags",
+    "test(plot-lab): align orientation copy assertions",
+  ]), [
+    "Imports & exports: Preserve Landscape chapter headings so imported episodes stay in the correct chapter.",
+    "Predefined Episodes: Generate paired Visual and Intention tags and keep Visual density independent from sequence-level Drama and Intention tags.",
+    "Portrait & Landscape planning: Stop forcing a cliffhanger on every Landscape episode; use chapter-specific milestone guidance; and keep Portrait and Landscape planning rules separate.",
+  ]);
+});
+
+test("hides maintenance-only commit subjects", () => {
+  assert.deepEqual(curateCommitSubjects([
+    "test(release): cover message formatting",
+    "chore: update dependencies",
+  ]), ["Maintenance and reliability updates."]);
+});
+
+test("turns the AI Studio release into writer-facing outcomes", () => {
+  assert.deepEqual(curateCommitSubjects([
+    "fix(ai): prefer local environment provider keys",
+    "fix(ai-studio): surface empty provider responses",
+    "fix(ai-studio): preserve conversational revisions",
+  ]), [
+    "AI Studio: Show a clear error when the AI provider returns no response and keep the latest revision during follow-up edits instead of reverting to older source text.",
+  ]);
+});
+
+test("does not publish unfamiliar technical implementation language", () => {
+  assert.deepEqual(curateCommitSubjects([
+    "fix(runtime): change provider stream hash schema",
+  ]), ["Maintenance and reliability updates."]);
 });
 
 test("builds a release message for the configured channel", () => {

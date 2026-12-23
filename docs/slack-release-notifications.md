@@ -36,7 +36,7 @@ else
 fi
 ```
 
-The notifier generates notes from non-merge commit subjects in the deployed range and falls back to first-parent subjects. `RELEASE_NOTES` can override the generated notes with newline-separated text for an intentionally curated release.
+The notifier turns conventional non-merge commit subjects into user-facing notes: it removes test/chore/build noise, groups related changes by product area, translates known Writer changes into plain language, and suppresses unfamiliar implementation jargon such as provider keys, hashes, schemas, and migrations. It falls back to a maintenance note when a range contains only internal work. `RELEASE_NOTES` can still override the generated notes with newline-separated text for an intentionally curated release.
 
 Slack notification failure is non-fatal to the application deployment. The deployment log retains the warning for operational follow-up.
 
