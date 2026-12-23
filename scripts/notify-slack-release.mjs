@@ -7,6 +7,7 @@ const DEFAULT_REPOSITORY_URL = "https://github.com/Terra-Git-Admin/ai-native-wri
 const MAX_NOTES = 12;
 const HIDDEN_COMMIT_TYPES = new Set(["build", "chore", "ci", "docs", "style", "test"]);
 const RELEASE_GROUPS = new Map([
+  ["ai-studio", "AI Studio"],
   ["export", "Imports & exports"],
   ["predefined", "Predefined Episodes"],
   ["plot-lab", "Portrait & Landscape planning"],
@@ -19,7 +20,13 @@ const USER_FACING_SUMMARIES = new Map([
   ["align chapter milestone guidance", "Use chapter-specific milestone guidance"],
   ["separate portrait and landscape contracts", "Keep Portrait and Landscape planning rules separate"],
   ["decouple visual and sequence tags", "Keep Visual density independent from sequence-level Drama and Intention tags"],
+  ["preserve conversational revisions", "Keep the latest revision during follow-up edits instead of reverting to older source text"],
+  ["surface empty provider responses", "Show a clear error when the AI provider returns no response"],
 ]);
+const INTERNAL_ONLY_SUMMARIES = new Set([
+  "prefer local environment provider keys",
+]);
+const TECHNICAL_ONLY_WORDS = /\b(api|database|dependency|env|environment|hash|key|lineage|migration|provider|refactor|schema|sha|stream|telemetry)\b/i;
 
 function clean(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -58,7 +65,10 @@ function groupLabel(scope) {
 
 function userFacingSummary(summary) {
   const normalized = clean(summary).replace(/\s+/g, " ").replace(/[.!]+$/, "");
-  return USER_FACING_SUMMARIES.get(normalized.toLowerCase()) || sentenceCase(normalized);
+  const lower = normalized.toLowerCase();
+  if (USER_FACING_SUMMARIES.has(lower)) return USER_FACING_SUMMARIES.get(lower);
+  if (INTERNAL_ONLY_SUMMARIES.has(lower) || TECHNICAL_ONLY_WORDS.test(normalized)) return "";
+  return sentenceCase(normalized);
 }
 
 function lowerFirst(value) {

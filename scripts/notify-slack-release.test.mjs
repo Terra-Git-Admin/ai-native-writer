@@ -39,6 +39,22 @@ test("hides maintenance-only commit subjects", () => {
   ]), ["Maintenance and reliability updates."]);
 });
 
+test("turns the AI Studio release into writer-facing outcomes", () => {
+  assert.deepEqual(curateCommitSubjects([
+    "fix(ai): prefer local environment provider keys",
+    "fix(ai-studio): surface empty provider responses",
+    "fix(ai-studio): preserve conversational revisions",
+  ]), [
+    "AI Studio: Show a clear error when the AI provider returns no response and keep the latest revision during follow-up edits instead of reverting to older source text.",
+  ]);
+});
+
+test("does not publish unfamiliar technical implementation language", () => {
+  assert.deepEqual(curateCommitSubjects([
+    "fix(runtime): change provider stream hash schema",
+  ]), ["Maintenance and reliability updates."]);
+});
+
 test("builds a release message for the configured channel", () => {
   const payload = buildSlackReleaseMessage({
     channel: "C_RELEASE_NOTES",
