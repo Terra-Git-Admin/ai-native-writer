@@ -15,6 +15,7 @@ const DIALOGUE_RE = /^\s*([^:\n]+?)(?:\s+\(([^)]*)\))?:\s*(.+?)\s*$/;
 const TONE_RE = /\s+\[[^\]]+\]\s*$/;
 const VISUAL_LINE_RE = /^\s*\(Visual:\s*\S.*\)\s*$/;
 const INTENTION_LINE_RE = /^\s*\(Intention:\s*\S.*\)\s*$/;
+const PRODUCTION_FACT_LINE_RE = /^\s*\((?:Narrative Day|Appearance Requirement|Continuity Fact|Appearance Effect|Group Requirement):\s*\S.*\)\s*$/;
 const CONCRETE_TOKEN_RE = /(?:[$€£¥₹]\s*\d[\d.,]*|\b\d[\d.,]*(?:%|:\d\d|\/[\d/]+|-\d+)?\b)/g;
 
 export function normalizePredefinedLabReadableOutput(script: string): string {
@@ -41,7 +42,7 @@ function modalityFromParenthetical(value: string): DialogueFingerprintEntry["mod
 }
 
 function parseDialogueLine(line: string): (DialogueFingerprintEntry & { performance: string }) | null {
-  if (/^\s*\((?:Visual|Drama|Intention):/i.test(line) || /^\s*(?:Episode\b|Seq\s+\d+\b)/i.test(line)) return null;
+  if (/^\s*\((?:Visual|Drama|Intention):/i.test(line) || PRODUCTION_FACT_LINE_RE.test(line) || /^\s*(?:Episode\b|Seq\s+\d+\b)/i.test(line)) return null;
   const match = line.match(DIALOGUE_RE);
   if (!match) return null;
   const speaker = normalizeSpeaker(match[1]);
@@ -93,6 +94,13 @@ function visualLines(script: string): string[] {
   return script
     .split(/\r?\n/)
     .filter((line) => VISUAL_LINE_RE.test(line))
+    .map((line) => line.trim());
+}
+
+export function productionFactLines(script: string): string[] {
+  return script
+    .split(/\r?\n/)
+    .filter((line) => PRODUCTION_FACT_LINE_RE.test(line))
     .map((line) => line.trim());
 }
 
@@ -245,6 +253,10 @@ function preservationErrors(before: string, after: string): string[] {
     errors.push("Legacy drafts without Intention lines must not be backfilled during enhancement.");
   } else if (JSON.stringify(beforeIntentions) !== JSON.stringify(afterIntentions)) {
     errors.push("Existing Intention lines were changed, removed, added, or reordered.");
+  }
+  const beforeProductionFacts = productionFactLines(before);
+  if (JSON.stringify(beforeProductionFacts) !== JSON.stringify(productionFactLines(after))) {
+    errors.push("Production story-fact markers were changed, removed, added, or reordered.");
   }
   const beforeSpeakers = new Set(dialogueFingerprint(before).map((entry) => entry.speaker));
   const afterSpeakers = new Set(dialogueFingerprint(after).map((entry) => entry.speaker));

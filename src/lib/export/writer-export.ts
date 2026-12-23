@@ -5,36 +5,51 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { tiptapJsonToTagged } from "@/lib/ai/context-engine";
 import {
   filterTiptapEpisodesByRange,
+  parseCharacterEntities,
   parseH2Entities,
+  parsePredefinedProductionFacts,
   parseSeriesOverview,
   parsePredefinedEpisodes,
   type EpisodeRange,
 } from "./tiptap-parser";
+import type { EpisodeProductionFacts, ProductionClassification } from "@/lib/production-continuity";
 import { capturePredefinedTiptapSnapshots, captureTextSnapshot } from "@/lib/lineage/content-lineage";
 import { contentHash, logEvent } from "@/lib/saveTrace";
 
 export interface WriterExportPredefinedSnapshot {
   contentJson: string | null;
   contentTagged: string;
+  productionFacts: EpisodeProductionFacts[];
   updatedAt: string | null;
 }
 
-export interface WriterExportEntitySnapshot extends WriterExportPredefinedSnapshot {
+export interface WriterExportEntitySnapshot {
+  contentJson: string | null;
+  contentTagged: string;
   entities: Array<{ name: string; description: string }>;
+  updatedAt: string | null;
+}
+
+export interface WriterExportCharacterSnapshot extends Omit<WriterExportEntitySnapshot, "entities"> {
+  entities: Array<{
+    name: string;
+    description: string;
+    productionClassification: ProductionClassification | null;
+  }>;
 }
 
 export interface WriterExport {
   exportId: string;
   documentId: string;
   exportedAt: string;
-  version: 3;
+  version: 4;
   series: {
     title: string;
     summary: string;
     logline: string;
   };
   storyContext: {
-    characters: WriterExportEntitySnapshot;
+    characters: WriterExportCharacterSnapshot;
     locations: WriterExportEntitySnapshot;
   };
   predefinedEpisodes: WriterExportPredefinedSnapshot;
@@ -86,6 +101,7 @@ export async function buildExport(
   const predefinedEpisodes: WriterExportPredefinedSnapshot = {
     contentJson: selectedEpisodesContent,
     contentTagged: tiptapJsonToTagged(selectedEpisodesContent ?? null),
+    productionFacts: parsePredefinedProductionFacts(selectedEpisodesContent),
     updatedAt: episodesTab?.updatedAt.toISOString() ?? null,
   };
   const entitySnapshot = (tab: typeof charactersTab): WriterExportEntitySnapshot => ({
@@ -94,15 +110,21 @@ export async function buildExport(
     entities: parseH2Entities(tab?.content ?? null),
     updatedAt: tab?.updatedAt.toISOString() ?? null,
   });
+  const characterSnapshot = (tab: typeof charactersTab): WriterExportCharacterSnapshot => ({
+    contentJson: tab?.content ?? null,
+    contentTagged: tiptapJsonToTagged(tab?.content ?? null),
+    entities: parseCharacterEntities(tab?.content ?? null),
+    updatedAt: tab?.updatedAt.toISOString() ?? null,
+  });
 
   const writerExport: WriterExport = {
     exportId,
     documentId,
     exportedAt: now.toISOString(),
-    version: 3,
+    version: 4,
     series: { title: documentTitle, summary, logline },
     storyContext: {
-      characters: entitySnapshot(charactersTab),
+      characters: characterSnapshot(charactersTab),
       locations: entitySnapshot(locationsTab),
     },
     predefinedEpisodes,

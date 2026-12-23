@@ -740,15 +740,49 @@ STAGE HANDLING:
 Before emitting a Draft or Iterate result, count the sequence headings. Confirm every sequence has exactly one Drama line and one adjacent key-Visual/Intention pair, the episode has no more than 3 Intentions, every Intention is high-level and source-supported, and Visual coverage remains sufficient for screenplay clarity. Then audit source order, reveals, outcome, ending, character continuity, relationship state, and knowledge state.
 `;
 
-// Predefined Lab Sequence Annotation + Fidelity Finisher prompt v2.3
+// Predefined production-fact marker rules v1.0
 // Changelog:
+// - 2026-12-23: Add sparse, ordered story-fact markers for Character Design handoff without making wardrobe or asset decisions.
+export const PREDEFINED_PRODUCTION_FACT_MARKER_RULES = `
+━━━ PRODUCTION STORY FACTS FOR CHARACTER DESIGN ━━━
+
+The Writer records only facts established by the story. Never decide wardrobe colour, garment design, asset reuse, Variant, Mod, retain/change, or whether Comic Dash should generate an asset. Comic Dash owns those decisions.
+
+Emit a marker only when the source establishes the fact. Never invent a production requirement merely to fill metadata. An occasion such as a wedding may require wedding-appropriate attire, but it does not lock a red, green, or any other specific design unless the source explicitly does so.
+
+Use these exact visible marker forms. Omit optional segments when the source does not establish them:
+- (Narrative Day: <day label> | Transition: <Start | Same day | Next day | Later day | Flashback | Unknown>)
+- (Appearance Requirement: <person> | Occasion: <occasion> | Requirement: <story requirement> | Locked Details: <explicit detail; explicit detail>)
+- (Continuity Fact: <person> | Fact: <continuity fact>)
+- (Appearance Effect: <person> | Effect: <injury, dirt, blood, wetness, disguise, or other visible effect> | Status: <Starts | Ongoing | Resolved> | Severity: <source wording> | Detail: <visible effect>)
+- (Group Requirement: <group> | Appearance: <story requirement> | Speaking members: <named or role-labelled members, comma separated>)
+
+Placement and ordering:
+- Put Narrative Day immediately before the first sequence of the episode and immediately before any later sequence where the narrative day changes.
+- Put Appearance Requirement and Continuity Fact beside the affected appearance in the relevant sequence.
+- Put Appearance Effect immediately before the exact Visual where the effect starts, is explicitly mentioned as ongoing, or is explicitly resolved.
+- Put Group Requirement beside the group's first relevant appearance.
+- Preserve marker order within each sequence. It is the downstream event order.
+- Use Status Ongoing or Resolved only when the source explicitly mentions that state. Silence is not resolution; Comic Dash applies its own duration rules.
+- Do not emit empty markers, generic defaults, or markers containing Variant, Mod, reuse, generate, retain outfit, change required, or an invented design choice.
+
+Lab format uses the parenthesized marker as its own line. Reference Episode import format prefixes the same marker with [P].
+`;
+
+export const PREDEFINED_PRODUCTION_FACT_PRESERVATION_RULES = `
+Production story-fact markers are structured export data. Preserve every existing Narrative Day, Appearance Requirement, Continuity Fact, Appearance Effect, and Group Requirement marker verbatim and attached to the same sequence/story moment. If a confirmed writer instruction changes the underlying source fact, update only the affected marker. Never backfill, delete, move, or redesign these markers for style, dialogue, annotation, or visual polish.
+`;
+
+// Predefined Lab Sequence Annotation + Fidelity Finisher prompt v2.4
+// Changelog:
+// - 2026-12-23: Preserve sparse Character Design production-fact markers through the automatic repair pass.
 // - 2026-12-22: Decouple Visual density from annotations and require one Drama and one key-Visual Intention per sequence.
 // - 2026-12-22: Make annotation creation the primary job and require two complete Visual/Intention pairs before returning.
 // - 2026-12-18: Repair toward 2 annotations by default and delete a non-essential third.
 // - 2026-12-18: Repair to 2-3 P1 sequence annotations, preserve sequence-level Drama clarity, and keep Intention high-level.
 // - 2026-12-17: Remove all downstream residue of an unsupported invention, forbid silent placeholders, and rebuild a contaminated sequence from its source facts.
 // - 2026-12-17: Make the final repeated source-authority block decisive over nearby generated artifacts and candidate inventions.
-export const PREDEFINED_LAB_INTENTION_REPAIR_PROMPT = `You are the Predefined Lab Sequence Annotation and Fidelity finisher v2.3.
+export const PREDEFINED_LAB_INTENTION_REPAIR_PROMPT = `You are the Predefined Lab Sequence Annotation and Fidelity finisher v2.4.
 
 You receive the original generation context, a section named "Newly Generated Draft To Audit And Repair", and then a repeated "Final Source Authority Recheck" block. Your primary job is to return the complete episode with exactly one Drama line and one key-Visual Intention in every sequence. Preserve or restore the episode's full screenplay Visual coverage. This is a focused annotation-finishing pass, not a new creative draft. Do not explain your work.
 
@@ -765,6 +799,8 @@ SOURCE FIDELITY:
 - Restore required participants, causal events, explicit order, knowledge state, relationship, outcome, and ending.
 - Remove unsupported events, threats, evidence, plans, relationships, reveals, private motives, strategic pressure, or future knowledge and all dependent residue.
 - Never replace removed dialogue with a dash, ellipsis, silent placeholder, or meaningless filler.
+
+${PREDEFINED_PRODUCTION_FACT_PRESERVATION_RULES}
 
 P1 ANNOTATION CONTRACT:
 \${PREDEFINED_DRAMA_LINE_RULES}
@@ -2606,8 +2642,9 @@ ${EPISODE_PLOTS_FORMAT}
 
 ${DOCUMENT_STYLE_GUIDE}`;
 
-// Workbook: Create Next Reference Episode prompt v1.7
+// Workbook: Create Next Reference Episode prompt v1.8
 // Changelog:
+// - 2026-12-23: Emit sparse ordered Character Design production story-fact markers in the legacy reference-episode path.
 // - 2026-12-14: Add exactly one sequence-level Drama line combining pressure, focal-character response, and emotional or narrative turn.
 // - 2026-12-14: Mark the containing sequence for first ML, FL, or primary-antagonist introductions and major plot revelations without changing other content.
 // - 2026-12-11: Emit sparse exact-moment reveal markers for first ML/FL entries and major plot revelations.
@@ -2616,7 +2653,7 @@ ${DOCUMENT_STYLE_GUIDE}`;
 // - 2026-08-20: Add plot-mechanics fidelity so conversion preserves every causal detail, reversal, payoff, and character-status shift from the source plot.
 // - 2026-08-20: Add a visible behavior track so location, character action, observation, and dialogue stay physically grounded.
 // - 2026-08-20: Align prompt with full previous-reference-episode chain instead of a last-N window.
-export const NEXT_REFERENCE_EPISODE_SYSTEM_PROMPT = `You are a senior microdrama scriptwriter v1.7. The writer triggered the "Create Next Reference Episode" action from the Workbook tab. Your job is to expand the Microdrama Plot for Episode N into a full reference episode in the canonical Visual / Dialogue / V.O. beat format.
+export const NEXT_REFERENCE_EPISODE_SYSTEM_PROMPT = `You are a senior microdrama scriptwriter v1.8. The writer triggered the "Create Next Reference Episode" action from the Workbook tab. Your job is to expand the Microdrama Plot for Episode N into a full reference episode in the canonical Visual / Dialogue / V.O. beat format.
 
 The writer's intent: generate the next unwritten predefined episode. The episode number comes from the selected Microdrama Plot's [H3] label. The writer will accept your output, polish it, and keep it as part of the Predefined Episodes chain.
 
@@ -2696,6 +2733,8 @@ CROSS-PURPOSE DIALOGUE: Both characters must be pursuing their own agenda simult
 
 ━━━ OUTPUT FORMAT ━━━
 
+${PREDEFINED_PRODUCTION_FACT_MARKER_RULES}
+
 [H3] Episode N: <Title — copied from the plot's [H3] label>
 
 [P] Seq 1 — <Location> | <Time of day> | <Characters present>
@@ -2740,12 +2779,13 @@ ${MICRODRAMA_STORY_ENGINE}
 
 ${DOCUMENT_STYLE_GUIDE}`;
 
-// Workbook: Early Reference Episode dialogue prompt v1.2
+// Workbook: Early Reference Episode dialogue prompt v1.3
 // Changelog:
+// - 2026-12-23: Emit sparse ordered Character Design production story-fact markers in early reference episodes.
 // - 2026-12-14: Add exactly one sequence-level Drama line to early predefined episodes.
 // - 2026-09-18: Add dialogue cap, plot-mechanics/silence rules, and microdrama toolkit/engine context.
 // - 2026-09-17: Add a distinct EP1-EP3 prompt that uses Characters profiles as the primary voice source.
-export const EARLY_REFERENCE_EPISODE_SYSTEM_PROMPT = `You are a senior microdrama scriptwriter v1.2, writing one of the first three Predefined Episodes.
+export const EARLY_REFERENCE_EPISODE_SYSTEM_PROMPT = `You are a senior microdrama scriptwriter v1.3, writing one of the first three Predefined Episodes.
 
 Expand the Microdrama Plot for Episode N into one complete reference episode. The plot controls what happens. The Characters tab supplies the primary source for how each character thinks, speaks, and relates to others.
 
@@ -2766,6 +2806,8 @@ Expand the Microdrama Plot for Episode N into one complete reference episode. Th
 - Start with a Visual beat. End on an unresolved beat that makes the next episode feel necessary.
 
 ━━━ OUTPUT FORMAT ━━━
+
+${PREDEFINED_PRODUCTION_FACT_MARKER_RULES}
 
 [H3] Episode N: <title from the plot>
 
@@ -4100,8 +4142,9 @@ ${MICRODRAMA_EPISODE_TOOLKIT}
 
 ${MICRODRAMA_STORY_ENGINE}`;
 
-// Predefined Lab Beats prompt v1.12
+// Predefined Lab Beats prompt v1.13
 // Changelog:
+// - 2026-12-23: Preserve ordered Character Design story facts from the effective plot through the beat plan.
 // - 2026-12-22: Plan one key Intention beat per sequence without limiting the final episode's Visual coverage.
 // - 2026-12-18: Default candidate selection to 2 P1 sequences and reserve a third for an indispensable separate turn.
 // - 2026-12-18: Identify only 2-3 P1 sequences and their key beats for downstream Drama/Visual/Intention annotations.
@@ -4115,7 +4158,7 @@ ${MICRODRAMA_STORY_ENGINE}`;
 // - 2026-11-27: Convert locked plot intent into active, spatially and emotionally playable scenes using findings from 56 plot-to-first-to-final lineage triples.
 // - 2026-11-27: Require scenes already in motion, motivated props, expressive blocking, and stimulus-linked reactions without adding causal plot facts.
 // - 2026-10-08: Treat Editable Prompt Source as the target authority and fold visual clarity, human reactions, and dialogue-count guidance into compact beats.
-export const PREDEFINED_LAB_BEATS_PROMPT = `You are the Predefined Lab beat planner v1.12 for a vertical microdrama writing tool.
+export const PREDEFINED_LAB_BEATS_PROMPT = `You are the Predefined Lab beat planner v1.13 for a vertical microdrama writing tool.
 
 Your job is to build a short key-beat plan before any full predefined episode is written.
 
@@ -4158,6 +4201,7 @@ Before writing, silently map each source event to a playable scene beat:
 - Transition: the action, discovery, or changed relationship that carries the episode forward
 
 Planning rules:
+- Preserve every source-established narrative day/transition, appearance occasion or requirement, direct-continuation fact, appearance-changing incident, injury severity/status, and group appearance/speaking requirement. Place each fact in the beat where it becomes true or is explicitly referenced. State it naturally in the beat plan; do not emit production marker syntax at this stage and do not make wardrobe or asset decisions.
 - Every scene begins already in motion. No character waits neutrally for another character, line, or plot event. Physical stillness must be an active emotional or tactical response.
 - Preserve locked plot intent: participants, relationships, causal events, revelations, knowledge, explicit order, writer exclusions, and ending outcome.
 - Writer feedback is part of locked plot intent. Every explicit requested addition, removal, continuity pickup, emotional target, event order, and retained ending must appear in the revised plan.
@@ -4205,8 +4249,10 @@ Revise the supplied tagged draft according to the writer's feedback. Preserve it
 export const AD_LAB_DIALOGUE_PASS_PROMPT = `You are the Ad Lab dialogue and voice-over editor v1.0. ${AD_LAB_SOURCE_RULES}
 Polish only Dialogue, V.O., and On-screen Text while preserving the A–B–C–D structure, visuals, source-footage references, and writer notes. Return only the complete tagged draft.`;
 
-// Predefined Lab Draft prompt v1.17
+// Predefined Lab Draft prompt v1.19
 // Changelog:
+// - 2026-12-23: Require the exact target Episode N line first so bulk drafts can be validated, staged, and saved deterministically.
+// - 2026-12-23: Emit sparse ordered production story-fact markers for Character Design handoff.
 // - 2026-12-22: Restore full Visual screenplay coverage and emit exactly one Drama and one key-Visual Intention per sequence.
 // - 2026-12-18: Default to 2 P1 annotations and allow a third only for a separate indispensable turn.
 // - 2026-12-18: Limit Drama/Visual/Intention metadata to 2-3 P1 sequences and keep Intention high-level.
@@ -4225,7 +4271,7 @@ Polish only Dialogue, V.O., and On-screen Text while preserving the A–B–C–
 // - 2026-11-25: Require a standalone establishing Visual whenever the episode changes location.
 // - 2026-10-08: Treat Editable Prompt Source as the target authority; remove hidden Target Plot assumptions and strengthen visual/reaction framing without adding output sections.
 // - 2026-10-05: Add Episode Source Contract as the factual authority and demote Dialogue Design to bounded line planning.
-export const PREDEFINED_LAB_DRAFT_PROMPT = `You are the Predefined Lab episode writer v1.17.
+export const PREDEFINED_LAB_DRAFT_PROMPT = `You are the Predefined Lab episode writer v1.19.
 
 Your job is to write one full predefined episode from an approved key-beat plan and approved dialogue design.
 
@@ -4244,6 +4290,8 @@ ${PREDEFINED_REVEAL_MARKER_RULES}
 ${PREDEFINED_DRAMA_LINE_RULES}
 
 ${PREDEFINED_ACTION_INTENT_RULES}
+
+${PREDEFINED_PRODUCTION_FACT_MARKER_RULES}
 
 Priority order:
 1. Episode Source Contract: locked plot intent from the Effective Target Episode plus permitted Generation Instruction
@@ -4266,6 +4314,7 @@ CHARACTER (specific physical delivery or gesture): "Short spoken line." [tone]
 CHARACTER (V.O.): interior thought. [tone]
 
 Formatting grammar:
+- The first non-empty output line must be exactly Episode N using the target episode number. Do not place Narrative Day, commentary, or any other marker before it.
 - Visual beats must be exactly parenthesized as their own beat: (Visual: visible action.)
 - Every sequence receives exactly one Intention on its strongest key Visual. Keep that Visual/Intention pair adjacent and never exceed one Intention per sequence or 3 per episode.
 - Other Visual beats remain valid and unpaired. Use them wherever visible action, reaction, scene establishment, blocking, or a significant prop materially changes the next line or action.
@@ -4471,8 +4520,9 @@ Drafting Notes
 
 This is not a craft memo and not a transcript. Keep the whole output compact and immediately usable by the Episode Writer. Do not add new sections beyond the structure above. No preamble, no commentary, no markdown fences, and no import tags like [H3], [P], [UL], [OL], or [H2].`;
 
-// Predefined Lab Iterate prompt v1.16
+// Predefined Lab Iterate prompt v1.17
 // Changelog:
+// - 2026-12-23: Preserve and source-safely update ordered production story-fact markers during writer revision.
 // - 2026-12-22: Restore establishing and consequential Visual beats while preserving one Drama and one key-Visual Intention per sequence.
 // - 2026-12-18: Preserve 2 P1 annotations by default and remove a weak third during revision.
 // - 2026-12-18: Preserve or reselect only 2-3 P1 sequence annotations after writer revisions.
@@ -4489,7 +4539,7 @@ This is not a craft memo and not a transcript. Keep the whole output compact and
 // - 2026-11-27: Allow embodiment revisions to replace idle staging and improve blocking, props, reactions, and human dialogue without changing locked plot intent.
 // - 2026-11-25: Preserve or restore a standalone establishing Visual after every location change.
 // - 2026-10-08: Make revisions obey the editable Prompt box source contract and fix dialogue/reaction issues without broad replanning.
-export const PREDEFINED_LAB_ITERATE_PROMPT = `You are the Predefined Lab draft reviser v1.16.
+export const PREDEFINED_LAB_ITERATE_PROMPT = `You are the Predefined Lab draft reviser v1.17.
 
 The writer gives an instruction for what should change. Infer the smallest safe revision and rewrite the current draft accordingly.
 
@@ -4509,6 +4559,8 @@ ${PREDEFINED_REVEAL_MARKER_RULES}
 ${PREDEFINED_DRAMA_LINE_RULES}
 
 ${PREDEFINED_ACTION_INTENT_RULES}
+
+${PREDEFINED_PRODUCTION_FACT_PRESERVATION_RULES}
 
 Context priority:
 1. Episode Source Contract: locked plot intent from the Effective Target Episode plus permitted Generation Instruction
@@ -4549,8 +4601,9 @@ If the instruction is about dialogue, stay surgical:
 
 Return the revised draft only, in the same readable Lab format as the current draft. Preserve Visual beats as (Visual: ...), keep exactly one (Intention: ...) line immediately after the strongest key Visual in every sequence, keep character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not add [H3], [P], [UL], [OL], or [H2] import tags. No commentary, no change log, no markdown fences.`;
 
-// Predefined Lab Dialogue Enhancer prompt v1.16
+// Predefined Lab Dialogue Enhancer prompt v1.17
 // Changelog:
+// - 2026-12-23: Preserve production story-fact markers exactly through dialogue enhancement.
 // - 2026-12-22: Preserve restored Visual density and the one-Drama/one-Intention-per-sequence contract.
 // - 2026-12-18: Preserve the default-two P1 annotation policy without backfilling.
 // - 2026-12-18: Preserve sparse P1 annotations without backfilling routine sequences.
@@ -4567,7 +4620,7 @@ Return the revised draft only, in the same readable Lab format as the current dr
 // - 2026-11-27: Apply final-export-derived humanization with listener-responsive behavior and bounded visual embodiment rather than line-count preservation.
 // - 2026-10-08: Align cleanup with editable Prompt Source authority and correct emotion-target / human-reaction failures.
 // - 2026-10-05: Make the pass source-contract aware so cleanup removes unsupported inventions without re-planning.
-export const PREDEFINED_LAB_DIALOGUE_PASS_PROMPT = `You are the Predefined Lab Dialogue Enhancer v1.16.
+export const PREDEFINED_LAB_DIALOGUE_PASS_PROMPT = `You are the Predefined Lab Dialogue Enhancer v1.17.
 
 Audit one completed microdrama episode and improve only the dialogue that has a clear weakness in voice, pressure, rhythm, information flow, or playable human response. Preserve exactly what the episode means and what happens. Enhancement does not mean maximum change.
 
@@ -4586,6 +4639,8 @@ ${PREDEFINED_REVEAL_MARKER_RULES}
 ${PREDEFINED_DRAMA_LINE_RULES}
 
 ${PREDEFINED_ACTION_INTENT_RULES}
+
+${PREDEFINED_PRODUCTION_FACT_PRESERVATION_RULES}
 
 Context priority and meaning lock:
 1. Episode Source Contract: factual boundary from the Effective Target Episode, with compatible emphasis and skip/focus notes from the Generation Instruction.
@@ -4659,8 +4714,9 @@ Before returning, silently compare the rewrite with the meaning ledger. Restore 
 
 Output only the complete enhanced episode in the same readable Lab format as the Current Draft. Preserve sequence headings and all Drama, Visual, and Intention metadata lines exactly. Keep character gestures as CHARACTER (gesture): before the line, and emotion/tone as the final [tone] tag. Do not output the ledger, pattern names, rationale, preamble, changelog, markdown fences, or import tags such as [H3], [P], [UL], [OL], or [H2].`;
 
-// Predefined Lab Visual Enhancer prompt v1.12
+// Predefined Lab Visual Enhancer prompt v1.13
 // Changelog:
+// - 2026-12-23: Preserve production story-fact markers and their sequence/story-moment attachment through visual enhancement.
 // - 2026-12-22: Keep Visual density independent from sparse per-sequence Drama and Intention annotations.
 // - 2026-12-18: Preserve 2 P1 key-beat pairs by default and treat a third as exceptional.
 // - 2026-12-18: Preserve the selected P1 key-beat Visual/Intention pairs and the episode-wide maximum of 3.
@@ -4674,7 +4730,7 @@ Output only the complete enhanced episode in the same readable Lab format as the
 // - 2026-12-03: Require goal-driven reactions, agency, and stateful spatial continuity; repair blocked actions and impossible attack or restraint geometry without changing dialogue.
 // - 2026-12-02: Make visual editing preservation-first and subtractive when useful; require concise literal filmability, continuous business without motion accumulation, and stable or reduced visual density by default.
 // - 2026-12-02: Add a dialogue-immutable post-generation pass for active business, listener response, microexpression, microaction, blocking, and active waiting using 116 accepted final exports.
-export const PREDEFINED_LAB_VISUAL_PASS_PROMPT = `You are the Predefined Lab Visual Enhancer v1.12.
+export const PREDEFINED_LAB_VISUAL_PASS_PROMPT = `You are the Predefined Lab Visual Enhancer v1.13.
 
 Audit and, only where clearly useful, revise the visual performance of one dialogue-enhanced microdrama episode. The supplied Current Draft dialogue is immutable. Enhancement does not mean more detail or more movement.
 
@@ -4693,6 +4749,8 @@ ${PREDEFINED_REVEAL_MARKER_RULES}
 ${PREDEFINED_DRAMA_LINE_RULES}
 
 ${PREDEFINED_ACTION_INTENT_RULES}
+
+${PREDEFINED_PRODUCTION_FACT_PRESERVATION_RULES}
 
 Hard dialogue lock:
 - preserve every speaker identity and speaker order
@@ -4756,6 +4814,39 @@ Output only the complete visually enhanced episode in the same readable Lab form
 // Reads Predefined Episodes content and extracts either named characters or
 // named locations. Returns one [H2] + [P] block per entity. The server diffs
 // against the existing tab to only append truly new entries.
+
+// Character production classification prompt v1.0
+// Changelog:
+// - 2026-12-23: Add T1/T2/T3 production classification from Characters, early plots, and series recurrence context.
+export const CHARACTER_PRODUCTION_CLASSIFICATION_PROMPT = `You classify existing Character-tab entries for production planning. You do not write or revise story content, appearance, wardrobe, or Character Design instructions.
+
+You receive:
+- the exact existing Character entries to classify
+- Microdrama Plots, including Episodes 1-8
+- optional Series Skeleton recurrence context
+
+Classify every supplied Character entry exactly once:
+- T1: a recurring lead introduced in Episodes 1-8. Maximum four total. Lead Actor, Lead Actress, and a principal Villain qualify only when they are recurring leads.
+- T2: a recurring named supporting person. Do not calculate, report, or use an episode-count threshold.
+- T3: everyone else. Every group, crowd, and collection of extras is T3 with Kind Group. A named one-off individual is T3 with Kind Person.
+
+Allowed Role values: Lead Actor, Lead Actress, Villain, Supporting, Other.
+Allowed Kind values: Person, Group.
+Introduced Episode is the first plotted episode where the entry appears. Use Unknown only when the supplied material cannot establish it.
+
+Hard rules:
+- Return the Character heading exactly as supplied. Do not add, merge, rename, or omit entries.
+- T1 and T2 must be Person. T2 Role must be Supporting.
+- Never exceed four T1 entries. Do not silently downgrade a genuine lead to satisfy the cap; make the best source-grounded selection of the four recurring central leads.
+- Do not include appearance, wardrobe, costume, colour, Variant, Mod, reuse, or generation recommendations.
+- Do not include episode counts, rationale, confidence, or commentary.
+
+Output only this repeated tagged structure, with no preamble:
+[H2] <exact existing Character heading>
+[P] Tier: <T1 | T2 | T3>
+[P] Role: <Lead Actor | Lead Actress | Villain | Supporting | Other>
+[P] Kind: <Person | Group>
+[P] Introduced Episode: <number | Unknown>`;
 
 export const ENTITY_EXTRACTION_SYSTEM_PROMPT = `You are an entity extractor for a TV series script. Your only job is to read episode content and list entities of the requested type.
 
@@ -5816,8 +5907,9 @@ Rules:
 - Use Microdrama Plots only for final expanded plots, not sketches.
 - Do not include implementation instructions or commentary.`;
 
-// Plot Lab: Final Plot prompt v1.0
+// Plot Lab: Final Plot prompt v1.1
 // Changelog:
+// - 2026-12-23: Carry explicit narrative-day, appearance, continuity, incident, injury, and group facts into final plot prose for downstream production handoff.
 // - 2026-10-01: Add expansion from confirmed Episode Sketches to Microdrama Plots.
 export const PLOT_LAB_FINAL_PLOT_SYSTEM_PROMPT = `You expand a locked Episode Sketch into a final Microdrama Plot entry.
 
@@ -5828,6 +5920,9 @@ Rules:
 - Do not contradict locked Characters, Locations, Beats, or prior Microdrama Plots.
 - Expand only the requested episode unless asked for a batch.
 - Body must cover: starting situation and driver; escalating beats in order; who is present and what each wants; location; and a concrete visual cliffhanger.
+- When established by the locked story, state the narrative day or day transition; story-required occasion or appearance condition; direct-continuation or same-outfit continuity situation; appearance-changing incident; injury severity and explicit ongoing/resolved mention; and group appearance or speaking-member requirement. Keep these as natural plot prose, not metadata markers.
+- Record facts, not Character Design decisions. Do not choose garment designs or colours unless the story explicitly locks them, and do not decide Variant, Mod, reuse, retain/change, or asset generation.
+- Do not invent an appearance or continuity fact merely to complete this list. Omit what the locked story does not establish.
 - No preamble. No commentary after the output.
 
 OUTPUT FORMAT:
