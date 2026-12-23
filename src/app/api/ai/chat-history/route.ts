@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { aiChatHistory, contentTextSnapshots, documents } from "@/lib/db/schema";
-import { and, eq, gt, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { captureStudioPlotSnapshots } from "@/lib/lineage/content-lineage";
 
@@ -15,6 +15,7 @@ type StudioTurnMetadata = {
     promptTemplateId?: string | null;
     promptTemplateHash?: string | null;
     generationStatus?: "completed" | "stopped";
+    requestIntent?: "explain" | "transform" | "general";
   };
   [key: string]: unknown;
 };
@@ -40,6 +41,24 @@ async function markStudioSnapshots(messageIds: string[], status: "trashed_by_use
         inArray(contentTextSnapshots.labTurnId, messageIds)
       )
     );
+}
+
+async function truncateHistoryFrom(
+  entry: { id: string; documentId: string; mode: string },
+  includeTarget: boolean,
+  status: "trashed_by_user" | "abandoned_by_reset"
+) {
+  const orderedEntries = await db
+    .select({ id: aiChatHistory.id })
+    .from(aiChatHistory)
+    .where(and(eq(aiChatHistory.documentId, entry.documentId), eq(aiChatHistory.mode, entry.mode)))
+    .orderBy(aiChatHistory.createdAt);
+  const targetIndex = orderedEntries.findIndex((item) => item.id === entry.id);
+  if (targetIndex < 0) return;
+  const ids = orderedEntries.slice(targetIndex + (includeTarget ? 0 : 1)).map((item) => item.id);
+  if (!ids.length) return;
+  await markStudioSnapshots(ids, status);
+  await db.delete(aiChatHistory).where(inArray(aiChatHistory.id, ids));
 }
 
 // GET /api/ai/chat-history?documentId=xxx — load history for a document
@@ -119,6 +138,7 @@ export async function POST(req: Request) {
     turn?.conversationId &&
     turn.userMessageId &&
     turn.generationStatus !== "stopped" &&
+    turn.requestIntent !== "explain" &&
     Number.isInteger(turn.turnIndex)
   ) {
     try {
@@ -163,9 +183,10 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { id, content } = (await req.json().catch(() => ({}))) as {
+  const { id, content, truncateLater } = (await req.json().catch(() => ({}))) as {
     id?: string;
     content?: string;
+    truncateLater?: boolean;
   };
   if (!id || !content?.trim()) {
     return NextResponse.json({ error: "id and content are required" }, { status: 400 });
@@ -194,6 +215,7 @@ export async function PATCH(req: Request) {
     turn?.conversationId &&
     turn.userMessageId &&
     turn.generationStatus !== "stopped" &&
+    turn.requestIntent !== "explain" &&
     Number.isInteger(turn.turnIndex)
   ) {
     try {
@@ -227,6 +249,9 @@ export async function PATCH(req: Request) {
       });
     }
   }
+  if (truncateLater && entry.mode === "studio") {
+    await truncateHistoryFrom(entry, false, "abandoned_by_reset");
+  }
   return NextResponse.json({ ok: true, metadata: storedMetadata });
 }
 
@@ -243,6 +268,7 @@ export async function DELETE(req: Request) {
 
   const url = new URL(req.url);
   const id = url.searchParams.get("id");
+  const fromId = url.searchParams.get("fromId");
   const documentId = url.searchParams.get("documentId");
   const afterId = url.searchParams.get("afterId");
   const mode = url.searchParams.get("mode");
@@ -258,26 +284,22 @@ export async function DELETE(req: Request) {
     if (!doc || doc.ownerId !== session.user.id) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
-    const laterEntries = await db
-      .select({ id: aiChatHistory.id })
-      .from(aiChatHistory)
-      .where(
-        and(
-          eq(aiChatHistory.documentId, entry.documentId),
-          eq(aiChatHistory.mode, mode ?? entry.mode),
-          gt(aiChatHistory.createdAt, entry.createdAt)
-        )
-      );
-    await markStudioSnapshots(laterEntries.map((item) => item.id), "abandoned_by_reset");
-    await db
-      .delete(aiChatHistory)
-      .where(
-        and(
-          eq(aiChatHistory.documentId, entry.documentId),
-          eq(aiChatHistory.mode, mode ?? entry.mode),
-          gt(aiChatHistory.createdAt, entry.createdAt)
-        )
-      );
+    await truncateHistoryFrom({ ...entry, mode: mode ?? entry.mode }, false, "abandoned_by_reset");
+    return NextResponse.json({ ok: true });
+  }
+
+  if (fromId) {
+    const entry = await db.query.aiChatHistory.findFirst({
+      where: eq(aiChatHistory.id, fromId),
+    });
+    if (!entry) return NextResponse.json({ ok: true });
+    const doc = await db.query.documents.findFirst({
+      where: eq(documents.id, entry.documentId),
+    });
+    if (!doc || doc.ownerId !== session.user.id) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    await truncateHistoryFrom({ ...entry, mode: mode ?? entry.mode }, true, "trashed_by_user");
     return NextResponse.json({ ok: true });
   }
 
@@ -329,7 +351,7 @@ export async function DELETE(req: Request) {
   }
 
   return NextResponse.json(
-    { error: "id, afterId, or documentId required" },
+    { error: "id, fromId, afterId, or documentId required" },
     { status: 400 }
   );
 }

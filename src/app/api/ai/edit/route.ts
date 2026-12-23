@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { streamText } from "ai";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -12,6 +13,7 @@ import {
   FORMAT_SYSTEM_PROMPT,
   CHAT_SYSTEM_PROMPT,
   AI_STUDIO_SYSTEM_PROMPT,
+  AI_STUDIO_PROMPT_VERSION,
   WORLD_STATE_SYSTEM_PROMPT,
   BEAT_GEN_SYSTEM_PROMPT,
   CAUSALITY_SYSTEM_PROMPT,
@@ -183,7 +185,7 @@ const AD_LAB_MODES: ReadonlySet<Mode> = new Set<Mode>([
   "ad_lab_beats", "ad_lab_dialogue_design", "ad_lab_draft", "ad_lab_iterate", "ad_lab_dialogue_pass",
 ]);
 
-async function getSystemPrompt(mode: Mode): Promise<string> {
+async function getSystemPrompt(mode: Mode): Promise<{ content: string; source: "code_dev" | "db" | "fallback" }> {
   const row = await db.query.prompts.findFirst({
     where: eq(prompts.id, mode),
   });
@@ -199,7 +201,10 @@ async function getSystemPrompt(mode: Mode): Promise<string> {
       codeLength: FALLBACK_PROMPTS[mode].length,
     });
   }
-  return useCodePrompt ? FALLBACK_PROMPTS[mode] : row?.content || FALLBACK_PROMPTS[mode];
+  return {
+    content: useCodePrompt ? FALLBACK_PROMPTS[mode] : row?.content || FALLBACK_PROMPTS[mode],
+    source,
+  };
 }
 
 export async function POST(req: Request) {
@@ -289,8 +294,9 @@ export async function POST(req: Request) {
   const orientation = documentId
     ? parseDocumentOrientation((await db.query.documents.findFirst({ where: eq(documents.id, documentId) }))?.orientation)
     : "portrait";
+  const resolvedSystemPrompt = await getSystemPrompt(safeMode);
   const baseSystemPrompt = composePromptForOrientation(
-    await getSystemPrompt(safeMode),
+    resolvedSystemPrompt.content,
     safeMode,
     orientation
   );
@@ -363,6 +369,22 @@ export async function POST(req: Request) {
     };
 
     const result = streamText(streamOptions);
+    if (safeMode === "studio") {
+      const promptHash = createHash("sha256").update(systemPrompt).digest("hex");
+      const requestHash = createHash("sha256")
+        .update(JSON.stringify({ system: systemPrompt, messages: streamOptions.messages }))
+        .digest("hex");
+      return result.toTextStreamResponse({
+        headers: {
+          "x-ai-model-id": requestedModelId,
+          "x-ai-prompt-id": "studio",
+          "x-ai-prompt-version": AI_STUDIO_PROMPT_VERSION,
+          "x-ai-prompt-source": resolvedSystemPrompt.source,
+          "x-ai-prompt-sha256": promptHash,
+          "x-ai-request-sha256": requestHash,
+        },
+      });
+    }
     return result.toTextStreamResponse();
   } catch (err) {
     const message = err instanceof Error ? err.message : "AI error";
