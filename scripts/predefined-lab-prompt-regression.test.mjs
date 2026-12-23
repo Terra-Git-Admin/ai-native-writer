@@ -32,8 +32,8 @@ assert.match(prompts, /Most episodes should have zero markers/);
 assert.match(prompts, /Seq N — Location \| time of day \| characters \(reveal\)/);
 assert.match(prompts, /Never put \(reveal\) on an episode heading, Visual beat, dialogue, V\.O\./);
 assert.match(prompts, /Do not rewrite dialogue, visuals, staging, beat order, or any other episode content merely to add the marker/);
-assert.match(prompts, /senior microdrama scriptwriter v1\.7/);
-assert.match(prompts, /senior microdrama scriptwriter v1\.2, writing one of the first three Predefined Episodes/);
+assert.match(prompts, /senior microdrama scriptwriter v1\.8/);
+assert.match(prompts, /senior microdrama scriptwriter v1\.3, writing one of the first three Predefined Episodes/);
 assert.match(prompts, /SEQUENCE DRAMA ANNOTATION \(ONE PER SEQUENCE; MAXIMUM 3\)/);
 assert.match(prompts, /Drama gives sequence-level clarity/);
 assert.match(prompts, /Immediately below every sequence heading/);
@@ -45,7 +45,7 @@ assert.match(prompts, /character named in Intention must drive the paired Visual
 assert.match(prompts, /Every sequence gets one Drama line and one Intention attached to its strongest key Visual/);
 assert.match(prompts, /Other Visual lines remain unpaired/);
 assert.match(prompts, /choose a better-supported key Visual rather than inventing a motive/);
-assert.match(prompts, /Predefined Lab Sequence Annotation \+ Fidelity Finisher prompt v2\.3/);
+assert.match(prompts, /Predefined Lab Sequence Annotation \+ Fidelity Finisher prompt v2\.4/);
 assert.match(prompts, /Do not use Visual count as the annotation count/);
 assert.match(prompts, /one Drama and one adjacent key-Visual\/Intention pair in every sequence/);
 assert.match(prompts, /Never emit an unlabeled standalone action in parentheses/);
@@ -53,7 +53,7 @@ assert.match(prompts, /Visual lines are not capped/);
 assert.match(prompts, /Key Beats: silently identify each sequence's decisive turn and key Visual/);
 assert.match(prompts, /If the input has zero Intention lines, add none; legacy episodes are not backfilled/);
 assert.match(prompts, /preserve every existing Drama and Intention line exactly/);
-assert.match(beats, /beat planner v1\.12/);
+assert.match(beats, /beat planner v1\.13/);
 assert.match(beats, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(beats, /\$\{PREDEFINED_ACTION_INTENT_RULES\}/);
 assert.match(beats, /Specific Current Turn Instruction from the writer/);
@@ -88,7 +88,8 @@ assert.match(dialogue, /Do not manufacture a surveillance cue, suspicious vehicl
 assert.doesNotMatch(dialogue, /Source Speech Ledger/);
 assert.doesNotMatch(dialogue, /Communication Intent/);
 
-assert.match(draft, /episode writer v1\.17/);
+assert.match(draft, /episode writer v1\.19/);
+assert.match(draft, /first non-empty output line must be exactly Episode N/i);
 assert.match(draft, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(draft, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(draft, /\$\{PREDEFINED_ACTION_INTENT_RULES\}/);
@@ -118,7 +119,7 @@ assert.match(draft, /Other Visual beats remain valid and unpaired/);
 assert.match(draft, /high-level objective only in the one Intention adjacent to its key Visual/);
 assert.doesNotMatch(draft, /closed Source Speech Ledger/);
 
-assert.match(iterate, /draft reviser v1\.16/);
+assert.match(iterate, /draft reviser v1\.17/);
 assert.match(iterate, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(iterate, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(iterate, /\$\{PREDEFINED_ACTION_INTENT_RULES\}/);
@@ -127,7 +128,7 @@ assert.match(iterate, /Preserve approximate duration, not a dialogue quota/);
 assert.match(iterate, /segmented monologue/);
 assert.match(iterate, /blocked action/);
 
-assert.match(dialoguePass, /Dialogue Enhancer v1\.16/);
+assert.match(dialoguePass, /Dialogue Enhancer v1\.17/);
 assert.match(dialoguePass, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(dialoguePass, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(dialoguePass, /\$\{PREDEFINED_ACTION_INTENT_RULES\}/);
@@ -145,7 +146,7 @@ assert.match(dialoguePass, /Audit relationship distance/);
 assert.match(dialoguePass, /Preserve every existing \(Drama: \.\.\.\), \(Visual: \.\.\.\), and \(Intention: \.\.\.\) metadata line exactly/);
 assert.match(dialoguePass, /return the Current Draft unchanged/);
 
-assert.match(visualPass, /Visual Enhancer v1\.12/);
+assert.match(visualPass, /Visual Enhancer v1\.13/);
 assert.match(visualPass, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(visualPass, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
 assert.match(visualPass, /\$\{PREDEFINED_ACTION_INTENT_RULES\}/);
@@ -227,12 +228,12 @@ assert.match(route, /gemini-3\.1-pro-preview/);
 assert.match(route, /thinkingLevel: "high"/);
 assert.match(route, /PREDEFINED_LAB_FORCED_GEMINI_31_MODES[\s\S]*"predef_lab_intention_repair"/);
 
-assert.match(seeds, /Predefined Lab: Build Key Beats v1\.12/);
+assert.match(seeds, /Predefined Lab: Build Key Beats v1\.13/);
 assert.match(seeds, /Predefined Lab: Dialogue Design v1\.12/);
-assert.match(seeds, /Predefined Lab: Write Episode Draft v1\.17/);
-assert.match(seeds, /Predefined Lab: Iterate Draft v1\.16/);
-assert.match(seeds, /Predefined Lab: Sequence Annotation \+ Fidelity Finisher v2\.3/);
-assert.match(seeds, /Predefined Lab: Dialogue Enhancer v1\.16/);
-assert.match(seeds, /Predefined Lab: Visual Enhancer v1\.12/);
+assert.match(seeds, /Predefined Lab: Write Episode Draft v1\.19/);
+assert.match(seeds, /Predefined Lab: Iterate Draft v1\.17/);
+assert.match(seeds, /Predefined Lab: Sequence Annotation \+ Fidelity Finisher v2\.4/);
+assert.match(seeds, /Predefined Lab: Dialogue Enhancer v1\.17/);
+assert.match(seeds, /Predefined Lab: Visual Enhancer v1\.13/);
 
 console.log("Predefined Lab prompt regression checks passed.");

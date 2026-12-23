@@ -47,7 +47,7 @@ assert.doesNotMatch(seedPrompts, /id:\s*["']landscape_/i, "landscape must not cr
 const writerExport = await readFile(new URL("../src/lib/export/writer-export.ts", import.meta.url), "utf8");
 const writerExportInterface = writerExport.match(/export interface WriterExport \{[\s\S]*?\n\}/)?.[0] ?? "";
 assert.doesNotMatch(writerExportInterface, /orientation/, "Writer Export v3 must not leak document orientation into the handoff contract");
-assert.match(writerExportInterface, /version: 3/);
+assert.match(writerExportInterface, /version: 4/);
 assert.match(writerExportInterface, /storyContext/);
 assert.match(writerExport, /parseH2Entities/);
 

@@ -77,6 +77,7 @@ const workflowV2Migration = await readFile(new URL("../drizzle/0022_motionless_o
 
 assert.match(service, /previousEpisodePolicy: "all_earlier"/);
 assert.match(service, /predef_lab_beats[\s\S]*predef_lab_dialogue_design[\s\S]*predef_lab_draft/);
+assert.match(service, /invalidDraftAtSave[\s\S]*draftOutput:\s*invalidDraftAtSave\s*\?\s*null/);
 assert.match(service, /captureTextSnapshot/);
 assert.match(service, /anwSpineRevisionId: input\.spineRevisionId/);
 assert.match(service, /spineRevisionId: generated\.spineRevisionId/);

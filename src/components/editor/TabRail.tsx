@@ -196,6 +196,7 @@ export default function TabRail({
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [syncingTabId, setSyncingTabId] = useState<string | null>(null);
+  const [classifyingTabId, setClassifyingTabId] = useState<string | null>(null);
   const [syncResults, setSyncResults] = useState<Record<string, string>>({});
   const createTitleRef = useRef<HTMLInputElement>(null);
   const renameRef = useRef<HTMLInputElement>(null);
@@ -372,6 +373,79 @@ export default function TabRail({
     } finally {
       setSyncingTabId(null);
       setTimeout(() => setSyncResults((prev) => ({ ...prev, [tab.id]: "" })), 3000);
+    }
+  };
+
+  const handleProductionClassification = async (e: React.MouseEvent, tab: TabRow) => {
+    e.stopPropagation();
+    if (classifyingTabId) return;
+    setClassifyingTabId(tab.id);
+    setSyncResults((prev) => ({ ...prev, [tab.id]: "Preparing previewâ€¦" }));
+    try {
+      await onFlushSave?.();
+      const previewResponse = await fetch(`/api/documents/${documentId}/classify-characters`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "preview" }),
+      });
+      const preview = (await previewResponse.json()) as {
+        classifications?: Array<{
+          name: string;
+          classification: {
+            tier: string;
+            role: string;
+            kind: string;
+            introducedEpisode: number | null;
+          };
+        }>;
+        baselineUpdatedAt?: string;
+        error?: string;
+        errors?: string[];
+      };
+      if (!previewResponse.ok || !preview.classifications || !preview.baselineUpdatedAt) {
+        throw new Error(preview.errors?.join("\n") || preview.error || "Classification preview failed.");
+      }
+
+      const summary = preview.classifications
+        .map(({ name, classification }) =>
+          `${name}: ${classification.tier} Â· ${classification.role} Â· ${classification.kind} Â· introduced ${classification.introducedEpisode ?? "Unknown"}`
+        )
+        .join("\n");
+      const approved = window.confirm(
+        `Review production classification:\n\n${summary}\n\nApply this to the Characters tab?`
+      );
+      if (!approved) {
+        setSyncResults((prev) => ({ ...prev, [tab.id]: "Preview cancelled" }));
+        return;
+      }
+
+      const applyResponse = await fetch(`/api/documents/${documentId}/classify-characters`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "apply",
+          baselineUpdatedAt: preview.baselineUpdatedAt,
+          classifications: preview.classifications,
+        }),
+      });
+      const applied = (await applyResponse.json()) as { applied?: string[]; error?: string; errors?: string[] };
+      if (!applyResponse.ok) {
+        throw new Error(applied.errors?.join("\n") || applied.error || "Classification apply failed.");
+      }
+      setSyncResults((prev) => ({
+        ...prev,
+        [tab.id]: `Classified ${applied.applied?.length ?? 0}`,
+      }));
+      if (tab.id === activeTabId) await onForceTabRefresh?.(tab.id);
+      else onSwitch(tab.id);
+      onTabsChange();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Classification failed.";
+      setSyncResults((prev) => ({ ...prev, [tab.id]: "Classification failed" }));
+      window.alert(message);
+    } finally {
+      setClassifyingTabId(null);
+      setTimeout(() => setSyncResults((prev) => ({ ...prev, [tab.id]: "" })), 4000);
     }
   };
 
@@ -686,6 +760,19 @@ export default function TabRail({
                     )}
                   </div>
                 </button>
+
+                {isOwner && tab.type === "characters" && (
+                  <button
+                    type="button"
+                    onClick={(e) => handleProductionClassification(e, tab)}
+                    disabled={!!classifyingTabId}
+                    className="rounded px-1 py-0.5 text-[10px] font-semibold text-muted-foreground hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50 dark:hover:bg-blue-950/40 dark:hover:text-blue-300"
+                    title={syncResults[tab.id] || "Classify T1/T2/T3 for production"}
+                    aria-label="Classify characters for production"
+                  >
+                    {classifyingTabId === tab.id ? "..." : "T1-3"}
+                  </button>
+                )}
 
                 {isOwner && tab.type === "locations" && (
                   <button

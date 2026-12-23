@@ -116,6 +116,7 @@ Carry-Forward Rule:
 
 Locked Plot Intent:
 - Preserve participants, relationships, causal events, revelations, character knowledge, explicit event or line order, writer emphasis or exclusions, and the ending outcome.
+- Treat source-established narrative day/transitions, appearance occasions or requirements, direct-continuation facts, appearance-changing incidents, injury severity and explicit ongoing/resolved mentions, and group appearance/speaking requirements as locked story facts. Preserve their order. They are facts for downstream Character Design, not permission to choose wardrobe, Variant, Mod, reuse, retain/change, or asset generation.
 - Preserve names, role labels, and emotional targets. Do not name an unnamed character or turn confusion, concern, fear, care, or anger toward a different person.
 - Preserve explicit modality and continuity: text that explicitly requires silence, no spoken response, written-only communication, or a nonverbal response stays nonverbal. Plot-summary prose is not a screenplay modality contract merely because it summarizes an interaction without quoting dialogue. Established location, time of day, injuries, possessions, and entrances persist unless the source changes them.
 - Preserve specificity boundaries: do not invent a name, number, currency, amount, date, deadline, appointment, address, message, or written label when the source leaves it vague.

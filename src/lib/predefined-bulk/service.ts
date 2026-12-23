@@ -1507,7 +1507,18 @@ export async function retryPredefinedBulkRun(documentId: string, runId: string, 
     orderBy: [asc(predefinedBulkRunItems.positionIndex)],
   });
   if (failed) {
-    await db.update(predefinedBulkRunItems).set({ status: "pending", failureReason: null, updatedAt: new Date() }).where(eq(predefinedBulkRunItems.id, failed.id));
+    const invalidDraftAtSave =
+      failed.currentStage === "save" &&
+      /generated draft|episode heading|did not contain a sequence|did not contain a visual beat|used import tags/i.test(
+        failed.failureReason ?? ""
+      );
+    await db.update(predefinedBulkRunItems).set({
+      status: "pending",
+      currentStage: invalidDraftAtSave ? "draft" : failed.currentStage,
+      draftOutput: invalidDraftAtSave ? null : failed.draftOutput,
+      failureReason: null,
+      updatedAt: new Date(),
+    }).where(eq(predefinedBulkRunItems.id, failed.id));
   }
   await db.update(predefinedBulkRuns).set({ status: "pending", failureReason: null, updatedAt: new Date() }).where(eq(predefinedBulkRuns.id, runId));
   startPredefinedBulkRun(runId);

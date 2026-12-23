@@ -1,4 +1,16 @@
 import { tiptapJsonToTagged } from "@/lib/ai/context-engine";
+import {
+  NARRATIVE_TRANSITIONS,
+  PRODUCTION_KINDS,
+  PRODUCTION_ROLES,
+  PRODUCTION_TIERS,
+  type AppearanceEffectStatus,
+  type EpisodeProductionFacts,
+  type NarrativeTransition,
+  type ProductionClassification,
+  type ProductionFactEvent,
+  type SequenceProductionFacts,
+} from "@/lib/production-continuity";
 
 export interface H2Section {
   heading: string;
@@ -15,6 +27,15 @@ export interface ParsedEpisode {
   episodeNumber: number;
   title: string;
   beats: EpisodeBeat[];
+}
+
+export interface ParsedEntity {
+  name: string;
+  description: string;
+}
+
+export interface ParsedCharacterEntity extends ParsedEntity {
+  productionClassification: ProductionClassification | null;
 }
 
 interface TiptapNode {
@@ -179,6 +200,11 @@ function splitByH2(tagged: string): H2Section[] {
 function splitByEntityHeading(tagged: string): H2Section[] {
   if (!tagged) return [];
   const lines = tagged.split("\n");
+  const hasExplicitEntityHeading = lines.some((line) =>
+    /^\[(?:H[123]|P|UL|OL)\]\s*(?:Name|Location)\s*:\s*.+/i.test(line)
+  );
+  if (!hasExplicitEntityHeading) return [];
+
   const sections: H2Section[] = [];
   let current: H2Section | null = null;
   const buffer: string[] = [];
@@ -192,15 +218,9 @@ function splitByEntityHeading(tagged: string): H2Section[] {
 
   for (const line of lines) {
     const explicitName = line.match(/^\[(?:H[123]|P|UL|OL)\]\s*((?:Name|Location)\s*:\s*.+)/i);
-    const anyHeading = line.match(/^\[H[123]\]\s*(.+)/);
     if (explicitName) {
       flush();
       current = { heading: explicitName[1].trim(), body: "" };
-      continue;
-    }
-    if (anyHeading) {
-      flush();
-      current = null;
       continue;
     }
     if (current) buffer.push(line);
@@ -247,11 +267,67 @@ function normalizeEntityName(name: string): string {
   return name.replace(/^(?:Name|Location)\s*:\s*/i, "").trim();
 }
 
+function productionClassificationFromBody(
+  body: string
+): ProductionClassification | null {
+  const lines = body.split("\n");
+  const start = lines.findIndex((line) =>
+    /^\[H3\]\s*Production Classification\s*$/i.test(line.trim())
+  );
+  if (start < 0) return null;
+
+  const fields = new Map<string, string>();
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    if (/^\[H[123]\]/i.test(line)) break;
+    const match = line.match(/^\[(?:P|UL|OL)\]\s*([^:]+):\s*(.*)$/i);
+    if (match) fields.set(match[1].trim().toLowerCase(), match[2].trim());
+  }
+
+  const tier = PRODUCTION_TIERS.find(
+    (value) => value.toLowerCase() === fields.get("tier")?.toLowerCase()
+  );
+  const role = PRODUCTION_ROLES.find(
+    (value) => value.toLowerCase() === fields.get("role")?.toLowerCase()
+  );
+  const kind = PRODUCTION_KINDS.find(
+    (value) => value.toLowerCase() === fields.get("kind")?.toLowerCase()
+  );
+  if (!tier || !role || !kind) return null;
+  const introducedRaw = fields.get("introduced episode") ?? "";
+  const introducedEpisode = /^\d+$/.test(introducedRaw)
+    ? Number(introducedRaw)
+    : null;
+  return { tier, role, kind, introducedEpisode };
+}
+
+function withoutProductionClassification(body: string): string {
+  const lines = body.split("\n");
+  const kept: string[] = [];
+  let skipping = false;
+  for (const line of lines) {
+    if (/^\[H3\]\s*Production Classification\s*$/i.test(line.trim())) {
+      skipping = true;
+      continue;
+    }
+    if (skipping && /^\[H[123]\]/i.test(line.trim())) skipping = false;
+    if (!skipping) kept.push(line);
+  }
+  return kept.join("\n");
+}
+
+function normalizeCharacterDescription(body: string): string {
+  return bodyToPlainText(withoutProductionClassification(body)).replace(
+    /^Description:\s*/i,
+    ""
+  );
+}
+
 // Parse characters or locations tab: each explicit Name:/Location: heading is
 // one entity. Fall back to H2 sections for older manually structured docs.
 export function parseH2Entities(
   contentJson: string | null
-): Array<{ name: string; description: string }> {
+): ParsedEntity[] {
   const tagged = tiptapJsonToTagged(contentJson ?? null);
   const sections = splitByEntityHeading(tagged);
   const entitySections = sections.length > 0 ? sections : splitByH2(tagged);
@@ -259,6 +335,25 @@ export function parseH2Entities(
     .map((s) => ({
       name: normalizeEntityName(s.heading),
       description: bodyToPlainText(s.body),
+    }))
+    .filter(
+      (entity) =>
+        entity.name &&
+        !["characters", "locations"].includes(entity.name.toLowerCase())
+    );
+}
+
+export function parseCharacterEntities(
+  contentJson: string | null
+): ParsedCharacterEntity[] {
+  const tagged = tiptapJsonToTagged(contentJson ?? null);
+  const sections = splitByEntityHeading(tagged);
+  const entitySections = sections.length > 0 ? sections : splitByH2(tagged);
+  return entitySections
+    .map((section) => ({
+      name: normalizeEntityName(section.heading),
+      description: normalizeCharacterDescription(section.body),
+      productionClassification: productionClassificationFromBody(section.body),
     }))
     .filter(
       (entity) =>
@@ -328,4 +423,180 @@ export function parsePredefinedEpisodes(
   }
   flush();
   return episodes;
+}
+
+function stripTaggedLine(line: string): string {
+  return line.replace(/^\[(?:P|UL|OL|H\d)\]\s*/i, "").trim();
+}
+
+function unwrapMarker(line: string): string | null {
+  const stripped = stripTaggedLine(line);
+  const match = stripped.match(/^\((.*)\)$/);
+  return match?.[1]?.trim() ?? null;
+}
+
+function markerSegments(marker: string): string[] {
+  return marker.split("|").map((part) => part.trim()).filter(Boolean);
+}
+
+function markerFields(segments: string[]): Map<string, string> {
+  const fields = new Map<string, string>();
+  for (const segment of segments) {
+    const match = segment.match(/^([^:]+):\s*(.*)$/);
+    if (match) fields.set(match[1].trim().toLowerCase(), match[2].trim());
+  }
+  return fields;
+}
+
+function narrativeDayFromMarker(
+  marker: string
+): SequenceProductionFacts["narrativeDay"] | null {
+  const segments = markerSegments(marker);
+  const first = segments[0]?.match(/^Narrative Day:\s*(.+)$/i);
+  if (!first) return null;
+  const fields = markerFields(segments.slice(1));
+  const rawTransition = fields.get("transition") ?? "Unknown";
+  const exactTransition = NARRATIVE_TRANSITIONS.find(
+    (value) => value.toLowerCase() === rawTransition.toLowerCase()
+  );
+  const normalizedTransition = rawTransition.trim().toLowerCase();
+  const transition = exactTransition
+    ?? (/direct\s+continuation|same\s+day/.test(normalizedTransition) ? "Same day" : null)
+    ?? (/next\s+(?:day|morning|evening)|following\s+day/.test(normalizedTransition) ? "Next day" : null)
+    ?? (/later(?:\s+(?:that|the|same))?\s+(?:day|morning|afternoon|evening|night)|^later$/.test(normalizedTransition) ? "Later day" : null)
+    ?? "Unknown";
+  return { day: first[1].trim(), transition: transition as NarrativeTransition };
+}
+
+function productionEventFromMarker(marker: string): ProductionFactEvent | null {
+  const segments = markerSegments(marker);
+  const first = segments[0] ?? "";
+
+  const appearance = first.match(/^Appearance Requirement:\s*(.+)$/i);
+  if (appearance) {
+    const fields = markerFields(segments.slice(1));
+    const requirement = fields.get("requirement") ?? "";
+    if (!requirement) return null;
+    return {
+      type: "appearance_requirement",
+      subject: appearance[1].trim(),
+      occasion: fields.get("occasion") || null,
+      requirement,
+      lockedDetails: (fields.get("locked details") ?? fields.get("locked detail") ?? "")
+        .split(";")
+        .map((value) => value.trim())
+        .filter(Boolean),
+    };
+  }
+
+  const continuity = first.match(/^Continuity Fact:\s*(.+)$/i);
+  if (continuity) {
+    const fields = markerFields(segments.slice(1));
+    const fact = fields.get("fact") ?? (segments[1]?.includes(":") ? "" : segments[1] ?? "");
+    if (!fact) return null;
+    return { type: "continuity_fact", subject: continuity[1].trim(), fact };
+  }
+
+  const effect = first.match(/^Appearance Effect:\s*(.+)$/i);
+  if (effect) {
+    const fields = markerFields(segments.slice(1));
+    const effectName = fields.get("effect") ?? (segments[1]?.includes(":") ? "" : segments[1] ?? "");
+    const rawStatus = fields.get("status") ?? "";
+    const status = (["Starts", "Ongoing", "Resolved"] as const).find(
+      (value) => value.toLowerCase() === rawStatus.toLowerCase()
+    );
+    const finalSegment = segments.at(-1) ?? "";
+    const detail = fields.get("detail") ?? (finalSegment.includes(":") ? "" : finalSegment);
+    if (!effectName || !status || !detail) return null;
+    return {
+      type: "appearance_effect",
+      subject: effect[1].trim(),
+      effect: effectName,
+      status: status as AppearanceEffectStatus,
+      severity: fields.get("severity") || null,
+      detail,
+    };
+  }
+
+  const group = first.match(/^Group Requirement:\s*(.+)$/i);
+  if (group) {
+    const fields = markerFields(segments.slice(1));
+    const groupAppearance = fields.get("appearance") ?? "";
+    if (!groupAppearance) return null;
+    return {
+      type: "group_requirement",
+      subject: group[1].trim(),
+      appearance: groupAppearance,
+      speakingMembers: (fields.get("speaking members") ?? "")
+        .split(",")
+        .map((value) => value.trim())
+        .filter((value) => Boolean(value) && !/^(?:none|n\/a|not applicable)$/i.test(value)),
+    };
+  }
+
+  return null;
+}
+
+export function parsePredefinedProductionFacts(
+  contentJson: string | null
+): EpisodeProductionFacts[] {
+  const tagged = tiptapJsonToTagged(contentJson ?? null);
+  if (!tagged) return [];
+
+  const result: EpisodeProductionFacts[] = [];
+  let episode: EpisodeProductionFacts | null = null;
+  let sequence: SequenceProductionFacts | null = null;
+  let pendingNarrativeDay: SequenceProductionFacts["narrativeDay"] = null;
+
+  const flushSequence = () => {
+    if (episode && sequence && (sequence.narrativeDay || sequence.events.length > 0)) {
+      episode.sequences.push(sequence);
+    }
+    sequence = null;
+  };
+  const flushEpisode = () => {
+    flushSequence();
+    if (episode?.sequences.length) result.push(episode);
+    episode = null;
+    pendingNarrativeDay = null;
+  };
+
+  for (const line of tagged.split("\n")) {
+    const heading = line.match(/^\[H[123]\]\s*(.+)$/i);
+    const parsedHeading = heading ? parseEpisodeHeading(heading[1].trim()) : null;
+    if (parsedHeading) {
+      flushEpisode();
+      episode = { ...parsedHeading, sequences: [] };
+      continue;
+    }
+    if (!episode) continue;
+
+    const marker = unwrapMarker(line);
+    if (marker) {
+      const narrativeDay = narrativeDayFromMarker(marker);
+      if (narrativeDay) {
+        pendingNarrativeDay = narrativeDay;
+        continue;
+      }
+    }
+
+    const sequenceMatch = stripTaggedLine(line).match(/^Seq\s+(\d+)\s*[\u2014\u2013-]/i);
+    if (sequenceMatch) {
+      flushSequence();
+      sequence = {
+        sequenceNumber: Number(sequenceMatch[1]),
+        narrativeDay: pendingNarrativeDay,
+        events: [],
+      };
+      pendingNarrativeDay = null;
+      continue;
+    }
+
+    if (marker && sequence) {
+      const event = productionEventFromMarker(marker);
+      if (event) sequence.events.push(event);
+    }
+  }
+  flushEpisode();
+  return result;
 }

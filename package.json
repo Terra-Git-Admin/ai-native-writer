@@ -47,6 +47,7 @@
     "test:predefined-bulk:v2-migration": "node scripts/predefined-bulk-workflow-v2-migration.test.mjs",
     "test:predefined-enhancers": "node --experimental-strip-types scripts/predefined-enhancement-validation.test.mjs && tsx scripts/predefined-drama-export.test.ts",
     "test:writer-export": "tsx scripts/writer-export-range.test.ts",
+    "test:writer-production-continuity": "tsx scripts/writer-production-continuity.test.ts",
     "test:comic-dash-sync": "tsx scripts/comic-dash-sync.test.ts",
     "test:landscape-post-monet": "tsx scripts/landscape-post-monet.test.ts",
     "backfill:ads-library": "node --experimental-strip-types scripts/backfill-ad-section-uids.mjs",
