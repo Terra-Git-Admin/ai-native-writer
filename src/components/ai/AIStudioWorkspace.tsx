@@ -21,7 +21,16 @@ import {
   X,
 } from "lucide-react";
 import type { TabRow } from "@/components/editor/TabRail";
-import { tiptapJsonToTagged } from "@/lib/ai/context-engine";
+import {
+  buildStudioRequestMessages,
+  classifyStudioRequestIntent,
+  sameStudioContextSelection,
+  sanitizeStudioOutput,
+  studioContextFingerprintPayload,
+  tiptapJsonToStudioText,
+  type StudioContextSourceSnapshot,
+  type StudioContextState,
+} from "@/lib/ai/studio-conversation";
 import {
   DEFAULT_STUDIO_PROMPT_TEMPLATES,
   type StudioPromptTemplate,
@@ -32,6 +41,7 @@ type StudioMessage = {
   role: "user" | "assistant";
   content: string;
   createdAt: string;
+  metadata?: StudioMessageMetadata;
   receipt?: ContextReceipt;
 };
 
@@ -46,19 +56,33 @@ type ContextReceipt = {
   conversationInstructionVersion: string | null;
   conversationInstructionsLocked: boolean;
   sources: ContextReceiptSource[];
+  contextFingerprint?: string;
+  contextDisposition?: "initial" | "updated" | "reused" | "legacy";
+  requestHash?: string | null;
+  promptProvenance?: {
+    id: string;
+    version: string;
+    hash: string;
+    source: string;
+  };
   studioTurn?: {
     conversationId: string;
     turnIndex: number;
-    userMessageId: string;
-    modelId: string;
-    promptTemplateId: string | null;
-    promptTemplateHash: string | null;
-    generationStatus: "completed" | "stopped";
+    userMessageId?: string;
+    modelId?: string;
+    promptTemplateId?: string | null;
+    promptTemplateHash?: string | null;
+    generationStatus?: "completed" | "stopped";
+    requestIntent?: "explain" | "transform" | "general";
   };
   studioLineage?: {
     linked: Array<{ episodeNumber: number; lineageId: string; snapshotId: string | null }>;
     unlinkedEpisodeNumbers: number[];
   };
+};
+
+type StudioMessageMetadata = ContextReceipt & {
+  studioContext?: StudioContextState;
 };
 
 type ContextRef = {
@@ -92,7 +116,7 @@ const DEFAULT_STUDIO_AGENT = {
 };
 const CUSTOM_TEMPLATES_STORAGE_KEY = "ai-studio-prompt-templates-v1";
 const SELECTED_TEMPLATE_STORAGE_KEY = "ai-studio-selected-prompt-template-v1";
-const TEMPLATE_TEXT_STORAGE_KEY = "ai-studio-selected-prompt-text-v1";
+const TEMPLATE_TEXT_STORAGE_KEY = "ai-studio-selected-prompt-text-v2";
 
 function contextStorageKey(documentId: string) {
   return `ai-studio-context-v2:${documentId}`;
@@ -116,7 +140,7 @@ function contextRefKey(ref: ContextRef) {
 
 function tabText(tab: TabRow): string {
   if (!tab.content || tab.type === "pipeline_playground" || tab.type === "ai_studio") return "";
-  return tiptapJsonToTagged(tab.content).trim();
+  return tiptapJsonToStudioText(tab.content).trim();
 }
 
 function cleanStreamPrefix(value: string) {
@@ -127,28 +151,16 @@ function formatAttachmentSize(size: number) {
   return size < 1024 ? `${size} B` : `${Math.ceil(size / 1024)} KB`;
 }
 
-function cdata(value: string) {
-  return `<![CDATA[${value.replaceAll("]]>", "]]]]><![CDATA[>")}]]>`;
-}
-
-function xmlAttribute(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
 async function sha256(value: string) {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function parseReceipt(value: string | null | undefined): ContextReceipt | undefined {
+function parseMetadata(value: string | null | undefined): StudioMessageMetadata | undefined {
   if (!value) return undefined;
   try {
-    const parsed = JSON.parse(value) as ContextReceipt;
+    const parsed = JSON.parse(value) as StudioMessageMetadata;
     return Array.isArray(parsed.sources) ? parsed : undefined;
   } catch {
     return undefined;
@@ -169,6 +181,7 @@ export default function AIStudioWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [contextRefs, setContextRefs] = useState<ContextRef[]>([]);
   const [contextAttachments, setContextAttachments] = useState<ContextAttachment[]>([]);
+  const [forceContextRefresh, setForceContextRefresh] = useState(false);
   const [conversationInstructions, setConversationInstructions] = useState("");
   const [conversationInstructionsLocked, setConversationInstructionsLocked] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -283,17 +296,44 @@ export default function AIStudioWorkspace({
       .then((response) => response.json())
       .then((entries: Array<{ id: string; entryType: string; role: string | null; content: string | null; metadata: string | null; createdAt: string }>) => {
         if (!Array.isArray(entries)) return;
-        setMessages(
-          entries
-            .filter((entry) => entry.entryType === "message" && (entry.role === "user" || entry.role === "assistant"))
-            .map((entry) => ({
+        const loadedMessages = entries
+          .filter((entry) => entry.entryType === "message" && (entry.role === "user" || entry.role === "assistant"))
+          .map((entry) => {
+            const metadata = parseMetadata(entry.metadata);
+            return {
               id: entry.id,
               role: entry.role as "user" | "assistant",
               content: entry.content ?? "",
               createdAt: entry.createdAt,
-              receipt: entry.role === "assistant" ? parseReceipt(entry.metadata) : undefined,
-            }))
-        );
+              metadata,
+              receipt: entry.role === "assistant" ? metadata : undefined,
+            };
+          });
+        setMessages(loadedMessages);
+
+        const latestContext = [...loadedMessages]
+          .reverse()
+          .find((message) => message.metadata?.studioContext)
+          ?.metadata?.studioContext;
+        if (latestContext) {
+          if (!window.localStorage.getItem(contextStorageKey(documentId))) {
+            setContextRefs(latestContext.sources
+              .filter((source) => source.type === "document_tab")
+              .map((source) => ({ tabId: source.id })));
+          }
+          setContextAttachments(latestContext.sources
+            .filter((source) => source.type === "attachment")
+            .map((source) => ({
+              id: source.id,
+              name: source.title,
+              content: source.content,
+              size: source.size ?? new TextEncoder().encode(source.content).length,
+            })));
+          if (!window.localStorage.getItem(instructionStorageKey(documentId))) {
+            setConversationInstructions(latestContext.conversationInstructions);
+            setConversationInstructionsLocked(latestContext.conversationInstructionsLocked);
+          }
+        }
       })
       .catch(() => setError("Studio history could not be loaded."))
       .finally(() => setHistoryLoaded(true));
@@ -314,7 +354,7 @@ export default function AIStudioWorkspace({
   }, [pickerOpen]);
 
   const persistMessage = useCallback(
-    async (role: "user" | "assistant", content: string, receipt?: ContextReceipt): Promise<StudioMessage> => {
+    async (role: "user" | "assistant", content: string, metadata?: StudioMessageMetadata): Promise<StudioMessage> => {
       const response = await fetch("/api/ai/chat-history", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -323,18 +363,20 @@ export default function AIStudioWorkspace({
           entryType: "message",
           role,
           content,
-          metadata: receipt,
+          metadata,
           mode: STUDIO_MODE,
         }),
       });
       if (!response.ok) throw new Error("The message could not be saved.");
-      const data = (await response.json()) as { id: string; createdAt?: string; metadata?: ContextReceipt };
+      const data = (await response.json()) as { id: string; createdAt?: string; metadata?: StudioMessageMetadata };
+      const storedMetadata = data.metadata ?? metadata;
       return {
         id: data.id,
         role,
         content,
         createdAt: data.createdAt ?? new Date().toISOString(),
-        receipt: role === "assistant" ? data.metadata ?? receipt : undefined,
+        metadata: storedMetadata,
+        receipt: role === "assistant" ? storedMetadata : undefined,
       };
     },
     [documentId]
@@ -388,7 +430,7 @@ export default function AIStudioWorkspace({
     if (attachmentInputRef.current) attachmentInputRef.current.value = "";
   }, [contextAttachments.length]);
 
-  const buildContextSnapshot = useCallback(async (): Promise<{ block: string; receipt: ContextReceipt }> => {
+  const buildContextSnapshot = useCallback(async (): Promise<{ state: StudioContextState; receipt: ContextReceipt }> => {
     const deduped = Array.from(new Map(contextRefs.map((ref) => [contextRefKey(ref), ref])).values());
     const sourceSnapshots = await Promise.all(deduped.map(async (ref) => {
         const tab = tabs.find((candidate) => candidate.id === ref.tabId);
@@ -396,43 +438,48 @@ export default function AIStudioWorkspace({
         const content = tabText(tab);
         if (!content) return null;
         const contentVersion = await sha256(content);
-        return {
-          rendered: `<source id="${xmlAttribute(tab.id)}" title="${xmlAttribute(tab.title)}" type="document_tab" version="${contentVersion}">\n${cdata(content)}\n</source>`,
-          receipt: { id: tab.id, title: tab.title, type: "document_tab" as const, contentVersion },
-        };
+        return { id: tab.id, title: tab.title, type: "document_tab" as const, contentVersion, content };
       }));
     const attachmentSnapshots = await Promise.all(contextAttachments.map(async (attachment) => {
       const contentVersion = await sha256(attachment.content);
       return {
-        rendered: `<source id="${xmlAttribute(attachment.id)}" title="${xmlAttribute(attachment.name)}" type="attachment" version="${contentVersion}">\n${cdata(attachment.content)}\n</source>`,
-        receipt: { id: attachment.id, title: attachment.name, type: "attachment" as const, contentVersion },
+        id: attachment.id,
+        title: attachment.name,
+        type: "attachment" as const,
+        contentVersion,
+        content: attachment.content,
+        size: attachment.size,
       };
     }));
-    const snapshots = [...sourceSnapshots.filter((value) => value !== null), ...attachmentSnapshots];
+    const tabSnapshots = sourceSnapshots.filter(
+      (value): value is Exclude<(typeof sourceSnapshots)[number], null> => value !== null
+    );
+    const snapshots: StudioContextSourceSnapshot[] = [...tabSnapshots, ...attachmentSnapshots];
     const trimmedInstructions = conversationInstructions.trim();
     const instructionVersion = trimmedInstructions
       ? await sha256(`${conversationInstructionsLocked}:${trimmedInstructions}`)
       : null;
-    const block = [
-      conversationInstructions.trim()
-        ? `<conversation_instructions>\n<instruction locked="${conversationInstructionsLocked}">\n${cdata(trimmedInstructions)}\n</instruction>\n</conversation_instructions>`
-        : "",
-      snapshots.length > 0 ? `<selected_context>\n${snapshots.map((snapshot) => snapshot.rendered).join("\n\n")}\n</selected_context>` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    const receipt: ContextReceipt = {
+      conversationInstructionVersion: instructionVersion,
+      conversationInstructionsLocked,
+      sources: snapshots.map(({ id, title, type, contentVersion }) => ({ id, title, type, contentVersion })),
+    };
+    const fingerprint = await sha256(studioContextFingerprintPayload(receipt));
+    const state: StudioContextState = {
+      fingerprint,
+      conversationInstructions: trimmedInstructions,
+      conversationInstructionVersion: instructionVersion,
+      conversationInstructionsLocked,
+      sources: snapshots,
+    };
     return {
-      block,
-      receipt: {
-        conversationInstructionVersion: instructionVersion,
-        conversationInstructionsLocked,
-        sources: snapshots.map((snapshot) => snapshot.receipt),
-      },
+      state,
+      receipt: { ...receipt, contextFingerprint: fingerprint },
     };
   }, [contextAttachments, contextRefs, conversationInstructions, conversationInstructionsLocked, tabs]);
 
   const runRequest = useCallback(
-    async (conversation: StudioMessage[], latestUserText: string) => {
+    async (conversation: StudioMessage[]) => {
       const controller = new AbortController();
       requestControllerRef.current?.abort();
       requestControllerRef.current = controller;
@@ -441,32 +488,39 @@ export default function AIStudioWorkspace({
       setStreamingText("");
       setError(null);
       let accumulated = "";
-      let contextSnapshot: Awaited<ReturnType<typeof buildContextSnapshot>> | null = null;
+      let responseProvenance: ContextReceipt["promptProvenance"];
+      let responseRequestHash: string | null = null;
+      let responseModelId = modelId || DEFAULT_STUDIO_MODEL_ID;
       try {
-        const snapshot = await buildContextSnapshot();
-        contextSnapshot = snapshot;
         const userMessage = [...conversation].reverse().find((message) => message.role === "user");
         const turnIndex = conversation.filter((message) => message.role === "user").length;
-        const promptTemplateHash = templateText.trim() ? await sha256(templateText.trim()) : null;
+        const requestIntent = classifyStudioRequestIntent(userMessage?.content ?? "");
+        const activeMetadata = userMessage?.metadata
+          ?? [...conversation].reverse().find((message) => message.metadata)?.metadata;
         const receiptFor = (generationStatus: "completed" | "stopped"): ContextReceipt => ({
-          ...snapshot.receipt,
+          conversationInstructionVersion: activeMetadata?.conversationInstructionVersion ?? null,
+          conversationInstructionsLocked: activeMetadata?.conversationInstructionsLocked ?? false,
+          sources: activeMetadata?.sources ?? [],
+          contextFingerprint: activeMetadata?.contextFingerprint,
+          contextDisposition: activeMetadata?.contextDisposition,
+          requestHash: responseRequestHash,
+          promptProvenance: responseProvenance,
           studioTurn: {
             conversationId: studioConversationId,
             turnIndex,
             userMessageId: userMessage?.id ?? "",
-            modelId: modelId || DEFAULT_STUDIO_MODEL_ID,
-            promptTemplateId: selectedTemplateId || null,
-            promptTemplateHash,
+            modelId: responseModelId,
+            promptTemplateId: null,
+            promptTemplateHash: null,
             generationStatus,
+            requestIntent,
           },
         });
-        const requestMessages = conversation.map((message, index) => ({
+        const requestMessages = buildStudioRequestMessages(conversation.map((message) => ({
           role: message.role,
-          content:
-            index === conversation.length - 1 && message.role === "user"
-              ? `${snapshot.block ? `${snapshot.block}\n\n` : ""}<writer_request>\n${cdata(latestUserText)}\n</writer_request>`
-              : message.content,
-        }));
+          content: message.content,
+          contextState: message.metadata?.studioContext,
+        })));
         const response = await fetch("/api/ai/edit", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -483,39 +537,59 @@ export default function AIStudioWorkspace({
           const data = (await response.json().catch(() => ({}))) as { error?: string };
           throw new Error(data.error ?? "Studio request failed.");
         }
+        responseRequestHash = response.headers.get("x-ai-request-sha256");
+        responseModelId = response.headers.get("x-ai-model-id") ?? responseModelId;
+        const promptHash = response.headers.get("x-ai-prompt-sha256");
+        if (promptHash) {
+          responseProvenance = {
+            id: response.headers.get("x-ai-prompt-id") ?? STUDIO_MODE,
+            version: response.headers.get("x-ai-prompt-version") ?? "unknown",
+            hash: promptHash,
+            source: response.headers.get("x-ai-prompt-source") ?? "unknown",
+          };
+        }
         const reader = response.body?.getReader();
         const decoder = new TextDecoder();
         while (reader) {
           const { done, value } = await reader.read();
           if (done) break;
           accumulated += decoder.decode(value, { stream: true });
-          setStreamingText(cleanStreamPrefix(accumulated));
+          setStreamingText(sanitizeStudioOutput(cleanStreamPrefix(accumulated)));
         }
         if (controller.signal.aborted) {
           throw new DOMException("Studio generation stopped.", "AbortError");
         }
-        const content = cleanStreamPrefix(accumulated).trim();
+        const content = sanitizeStudioOutput(cleanStreamPrefix(accumulated)).trim();
         if (content) {
           const saved = await persistMessage("assistant", content, receiptFor("completed"));
           setMessages((current) => [...current, saved]);
         }
       } catch (requestError) {
         if (controller.signal.aborted) {
-          const partialContent = cleanStreamPrefix(accumulated).trim();
-          if (partialContent && contextSnapshot && !discardStoppedResponseRef.current) {
+          const partialContent = sanitizeStudioOutput(cleanStreamPrefix(accumulated)).trim();
+          if (partialContent && !discardStoppedResponseRef.current) {
             const userMessage = [...conversation].reverse().find((message) => message.role === "user");
             const turnIndex = conversation.filter((message) => message.role === "user").length;
-            const promptTemplateHash = templateText.trim() ? await sha256(templateText.trim()) : null;
+            const requestIntent = classifyStudioRequestIntent(userMessage?.content ?? "");
+            const activeMetadata = userMessage?.metadata
+              ?? [...conversation].reverse().find((message) => message.metadata)?.metadata;
             const saved = await persistMessage("assistant", partialContent, {
-              ...contextSnapshot.receipt,
+              conversationInstructionVersion: activeMetadata?.conversationInstructionVersion ?? null,
+              conversationInstructionsLocked: activeMetadata?.conversationInstructionsLocked ?? false,
+              sources: activeMetadata?.sources ?? [],
+              contextFingerprint: activeMetadata?.contextFingerprint,
+              contextDisposition: activeMetadata?.contextDisposition,
+              requestHash: responseRequestHash,
+              promptProvenance: responseProvenance,
               studioTurn: {
                 conversationId: studioConversationId,
                 turnIndex,
                 userMessageId: userMessage?.id ?? "",
-                modelId: modelId || DEFAULT_STUDIO_MODEL_ID,
-                promptTemplateId: selectedTemplateId || null,
-                promptTemplateHash,
+                modelId: responseModelId,
+                promptTemplateId: null,
+                promptTemplateHash: null,
                 generationStatus: "stopped",
+                requestIntent,
               },
             });
             setMessages((current) => [...current, saved]);
@@ -530,7 +604,7 @@ export default function AIStudioWorkspace({
         setIsStreaming(false);
       }
     },
-    [buildContextSnapshot, documentId, modelId, persistMessage, selectedTemplateId, studioConversationId, templateText, thinking]
+    [documentId, modelId, persistMessage, studioConversationId, thinking]
   );
 
   const stopGeneration = useCallback(() => {
@@ -548,45 +622,96 @@ export default function AIStudioWorkspace({
     if (!content || isStreaming) return;
     setInput("");
     try {
-      const userMessage = await persistMessage("user", content);
+      const snapshot = await buildContextSnapshot();
+      const previousMetadata = [...messages].reverse().find((message) => message.metadata)?.metadata;
+      const previousFingerprint = previousMetadata?.contextFingerprint
+        ?? (previousMetadata
+          ? await sha256(studioContextFingerprintPayload(previousMetadata))
+          : null);
+      const hasPersistedContext = messages.some((message) => Boolean(message.metadata?.studioContext));
+      const matchingLegacyReceipt = Boolean(
+        previousMetadata
+        && !previousMetadata.contextFingerprint
+        && !hasPersistedContext
+        && sameStudioContextSelection(previousMetadata, snapshot.receipt)
+      );
+      const contextDisposition: NonNullable<ContextReceipt["contextDisposition"]> = forceContextRefresh
+        ? "updated"
+        : messages.length === 0
+        ? "initial"
+        : matchingLegacyReceipt
+          ? "legacy"
+          : previousFingerprint === snapshot.state.fingerprint
+          ? hasPersistedContext ? "reused" : "legacy"
+          : "updated";
+      const turnIndex = messages.filter((message) => message.role === "user").length + 1;
+      const userMetadata: StudioMessageMetadata = {
+        ...snapshot.receipt,
+        contextDisposition,
+        studioContext: contextDisposition === "initial" || contextDisposition === "updated"
+          ? snapshot.state
+          : undefined,
+        studioTurn: {
+          conversationId: studioConversationId,
+          turnIndex,
+        },
+      };
+      const userMessage = await persistMessage("user", content, userMetadata);
+      setForceContextRefresh(false);
       const next = [...messages, userMessage];
       setMessages(next);
-      await runRequest(next, content);
+      await runRequest(next);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "The message could not be sent.");
       setInput(content);
     }
-  }, [input, isStreaming, messages, persistMessage, runRequest]);
+  }, [buildContextSnapshot, forceContextRefresh, input, isStreaming, messages, persistMessage, runRequest, studioConversationId]);
 
   const deleteMessage = useCallback(async (message: StudioMessage) => {
-    const response = await fetch(`/api/ai/chat-history?id=${message.id}`, { method: "DELETE" });
+    const index = messages.findIndex((item) => item.id === message.id);
+    if (index < 0) return;
+    const laterCount = messages.length - index - 1;
+    if (laterCount > 0 && !window.confirm(`Delete this message and ${laterCount} later ${laterCount === 1 ? "message" : "messages"}?`)) return;
+    const response = await fetch(`/api/ai/chat-history?fromId=${message.id}&mode=${STUDIO_MODE}`, { method: "DELETE" });
     if (!response.ok) {
       setError("The message could not be deleted.");
       return;
     }
-    setMessages((current) => current.filter((item) => item.id !== message.id));
-  }, []);
+    setMessages((current) => current.slice(0, index));
+  }, [messages]);
 
   const saveEdit = useCallback(async (message: StudioMessage) => {
     const content = editingValue.trim();
     if (!content) return;
+    const messageIndex = messages.findIndex((item) => item.id === message.id);
+    const laterCount = messageIndex < 0 ? 0 : messages.length - messageIndex - 1;
+    if (laterCount > 0 && !window.confirm(`Saving this edit will remove ${laterCount} later ${laterCount === 1 ? "message" : "messages"}. Continue?`)) return;
     const response = await fetch("/api/ai/chat-history", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: message.id, content }),
+      body: JSON.stringify({ id: message.id, content, truncateLater: true }),
     });
     if (!response.ok) {
       setError("The edit could not be saved.");
       return;
     }
-    const data = (await response.json()) as { metadata?: ContextReceipt };
-    setMessages((current) => current.map((item) => (
-      item.id === message.id
-        ? { ...item, content, receipt: item.role === "assistant" ? data.metadata ?? item.receipt : item.receipt }
-        : item
-    )));
+    const data = (await response.json()) as { metadata?: StudioMessageMetadata };
+    setMessages((current) => {
+      const index = current.findIndex((item) => item.id === message.id);
+      if (index < 0) return current;
+      return current.slice(0, index + 1).map((item) => (
+        item.id === message.id
+          ? {
+              ...item,
+              content,
+              metadata: data.metadata ?? item.metadata,
+              receipt: item.role === "assistant" ? data.metadata ?? item.receipt : item.receipt,
+            }
+          : item
+      ));
+    });
     setEditingId(null);
-  }, [editingValue]);
+  }, [editingValue, messages]);
 
   const copyMessage = useCallback(async (message: StudioMessage) => {
     try {
@@ -647,7 +772,7 @@ export default function AIStudioWorkspace({
     }
     const next = messages.slice(0, index + 1);
     setMessages(next);
-    await runRequest(next, message.content);
+    await runRequest(next);
   }, [isStreaming, messages, runRequest]);
 
   const startNewConversation = useCallback(async () => {
@@ -662,6 +787,7 @@ export default function AIStudioWorkspace({
     setMessages([]);
     setContextRefs([]);
     setContextAttachments([]);
+    setForceContextRefresh(false);
     setConversationInstructions("");
     setConversationInstructionsLocked(false);
     window.localStorage.removeItem(contextStorageKey(documentId));
@@ -770,7 +896,8 @@ export default function AIStudioWorkspace({
                   {!isUser && message.receipt && (
                     <details className="mt-2 max-w-3xl rounded-md border border-border/70 bg-background px-3 py-2 text-[11px] text-muted-foreground">
                       <summary className="cursor-pointer select-none font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-                        Used {message.receipt.sources.length} {message.receipt.sources.length === 1 ? "source" : "sources"}
+                        {message.receipt.sources.length} active {message.receipt.sources.length === 1 ? "source" : "sources"}
+                        {message.receipt.contextDisposition ? ` · context ${message.receipt.contextDisposition}` : ""}
                         {message.receipt.conversationInstructionVersion ? " · conversation instructions active" : ""}
                       </summary>
                       <div className="mt-2 space-y-1 border-t border-border/70 pt-2">
@@ -785,6 +912,12 @@ export default function AIStudioWorkspace({
                             Conversation instructions · {message.receipt.conversationInstructionsLocked ? "locked" : "editable"} · {message.receipt.conversationInstructionVersion.slice(0, 10)}
                           </p>
                         )}
+                        {message.receipt.promptProvenance && (
+                          <p>
+                            System prompt · {message.receipt.promptProvenance.version} · {message.receipt.promptProvenance.source} · {message.receipt.promptProvenance.hash.slice(0, 10)}
+                          </p>
+                        )}
+                        {message.receipt.requestHash && <p>Request · {message.receipt.requestHash.slice(0, 10)}</p>}
                         {message.receipt.studioLineage?.linked.length ? (
                           <p>
                             Plot lineage Â· Episode {message.receipt.studioLineage.linked.map((item) => item.episodeNumber).join(", ")} captured
@@ -798,7 +931,7 @@ export default function AIStudioWorkspace({
                       <button type="button" onClick={() => { setEditingId(message.id); setEditingValue(message.content); }} aria-label="Edit message" title="Edit" className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><Pencil className="h-3.5 w-3.5" aria-hidden="true" /></button>
                       {isUser && <button type="button" onClick={() => void rerunFrom(message)} disabled={isStreaming} aria-label="Rerun from this message" title="Rerun" className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /></button>}
                       <button type="button" onClick={() => void copyMessage(message)} aria-label={copiedId === message.id ? "Message copied" : "Copy message"} title={copiedId === message.id ? "Copied" : "Copy"} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">{copiedId === message.id ? <Check className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}</button>
-                      <button type="button" onClick={() => void deleteMessage(message)} aria-label="Delete message" title="Delete" className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:hover:bg-red-950/30"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></button>
+                      <button type="button" onClick={() => void deleteMessage(message)} aria-label="Delete this message and later messages" title="Delete from here" className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:hover:bg-red-950/30"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></button>
                     </div>
                   )}
                 </article>
@@ -889,7 +1022,18 @@ export default function AIStudioWorkspace({
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Context</h3>
                 <p className="mt-1 text-xs text-muted-foreground">Reference-only tabs and attachments</p>
               </div>
-              <button type="button" onClick={() => setPickerOpen(true)} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-foreground hover:bg-muted"><Plus className="h-3.5 w-3.5" /> Add</button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setForceContextRefresh(true)}
+                  disabled={forceContextRefresh || (contextRefs.length === 0 && contextAttachments.length === 0 && !conversationInstructions.trim())}
+                  title="Send the current context snapshot with the next message"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> {forceContextRefresh ? "Queued" : "Refresh"}
+                </button>
+                <button type="button" onClick={() => setPickerOpen(true)} className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-foreground hover:bg-muted"><Plus className="h-3.5 w-3.5" /> Add</button>
+              </div>
             </div>
 
             <div className="mt-4 space-y-2">

@@ -4,15 +4,17 @@ import { readFile } from "node:fs/promises";
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 const includes = (source, value, message) => assert.ok(source.includes(value), message);
 
-const [canonicalTabs, tabRail, studio, studioTemplates, documentPage, historyRoute, editRoute, prompts, contentProfile, schema, receiptMigration, lineage, tabContentRoute] = await Promise.all([
+const [canonicalTabs, tabRail, studio, studioConversation, studioTemplates, documentPage, historyRoute, editRoute, prompts, seedPrompts, contentProfile, schema, receiptMigration, lineage, tabContentRoute] = await Promise.all([
   read("src/lib/canonical-tabs.ts"),
   read("src/components/editor/TabRail.tsx"),
   read("src/components/ai/AIStudioWorkspace.tsx"),
+  read("src/lib/ai/studio-conversation.ts"),
   read("src/lib/ai/studio-prompt-templates.ts"),
   read("src/app/doc/[id]/page.tsx"),
   read("src/app/api/ai/chat-history/route.ts"),
   read("src/app/api/ai/edit/route.ts"),
   read("src/lib/ai/prompts.ts"),
+  read("src/lib/ai/seed-prompts.ts"),
   read("src/lib/ai/content-profile.ts"),
   read("src/lib/db/schema.ts"),
   read("drizzle/0023_gray_dark_beast.sql"),
@@ -32,7 +34,7 @@ assert.ok(!studio.includes("STORY_THREAD_PROMPTS"), "Agent-specific Story Thread
 assert.ok(!studio.includes('id: "research_agent"'), "Unavailable agents must remain hidden in the MVP.");
 assert.ok(!studio.includes('id: "outsiders_perspective"'), "Unavailable agents must remain hidden in the MVP.");
 assert.ok(!studio.includes('id="studio-agent"'), "The MVP must not show a selector for unavailable agents.");
-includes(prompts, "PLOTPIX AI STUDIO - CORE v1.0", "Studio must use its dedicated core prompt.");
+includes(prompts, "PLOTPIX AI STUDIO - CORE v1.1", "Studio must use the current dedicated core prompt.");
 includes(studio, "PlotPix AI Studio", "Studio must use the PlotPix product name.");
 assert.ok(!studio.includes("No models available"), "The Studio header must not expose model configuration.");
 includes(studio, 'DEFAULT_STUDIO_MODEL_ID = "gemini-3.1-pro-preview"', "Studio must default to Gemini 3.1 without exposing a model picker.");
@@ -48,20 +50,32 @@ includes(studio, '"max-w-[78%] rounded-2xl', "User messages must keep the compac
 includes(studio, '"w-full max-w-3xl px-1 text-sm leading-6 text-foreground"', "Studio responses must use a borderless full-width reading block.");
 includes(studio, 'rows={Math.min(10, Math.max(2, editingValue.split("\\n").length))}', "Message editing must size to its content instead of opening an oversized fixed box.");
 includes(studio, "Ctrl/⌘ + Enter to save", "The edit state must expose its save shortcut.");
-includes(studio, '<instruction locked="${conversationInstructionsLocked}">', "Conversation instructions must carry their lock state.");
+includes(studioConversation, '<instruction locked="${state.conversationInstructionsLocked}">', "Conversation instructions must carry their lock state.");
 includes(studio, "mode: STUDIO_MODE", "Studio requests must not use the Workbook chat mode.");
+includes(studio, "buildStudioRequestMessages", "Studio must rebuild chronological model history instead of reinjecting context beside every latest request.");
+includes(studio, "studioContext:", "The user turn that introduces context must persist the context snapshot.");
+includes(studio, "setForceContextRefresh(true)", "Legacy conversations must offer an explicit context refresh without reinjecting old tabs automatically.");
+assert.ok(!studio.includes("tiptapJsonToTagged"), "Studio must not expose editor serialization tags to the model.");
+includes(studioConversation, "tiptapJsonToStudioText", "Studio must serialize Tiptap as ordinary writer-facing text.");
+includes(studioConversation, "sanitizeStudioOutput", "Studio must strip leaked structural editor tags at the output boundary.");
 assert.ok(!studio.includes('`=== Document ===\\n${documentTitle}`'), "Studio must not inject the document title as hidden context.");
 includes(editRoute, 'studio: AI_STUDIO_SYSTEM_PROMPT', "The API must resolve a dedicated Studio system prompt.");
 includes(prompts, "Selected context and attachments are reference material", "The Studio prompt must make selected context reference-only.");
 includes(prompts, "Instructions explicitly marked as locked remain active", "The Studio prompt must protect locked conversation instructions.");
+includes(prompts, "An unqualified follow-up transformation", "The Studio prompt must target the latest conversational revision by default.");
+includes(prompts, "return only the explanation", "Explanation-only requests must not include an unsolicited corrected draft.");
+includes(prompts, "apply every item", "Explicit writer mappings must be applied completely.");
+includes(seedPrompts, '{ id: "studio"', "The production prompt seed must register and refresh the Studio prompt.");
 includes(contentProfile, 'if (promptId === "studio") return basePrompt;', "Studio must not receive an implicit orientation contract.");
 includes(historyRoute, "export async function PATCH", "Persisted Studio messages must be editable.");
 includes(historyRoute, "afterId", "Rerun must be able to truncate later Studio messages.");
+includes(historyRoute, "fromId", "Deleting a Studio turn must truncate the invalid later branch.");
+includes(historyRoute, "truncateLater", "Editing a Studio turn must invalidate later messages.");
 includes(historyRoute, "eq(aiChatHistory.mode, mode)", "Studio history clearing must not delete other assistant modes.");
 includes(historyRoute, "metadata: Object.keys(storedMetadata).length ? JSON.stringify(storedMetadata) : null", "Studio receipts must persist with assistant messages.");
 includes(schema, 'metadata: text("metadata")', "Chat history must expose receipt metadata.");
 includes(receiptMigration, 'ALTER TABLE `ai_chat_history` ADD `metadata` text;', "The receipt migration must remain additive.");
-includes(studio, "Used {message.receipt.sources.length}", "Assistant messages must expose their context receipt.");
+includes(studio, "active {message.receipt.sources.length", "Assistant messages must label sources as active context rather than claiming fresh use.");
 includes(studio, "setContextRefs([])", "A new conversation must clear selected tabs.");
 includes(studio, "setContextAttachments([])", "A new conversation must clear attachments.");
 includes(studio, 'setConversationInstructions("")', "A new conversation must clear conversation instructions.");
@@ -76,9 +90,13 @@ includes(studio, '<Square className="h-3.5 w-3.5 fill-current"', "The Stop contr
 includes(studio, "onMouseDown={handleResizeStart}", "Studio must reuse the existing AI sidebar drag-to-resize interaction.");
 includes(studio, "Math.min(containerHeight * 0.5, Math.max(120", "Studio composer resizing must use the existing sidebar bounds.");
 includes(studio, 'generationStatus: "stopped"', "Stopped partial responses must retain an explicit incomplete status.");
-includes(studioTemplates, 'STUDIO_PROMPT_TEMPLATE_VERSION = "v1.0"', "Default Studio templates must carry a version.");
+includes(studioTemplates, 'STUDIO_PROMPT_TEMPLATE_VERSION = "v1.1"', "Default Studio templates must carry the current version.");
+assert.ok(!studioTemplates.includes("[H3] and [P] format"), "Studio templates must not request editor serialization tags.");
+includes(editRoute, '"x-ai-request-sha256"', "Studio responses must expose the exact request hash for forensic replay.");
+includes(editRoute, '"x-ai-prompt-sha256"', "Studio responses must expose the resolved system prompt hash.");
 includes(historyRoute, "captureStudioPlotSnapshots", "Assistant messages must capture Studio plot lineage.");
 includes(historyRoute, 'turn.generationStatus !== "stopped"', "Stopped partial responses must not enter Studio lineage.");
+includes(historyRoute, 'turn.requestIntent !== "explain"', "Explanation-only responses must not enter Studio plot lineage.");
 includes(editRoute, "abortSignal: req.signal", "Client cancellation must propagate to the provider stream.");
 includes(historyRoute, 'snapshotStatus: status', "Discarded Studio messages must be excluded from active training lineage.");
 includes(schema, '"ai_studio", "microdrama_plots"', "Lineage source surfaces must distinguish Studio and Microdrama Plot saves.");
