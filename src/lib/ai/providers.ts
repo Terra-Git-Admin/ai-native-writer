@@ -17,6 +17,24 @@ interface AIModel {
 
 export type AIProvider = AIModel["provider"];
 
+const LOCAL_PROVIDER_ENV_KEYS: Record<AIProvider, readonly string[]> = {
+  anthropic: ["ANTHROPIC_API_KEY"],
+  google: ["GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY"],
+  openai: ["OPENAI_API_KEY"],
+};
+
+export function getLocalProviderApiKey(
+  provider: AIProvider,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  if (environment.NODE_ENV === "production") return null;
+  for (const name of LOCAL_PROVIDER_ENV_KEYS[provider]) {
+    const value = environment[name]?.trim();
+    if (value) return value;
+  }
+  return null;
+}
+
 export const AI_MODELS: AIModel[] = [
   // OpenAI
   { id: "gpt-5.2", label: "GPT-5.2", provider: "openai" },
@@ -34,6 +52,9 @@ export const AI_MODELS: AIModel[] = [
 ];
 
 export async function getProviderApiKey(provider: AIProvider): Promise<string | null> {
+  const localKey = getLocalProviderApiKey(provider);
+  if (localKey) return localKey;
+
   const settings = await db.query.aiSettings.findFirst({
     where: eq(aiSettings.id, provider),
   });
@@ -113,13 +134,11 @@ export async function getAIModel(modelId: string, thinking: boolean = false) {
 
 // Return which providers have keys configured (for the frontend to filter models)
 export async function getConfiguredProviders(): Promise<string[]> {
-  const all = await db.select({ id: aiSettings.id }).from(aiSettings);
   const configured: string[] = [];
 
-  for (const row of all) {
-    if (!["anthropic", "google", "openai"].includes(row.id)) continue;
-    const apiKey = await getProviderApiKey(row.id as AIProvider);
-    if (apiKey) configured.push(row.id);
+  for (const provider of ["anthropic", "google", "openai"] as const) {
+    const apiKey = await getProviderApiKey(provider);
+    if (apiKey) configured.push(provider);
   }
 
   return configured;
