@@ -5,7 +5,10 @@ function stable(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value as Record<string, unknown>)
-      .sort(([left], [right]) => left.localeCompare(right))
+      // Comic Dash's wire contract uses JavaScript's default UTF-16 code-unit
+      // ordering. localeCompare is locale/case aware and can hash identical
+      // package bytes differently (for example `aA` sorts before `aa` here).
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
       .map(([key, entry]) => [key, stable(entry)])
   );
 }
