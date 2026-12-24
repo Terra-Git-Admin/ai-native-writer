@@ -126,8 +126,8 @@ export default function StudioCanvasView({
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-        <div className="mx-auto max-w-7xl">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 md:overflow-hidden">
+        <div className="mx-auto max-w-7xl md:h-full">
           <label
             htmlFor="studio-canvas-lane"
             className="block text-xs font-medium text-foreground md:hidden"
@@ -183,7 +183,7 @@ export default function StudioCanvasView({
           )}
 
           <div
-            className="hidden overflow-x-auto overscroll-x-contain rounded-xl border border-border bg-background md:block"
+            className="hidden h-full overflow-auto overscroll-contain rounded-xl border border-border bg-background md:block"
             tabIndex={0}
             aria-label="Episodic lanes. Scroll horizontally to move through episodes."
           >
@@ -195,7 +195,7 @@ export default function StudioCanvasView({
                 <tr>
                   <th
                     scope="col"
-                    className="sticky left-0 z-20 w-36 min-w-36 border-b border-r border-border bg-muted p-3 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground"
+                    className="sticky left-0 top-0 z-30 w-36 min-w-36 border-b border-r border-border bg-muted p-3 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground"
                   >
                     Lane
                   </th>
@@ -203,7 +203,7 @@ export default function StudioCanvasView({
                     <th
                       key={stage.id}
                       scope="col"
-                      className="w-[220px] min-w-[220px] border-b border-border bg-muted/50 p-3 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground"
+                      className="sticky top-0 z-20 w-[220px] min-w-[220px] border-b border-border bg-muted p-3 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground"
                     >
                       {stage.label}
                     </th>
