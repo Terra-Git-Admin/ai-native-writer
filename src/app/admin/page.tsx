@@ -38,6 +38,23 @@ interface PitchLabTasteBrief {
   updatedAt: string | null;
 }
 
+interface StudioConversation {
+  id: string;
+  scope: "global" | "document";
+  documentId: string | null;
+  title: string;
+  status: string;
+  ownerName: string | null;
+  ownerEmail: string;
+  updatedAt: string;
+}
+
+interface StudioConversationDetail {
+  workspace: StudioConversation;
+  messages: Array<{ id: string; role: "user" | "assistant"; content: string; createdAt: string }>;
+  runs: Array<{ id: string; status: string; modelId: string; createdAt: string }>;
+}
+
 export default function AdminPage() {
   const { data: session } = useSession();
   const router = useRouter();
@@ -45,7 +62,9 @@ export default function AdminPage() {
   const [docs, setDocs] = useState<Doc[]>([]);
   const [aiConfig, setAiConfig] = useState<AIConfig | null>(null);
   const [tasteBrief, setTasteBrief] = useState<PitchLabTasteBrief | null>(null);
-  const [tab, setTab] = useState<"users" | "docs" | "pitch" | "ai">("users");
+  const [studioConversations, setStudioConversations] = useState<StudioConversation[]>([]);
+  const [studioDetail, setStudioDetail] = useState<StudioConversationDetail | null>(null);
+  const [tab, setTab] = useState<"users" | "docs" | "studio" | "pitch" | "ai">("users");
 
   // AI settings form
   const [anthropicKey, setAnthropicKey] = useState("");
@@ -63,11 +82,12 @@ export default function AdminPage() {
   const [transferUserId, setTransferUserId] = useState("");
 
   const fetchData = useCallback(async () => {
-    const [usersRes, docsRes, aiRes, tasteRes] = await Promise.all([
+    const [usersRes, docsRes, aiRes, tasteRes, studioRes] = await Promise.all([
       fetch("/api/admin/users"),
       fetch("/api/documents?includeArchived=all"),
       fetch("/api/admin/ai-settings"),
       fetch("/api/admin/pitch-lab/taste-brief"),
+      fetch("/api/admin/studio/conversations"),
     ]);
     if (usersRes.ok) setUsers(await usersRes.json());
     if (docsRes.ok) setDocs(await docsRes.json());
@@ -79,6 +99,7 @@ export default function AdminPage() {
       setTasteBrief(data);
       setTasteDraft(data.content);
     }
+    if (studioRes.ok) setStudioConversations(await studioRes.json());
   }, []);
 
   useEffect(() => {
@@ -197,6 +218,11 @@ export default function AdminPage() {
     }
   };
 
+  const openStudioConversation = async (id: string) => {
+    const response = await fetch(`/api/admin/studio/conversations/${id}`);
+    if (response.ok) setStudioDetail(await response.json());
+  };
+
   if (session?.user?.role !== "admin") return null;
 
   const ownerName = (ownerId: string) => {
@@ -220,7 +246,7 @@ export default function AdminPage() {
       <main className="mx-auto max-w-5xl px-6 py-6">
         {/* Tabs */}
         <div className="mb-6 flex gap-1 border-b border-border">
-          {(["users", "docs", "pitch", "ai"] as const).map((t) => (
+          {(["users", "docs", "studio", "pitch", "ai"] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -230,7 +256,7 @@ export default function AdminPage() {
                   : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
-              {t === "users" ? "Users" : t === "docs" ? "Documents" : t === "pitch" ? "Pitch Lab" : "AI Settings"}
+              {t === "users" ? "Users" : t === "docs" ? "Documents" : t === "studio" ? "Studio conversations" : t === "pitch" ? "Pitch Lab" : "AI Settings"}
             </button>
           ))}
         </div>
@@ -389,6 +415,24 @@ export default function AdminPage() {
                 No documents yet
               </p>
             )}
+          </div>
+        )}
+
+        {tab === "studio" && (
+          <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+            <div className="space-y-2">
+              {studioConversations.map((conversation) => (
+                <button key={conversation.id} type="button" onClick={() => void openStudioConversation(conversation.id)} className={`w-full rounded-lg border px-4 py-3 text-left hover:bg-muted ${studioDetail?.workspace.id === conversation.id ? "border-indigo-400 bg-indigo-50/50 dark:bg-indigo-950/20" : "border-border"}`}>
+                  <span className="block truncate text-sm font-medium">{conversation.title}</span>
+                  <span className="mt-1 block truncate text-xs text-muted-foreground">{conversation.ownerName || conversation.ownerEmail} · {conversation.scope}</span>
+                  <span className="mt-1 block text-[11px] text-muted-foreground">{new Date(conversation.updatedAt).toLocaleString()}</span>
+                </button>
+              ))}
+              {!studioConversations.length && <p className="py-8 text-center text-sm text-muted-foreground">No Studio conversations yet</p>}
+            </div>
+            <div className="min-h-[420px] rounded-lg border border-border bg-card">
+              {!studioDetail ? <div className="flex h-full min-h-[420px] items-center justify-center p-8 text-sm text-muted-foreground">Choose a conversation to inspect.</div> : <div className="flex h-full max-h-[70vh] flex-col"><div className="border-b p-4"><h2 className="font-semibold">{studioDetail.workspace.title}</h2><p className="mt-1 text-xs text-muted-foreground">Read-only admin view · {studioDetail.messages.length} messages · {studioDetail.runs.length} runs</p></div><div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">{studioDetail.messages.map((message) => <article key={message.id} className={message.role === "user" ? "ml-auto max-w-[80%]" : "max-w-[90%]"}><p className="mb-1 text-[11px] text-muted-foreground">{message.role === "user" ? "Writer" : "Studio"} · {new Date(message.createdAt).toLocaleString()}</p><div className={`whitespace-pre-wrap text-sm leading-6 ${message.role === "user" ? "rounded-xl bg-muted px-3 py-2" : ""}`}>{message.content}</div></article>)}</div></div>}
+            </div>
           </div>
         )}
 

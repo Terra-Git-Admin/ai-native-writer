@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  ExternalLink,
   FileText,
   MessageSquarePlus,
   Paperclip,
@@ -32,10 +33,7 @@ import {
   type StudioContextSourceSnapshot,
   type StudioContextState,
 } from "@/lib/ai/studio-conversation";
-import {
-  DEFAULT_STUDIO_PROMPT_TEMPLATES,
-  type StudioPromptTemplate,
-} from "@/lib/ai/studio-prompt-templates";
+import type { StudioPromptTemplate } from "@/lib/ai/studio-prompt-templates";
 
 type StudioMessage = {
   id: string;
@@ -104,6 +102,8 @@ interface Props {
   thinking: boolean;
   models: { id: string; label: string; provider: string; thinking?: boolean }[];
   onSetModel: (id: string) => void;
+  detached?: boolean;
+  onDetached?: () => void;
 }
 
 const STUDIO_MODE = "studio";
@@ -133,6 +133,10 @@ function instructionLockStorageKey(documentId: string) {
 
 function conversationStorageKey(documentId: string) {
   return `ai-studio-conversation-id:${documentId}`;
+}
+
+function draftStorageKey(documentId: string) {
+  return `ai-studio-draft:${documentId}`;
 }
 
 function contextRefKey(ref: ContextRef) {
@@ -168,11 +172,39 @@ function parseMetadata(value: string | null | undefined): StudioMessageMetadata 
   }
 }
 
+async function loadStudioMessages(documentId: string): Promise<StudioMessage[]> {
+  const response = await fetch(`/api/ai/chat-history?documentId=${documentId}&mode=${STUDIO_MODE}`);
+  const entries = await response.json() as Array<{
+    id: string;
+    entryType: string;
+    role: string | null;
+    content: string | null;
+    metadata: string | null;
+    createdAt: string;
+  }>;
+  if (!response.ok || !Array.isArray(entries)) return [];
+  return entries
+    .filter((entry) => entry.entryType === "message" && (entry.role === "user" || entry.role === "assistant"))
+    .map((entry) => {
+      const metadata = parseMetadata(entry.metadata);
+      return {
+        id: entry.id,
+        role: entry.role as "user" | "assistant",
+        content: entry.content ?? "",
+        createdAt: entry.createdAt,
+        metadata,
+        receipt: entry.role === "assistant" ? metadata : undefined,
+      };
+    });
+}
+
 export default function AIStudioWorkspace({
   documentId,
   tabs,
   modelId,
   thinking,
+  detached = false,
+  onDetached,
 }: Props) {
   const [messages, setMessages] = useState<StudioMessage[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
@@ -187,11 +219,11 @@ export default function AIStudioWorkspace({
   const [conversationInstructionsLocked, setConversationInstructionsLocked] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(detached);
   const [instructionsOpen, setInstructionsOpen] = useState(true);
   const [customTemplates, setCustomTemplates] = useState<StudioPromptTemplate[]>([]);
-  const [selectedTemplateId, setSelectedTemplateId] = useState(DEFAULT_STUDIO_PROMPT_TEMPLATES[0].id);
-  const [templateText, setTemplateText] = useState(DEFAULT_STUDIO_PROMPT_TEMPLATES[0].content);
+  const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [templateText, setTemplateText] = useState("");
   const [templatesLoaded, setTemplatesLoaded] = useState(false);
   const [templateNotice, setTemplateNotice] = useState<string | null>(null);
   const [studioConversationId, setStudioConversationId] = useState("");
@@ -206,12 +238,12 @@ export default function AIStudioWorkspace({
   const [inputPanelHeight, setInputPanelHeight] = useState(160);
   const requestControllerRef = useRef<AbortController | null>(null);
   const discardStoppedResponseRef = useRef(false);
+  const windowChannelRef = useRef<BroadcastChannel | null>(null);
+  const isStreamingRef = useRef(false);
+  const streamingTextRef = useRef("");
 
   const studioTab = tabs.find((tab) => tab.type === "ai_studio");
-  const promptTemplates = useMemo(
-    () => [...DEFAULT_STUDIO_PROMPT_TEMPLATES, ...customTemplates],
-    [customTemplates]
-  );
+  const promptTemplates = useMemo(() => customTemplates, [customTemplates]);
   const selectedTemplate = promptTemplates.find((template) => template.id === selectedTemplateId) ?? null;
   const templateHasChanges = Boolean(templateText.trim()) && templateText.trim() !== selectedTemplate?.content.trim();
   const availableTabs = useMemo(
@@ -242,12 +274,12 @@ export default function AIStudioWorkspace({
       const validCustom = Array.isArray(savedCustom)
         ? savedCustom.filter((template) => template?.id && template?.name && template?.content).map((template) => ({ ...template, builtIn: false }))
         : [];
-      const available = [...DEFAULT_STUDIO_PROMPT_TEMPLATES, ...validCustom];
+      const available = validCustom;
       const savedId = window.localStorage.getItem(SELECTED_TEMPLATE_STORAGE_KEY);
-      const selected = available.find((template) => template.id === savedId) ?? available[0];
+      const selected = available.find((template) => template.id === savedId) ?? available[0] ?? null;
       setCustomTemplates(validCustom);
-      setSelectedTemplateId(selected.id);
-      setTemplateText(window.localStorage.getItem(TEMPLATE_TEXT_STORAGE_KEY) ?? selected.content);
+      setSelectedTemplateId(selected?.id ?? "");
+      setTemplateText(selected ? (selected.id === savedId ? window.localStorage.getItem(TEMPLATE_TEXT_STORAGE_KEY) ?? selected.content : selected.content) : "");
     } catch {
       setCustomTemplates([]);
     } finally {
@@ -263,10 +295,58 @@ export default function AIStudioWorkspace({
   }, [documentId]);
 
   useEffect(() => {
+    setInput(window.localStorage.getItem(draftStorageKey(documentId)) ?? "");
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === draftStorageKey(documentId)) setInput(event.newValue ?? "");
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [documentId]);
+
+  useEffect(() => {
+    window.localStorage.setItem(draftStorageKey(documentId), input);
+  }, [documentId, input]);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(`plotpix-document-studio:${documentId}`);
+    windowChannelRef.current = channel;
+    channel.onmessage = (event: MessageEvent<{ type?: string; text?: string; running?: boolean }>) => {
+      if (event.data.type === "request-state") {
+        channel.postMessage({ type: "stream-state", text: streamingTextRef.current, running: isStreamingRef.current });
+      } else if (event.data.type === "stream-state") {
+        setStreamingText(event.data.text ?? "");
+        setIsStreaming(Boolean(event.data.running));
+      } else if (event.data.type === "stop-request") {
+        requestControllerRef.current?.abort();
+      } else if (event.data.type === "stream-done") {
+        setStreamingText("");
+        setIsStreaming(false);
+        void loadStudioMessages(documentId).then(setMessages);
+      }
+    };
+    channel.postMessage({ type: "request-state" });
+    return () => {
+      channel.close();
+      if (windowChannelRef.current === channel) windowChannelRef.current = null;
+    };
+  }, [documentId]);
+
+  useEffect(() => {
+    isStreamingRef.current = isStreaming;
+    streamingTextRef.current = streamingText;
+  }, [isStreaming, streamingText]);
+
+  useEffect(() => {
     if (!templatesLoaded) return;
     window.localStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(customTemplates));
-    window.localStorage.setItem(SELECTED_TEMPLATE_STORAGE_KEY, selectedTemplateId);
-    window.localStorage.setItem(TEMPLATE_TEXT_STORAGE_KEY, templateText);
+    if (selectedTemplateId) {
+      window.localStorage.setItem(SELECTED_TEMPLATE_STORAGE_KEY, selectedTemplateId);
+      window.localStorage.setItem(TEMPLATE_TEXT_STORAGE_KEY, templateText);
+    } else {
+      window.localStorage.removeItem(SELECTED_TEMPLATE_STORAGE_KEY);
+      window.localStorage.removeItem(TEMPLATE_TEXT_STORAGE_KEY);
+    }
   }, [customTemplates, selectedTemplateId, templateText, templatesLoaded]);
 
   useEffect(() => {
@@ -293,23 +373,8 @@ export default function AIStudioWorkspace({
   }, [conversationInstructionsLocked, documentId]);
 
   useEffect(() => {
-    fetch(`/api/ai/chat-history?documentId=${documentId}&mode=${STUDIO_MODE}`)
-      .then((response) => response.json())
-      .then((entries: Array<{ id: string; entryType: string; role: string | null; content: string | null; metadata: string | null; createdAt: string }>) => {
-        if (!Array.isArray(entries)) return;
-        const loadedMessages = entries
-          .filter((entry) => entry.entryType === "message" && (entry.role === "user" || entry.role === "assistant"))
-          .map((entry) => {
-            const metadata = parseMetadata(entry.metadata);
-            return {
-              id: entry.id,
-              role: entry.role as "user" | "assistant",
-              content: entry.content ?? "",
-              createdAt: entry.createdAt,
-              metadata,
-              receipt: entry.role === "assistant" ? metadata : undefined,
-            };
-          });
+    loadStudioMessages(documentId)
+      .then((loadedMessages) => {
         setMessages(loadedMessages);
 
         const latestContext = [...loadedMessages]
@@ -487,6 +552,9 @@ export default function AIStudioWorkspace({
       discardStoppedResponseRef.current = false;
       setIsStreaming(true);
       setStreamingText("");
+      isStreamingRef.current = true;
+      streamingTextRef.current = "";
+      windowChannelRef.current?.postMessage({ type: "stream-state", text: "", running: true });
       setError(null);
       let accumulated = "";
       let responseProvenance: ContextReceipt["promptProvenance"];
@@ -555,7 +623,10 @@ export default function AIStudioWorkspace({
           const { done, value } = await reader.read();
           if (done) break;
           accumulated += decoder.decode(value, { stream: true });
-          setStreamingText(sanitizeStudioOutput(cleanStreamPrefix(accumulated)));
+          const visible = sanitizeStudioOutput(cleanStreamPrefix(accumulated));
+          setStreamingText(visible);
+          streamingTextRef.current = visible;
+          windowChannelRef.current?.postMessage({ type: "stream-state", text: visible, running: true });
         }
         if (controller.signal.aborted) {
           throw new DOMException("Studio generation stopped.", "AbortError");
@@ -601,6 +672,9 @@ export default function AIStudioWorkspace({
         discardStoppedResponseRef.current = false;
         setStreamingText("");
         setIsStreaming(false);
+        streamingTextRef.current = "";
+        isStreamingRef.current = false;
+        windowChannelRef.current?.postMessage({ type: "stream-done" });
       }
     },
     [documentId, modelId, persistMessage, studioConversationId, thinking]
@@ -608,7 +682,8 @@ export default function AIStudioWorkspace({
 
   const stopGeneration = useCallback(() => {
     discardStoppedResponseRef.current = false;
-    requestControllerRef.current?.abort();
+    if (requestControllerRef.current) requestControllerRef.current.abort();
+    else windowChannelRef.current?.postMessage({ type: "stop-request" });
   }, []);
 
   useEffect(() => () => {
@@ -620,6 +695,7 @@ export default function AIStudioWorkspace({
     const content = input.trim();
     if (!content || isStreaming) return;
     setInput("");
+    window.localStorage.setItem(draftStorageKey(documentId), "");
     try {
       const snapshot = await buildContextSnapshot();
       const previousMetadata = [...messages].reverse().find((message) => message.metadata)?.metadata;
@@ -664,7 +740,7 @@ export default function AIStudioWorkspace({
       setError(submitError instanceof Error ? submitError.message : "The message could not be sent.");
       setInput(content);
     }
-  }, [buildContextSnapshot, forceContextRefresh, input, isStreaming, messages, persistMessage, runRequest, studioConversationId]);
+  }, [buildContextSnapshot, documentId, forceContextRefresh, input, isStreaming, messages, persistMessage, runRequest, studioConversationId]);
 
   const deleteMessage = useCallback(async (message: StudioMessage) => {
     const index = messages.findIndex((item) => item.id === message.id);
@@ -806,15 +882,39 @@ export default function AIStudioWorkspace({
     .map((ref) => ({ ref, tab: tabs.find((tab) => tab.id === ref.tabId) }))
     .filter((item): item is { ref: ContextRef; tab: TabRow } => Boolean(item.tab));
 
+  const detach = useCallback(() => {
+    const popup = window.open(
+      `/doc/${documentId}/studio?view=detached`,
+      `plotpix-document-studio-${documentId}`,
+      "popup=yes,width=1320,height=900,resizable=yes,scrollbars=yes"
+    );
+    if (!popup) {
+      setError("Your browser blocked the Studio window. Allow pop-ups for Writer and try again.");
+      return;
+    }
+    popup.focus();
+    onDetached?.();
+  }, [documentId, onDetached]);
+
   return (
-    <section className="relative flex min-h-0 min-w-0 flex-1 bg-background" aria-label="AI Studio">
+    <section className="relative flex min-h-0 min-w-0 flex-1 bg-background" aria-label="Document AI Studio">
       <div ref={containerRef} className="flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-3">
           <div className="flex min-w-0 items-center gap-2">
             <Bot className="h-5 w-5 text-indigo-600" aria-hidden="true" />
-            <h1 className="truncate text-base font-semibold text-foreground">PlotPix AI Studio</h1>
+            <div className="min-w-0"><h1 className="truncate text-base font-semibold text-foreground">PlotPix AI Studio</h1><p className="truncate text-[11px] text-muted-foreground">Document Studio · Context stays with this document{detached ? " · Detached window" : ""}</p></div>
           </div>
           <div className="flex items-center gap-2">
+            {!detached && (
+              <button
+                type="button"
+                onClick={detach}
+                className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted"
+              >
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Open in new window</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={startNewConversation}
@@ -1065,15 +1165,17 @@ export default function AIStudioWorkspace({
           <section className="border-b border-border py-5">
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Prompt templates</h3>
-              <p className="mt-1 text-xs text-muted-foreground">Selecting one displays and copies it.</p>
+            <p className="mt-1 text-xs text-muted-foreground">Only templates saved by writers appear here.</p>
             </div>
             <label htmlFor="studio-prompt-template" className="mt-4 block text-xs font-medium text-foreground">Template</label>
             <select
               id="studio-prompt-template"
               value={selectedTemplateId}
               onChange={(event) => selectPromptTemplate(event.target.value)}
+              disabled={promptTemplates.length === 0}
               className="mt-1.5 min-h-11 w-full rounded-md border border-border bg-background px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
+              {promptTemplates.length === 0 && <option value="">No saved templates</option>}
               {promptTemplates.map((template) => (
                 <option key={template.id} value={template.id}>{template.name}</option>
               ))}

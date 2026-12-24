@@ -297,6 +297,148 @@ export const aiChatHistory = sqliteTable("ai_chat_history", {
     .$defaultFn(() => new Date()),
 });
 
+// Shared durable shell for both Studio products. Global workspaces are named,
+// personal conversations. Document workspaces are one-per-owner/document and
+// keep the existing document-local reset semantics.
+export const studioWorkspaces = sqliteTable(
+  "studio_workspaces",
+  {
+    id: text("id").primaryKey(),
+    scope: text("scope", { enum: ["global", "document"] }).notNull(),
+    ownerId: text("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    documentId: text("document_id").references(() => documents.id, {
+      onDelete: "cascade",
+    }),
+    title: text("title").notNull().default("New conversation"),
+    status: text("status", { enum: ["active", "archived"] })
+      .notNull()
+      .default("active"),
+    draftText: text("draft_text").notNull().default(""),
+    instructions: text("instructions").notNull().default(""),
+    instructionsLocked: integer("instructions_locked", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    activeRunId: text("active_run_id"),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+    lastMessageAt: integer("last_message_at", { mode: "timestamp" }),
+  },
+  (table) => [
+    index("idx_studio_workspaces_owner_updated").on(table.ownerId, table.updatedAt),
+    uniqueIndex("idx_studio_workspaces_document_owner").on(
+      table.scope,
+      table.documentId,
+      table.ownerId
+    ),
+  ]
+);
+
+export const studioMessages = sqliteTable(
+  "studio_messages",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => studioWorkspaces.id, { onDelete: "cascade" }),
+    role: text("role", { enum: ["user", "assistant"] }).notNull(),
+    content: text("content").notNull(),
+    metadata: text("metadata"),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+    editedAt: integer("edited_at", { mode: "timestamp" }),
+  },
+  (table) => [
+    index("idx_studio_messages_workspace_created").on(
+      table.workspaceId,
+      table.createdAt
+    ),
+  ]
+);
+
+export const studioContextRefs = sqliteTable(
+  "studio_context_refs",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => studioWorkspaces.id, { onDelete: "cascade" }),
+    documentId: text("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    tabId: text("tab_id")
+      .notNull()
+      .references(() => tabs.id, { onDelete: "cascade" }),
+    addedBy: text("added_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    addedAt: integer("added_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("idx_studio_context_workspace_tab").on(
+      table.workspaceId,
+      table.tabId
+    ),
+    index("idx_studio_context_workspace").on(table.workspaceId),
+  ]
+);
+
+export const studioRuns = sqliteTable(
+  "studio_runs",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => studioWorkspaces.id, { onDelete: "cascade" }),
+    userMessageId: text("user_message_id")
+      .notNull()
+      .references(() => studioMessages.id, { onDelete: "cascade" }),
+    assistantMessageId: text("assistant_message_id").references(
+      () => studioMessages.id,
+      { onDelete: "set null" }
+    ),
+    status: text("status", {
+      enum: ["pending", "running", "completed", "failed", "cancelled"],
+    })
+      .notNull()
+      .default("pending"),
+    idempotencyKey: text("idempotency_key").notNull(),
+    modelId: text("model_id").notNull(),
+    thinking: integer("thinking", { mode: "boolean" }).notNull().default(false),
+    requestJson: text("request_json").notNull(),
+    partialOutput: text("partial_output").notNull().default(""),
+    resultText: text("result_text"),
+    responseMetadata: text("response_metadata"),
+    failureReason: text("failure_reason"),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+    startedAt: integer("started_at", { mode: "timestamp" }),
+    completedAt: integer("completed_at", { mode: "timestamp" }),
+  },
+  (table) => [
+    uniqueIndex("idx_studio_runs_workspace_idempotency").on(
+      table.workspaceId,
+      table.idempotencyKey
+    ),
+    index("idx_studio_runs_workspace_status").on(table.workspaceId, table.status),
+  ]
+);
+
 export const prompts = sqliteTable("prompts", {
   id: text("id").primaryKey(), // "edit", "draft", "feedback", "format", "style_guide"
   label: text("label").notNull(),

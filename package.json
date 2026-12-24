@@ -33,6 +33,7 @@
     "test:ai-assistant": "node scripts/ai-assistant-regression.test.mjs && node --experimental-strip-types scripts/workbook-plot-revisions.test.mjs",
     "test:ai-providers": "tsx scripts/ai-provider-env-precedence.test.ts",
     "test:ai-studio": "node scripts/ai-studio-regression.test.mjs && tsx scripts/ai-studio-conversation.test.ts && node scripts/ai-studio-context-receipt-migration.test.mjs && tsx scripts/ai-studio-lineage.test.ts",
+    "test:global-studio": "node scripts/global-studio-regression.test.mjs",
     "test:content-profile": "node --experimental-strip-types scripts/content-profile-regression.test.mjs",
     "test:document-organization": "node --experimental-strip-types scripts/document-organization.test.mjs",
     "test:ad-lab": "node --experimental-strip-types scripts/ad-lab-regression.test.mjs",
