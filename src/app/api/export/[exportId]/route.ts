@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { handoffExports } from "@/lib/db/schema";
+import { comicDashExportEpisodeReleases, handoffExports } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { logEvent } from "@/lib/saveTrace";
+import { projectReleasedEpisodesFromExport } from "@/lib/export/released-export";
+import type { WriterExport } from "@/lib/export/writer-export";
 
 // Simple in-memory rate limiter: 60 req/min per client and per export token.
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -107,7 +109,20 @@ export async function GET(
     return NextResponse.json({ error: "Export expired" }, { status: 410 });
   }
 
-  return NextResponse.json(JSON.parse(row.exportJson), {
-    headers: { "Cache-Control": "private, max-age=300" },
-  });
+  let payload = JSON.parse(row.exportJson) as WriterExport;
+  if (payload.predefinedEpisodes?.items?.length) {
+    const releases = await db.query.comicDashExportEpisodeReleases.findMany({
+      where: eq(comicDashExportEpisodeReleases.exportId, exportId),
+    });
+    if (releases.length) {
+      const projected = projectReleasedEpisodesFromExport(payload, releases);
+      if (!projected) {
+        return NextResponse.json({ error: "Every episode in this export was released.", code: "EXPORT_RELEASED" }, { status: 410, headers: { "Cache-Control": "no-store" } });
+      }
+      payload = projected;
+      logEvent("export.served.filtered", { exportId, releasedEpisodes: releases.length, remainingEpisodes: payload.predefinedEpisodes.items.length });
+    }
+  }
+
+  return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
 }

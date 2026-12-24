@@ -740,8 +740,9 @@ STAGE HANDLING:
 Before emitting a Draft or Iterate result, count the sequence headings. Confirm every sequence has exactly one Drama line and one adjacent key-Visual/Intention pair, the episode has no more than 3 Intentions, every Intention is high-level and source-supported, and Visual coverage remains sufficient for screenplay clarity. Then audit source order, reveals, outcome, ending, character continuity, relationship state, and knowledge state.
 `;
 
-// Predefined production-fact marker rules v1.0
+// Predefined production-fact marker rules v1.1
 // Changelog:
+// - 2026-12-24: Rename the ambiguous Later day transition to Later same day; legacy inputs remain readable.
 // - 2026-12-23: Add sparse, ordered story-fact markers for Character Design handoff without making wardrobe or asset decisions.
 export const PREDEFINED_PRODUCTION_FACT_MARKER_RULES = `
 ━━━ PRODUCTION STORY FACTS FOR CHARACTER DESIGN ━━━
@@ -751,7 +752,7 @@ The Writer records only facts established by the story. Never decide wardrobe co
 Emit a marker only when the source establishes the fact. Never invent a production requirement merely to fill metadata. An occasion such as a wedding may require wedding-appropriate attire, but it does not lock a red, green, or any other specific design unless the source explicitly does so.
 
 Use these exact visible marker forms. Omit optional segments when the source does not establish them:
-- (Narrative Day: <day label> | Transition: <Start | Same day | Next day | Later day | Flashback | Unknown>)
+- (Narrative Day: <day label> | Transition: <Start | Same day | Next day | Later same day | Flashback | Unknown>)
 - (Appearance Requirement: <person> | Occasion: <occasion> | Requirement: <story requirement> | Locked Details: <explicit detail; explicit detail>)
 - (Continuity Fact: <person> | Fact: <continuity fact>)
 - (Appearance Effect: <person> | Effect: <injury, dirt, blood, wetness, disguise, or other visible effect> | Status: <Starts | Ongoing | Resolved> | Severity: <source wording> | Detail: <visible effect>)

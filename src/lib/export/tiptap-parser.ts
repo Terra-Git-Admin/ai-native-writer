@@ -11,6 +11,8 @@ import {
   type ProductionFactEvent,
   type SequenceProductionFacts,
 } from "@/lib/production-continuity";
+import { syncHash } from "@/lib/comic-dash-sync/canonical-json";
+import { nanoid } from "nanoid";
 
 export interface H2Section {
   heading: string;
@@ -40,9 +42,21 @@ export interface ParsedCharacterEntity extends ParsedEntity {
 
 interface TiptapNode {
   type?: string;
-  attrs?: { level?: number };
+  attrs?: { level?: number; anwSectionUid?: string; [key: string]: unknown };
   content?: TiptapNode[];
   text?: string;
+}
+
+export interface WriterEntityExportItem {
+  writerSectionUid: string;
+  writerItemNameAtImport: string;
+  positionIndex: number;
+  name: string;
+  narrative: Record<string, string | string[]>;
+  designReference: Record<string, string | string[]> | null;
+  contentJson: string;
+  contentTagged: string;
+  writerBaselineHash: string;
 }
 
 export interface EpisodeRange {
@@ -54,6 +68,128 @@ function textOf(node: TiptapNode): string {
   if (typeof node.text === "string") return node.text;
   if (!node.content) return "";
   return node.content.map(textOf).join("");
+}
+
+function parseDoc(contentJson: string | null): TiptapNode | null {
+  if (!contentJson) return null;
+  try {
+    const parsed = JSON.parse(contentJson) as TiptapNode;
+    return parsed?.type === "doc" && Array.isArray(parsed.content) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function entityNameFromHeading(node: TiptapNode, kind: "character" | "location"): string | null {
+  if (node.type !== "heading") return null;
+  const value = textOf(node).trim();
+  if (!value || ["characters", "locations", "narrative canon", "comic dash design reference"].includes(value.toLowerCase())) {
+    return null;
+  }
+  const explicit = value.match(new RegExp(`^(?:${kind === "character" ? "Name" : "Location"})\\s*:\\s*(.+)$`, "i"));
+  if (explicit) return explicit[1].trim();
+  if (/^(?:Name|Location)\s*:/i.test(value)) return null;
+  return node.attrs?.level === 2 ? value : null;
+}
+
+function recordLine(target: Record<string, string | string[]>, value: string) {
+  const match = value.match(/^([^:]+):\s*(.*)$/);
+  if (!match) {
+    const existing = typeof target.description === "string" ? target.description : "";
+    target.description = [existing, value].filter(Boolean).join("\n");
+    return;
+  }
+  const key = match[1].trim().replace(/\s+(.)/g, (_, char: string) => char.toUpperCase()).replace(/^./, (char) => char.toLowerCase());
+  target[key] = match[2].trim();
+}
+
+function entitySections(contentJson: string | null, kind: "character" | "location") {
+  const doc = parseDoc(contentJson);
+  if (!doc?.content) return [];
+  const sections: Array<{ name: string; heading: TiptapNode; nodes: TiptapNode[] }> = [];
+  let current: { name: string; heading: TiptapNode; nodes: TiptapNode[] } | null = null;
+  const flush = () => {
+    if (current) sections.push(current);
+    current = null;
+  };
+  for (const node of doc.content) {
+    const name = entityNameFromHeading(node, kind);
+    if (name) {
+      flush();
+      current = { name, heading: node, nodes: [node] };
+    } else if (current) {
+      current.nodes.push(node);
+    }
+  }
+  flush();
+  return sections;
+}
+
+export function ensureEntitySectionUids(
+  contentJson: string | null,
+  kind: "character" | "location"
+): { contentJson: string | null; changed: boolean } {
+  const doc = parseDoc(contentJson);
+  if (!doc?.content) return { contentJson, changed: false };
+  const prefix = kind === "character" ? "anwchar" : "anwloc";
+  const seen = new Set<string>();
+  let changed = false;
+  for (const node of doc.content) {
+    if (!entityNameFromHeading(node, kind)) continue;
+    const existing = typeof node.attrs?.anwSectionUid === "string"
+      ? node.attrs.anwSectionUid.trim()
+      : "";
+    if (existing && !seen.has(existing)) {
+      seen.add(existing);
+      continue;
+    }
+    const uid = `${prefix}_${nanoid(14)}`;
+    node.attrs = { ...(node.attrs ?? {}), anwSectionUid: uid };
+    seen.add(uid);
+    changed = true;
+  }
+  return { contentJson: changed ? JSON.stringify(doc) : contentJson, changed };
+}
+
+export function parseWriterEntityItems(
+  contentJson: string | null,
+  kind: "character" | "location"
+): WriterEntityExportItem[] {
+  return entitySections(contentJson, kind).flatMap((section, positionIndex) => {
+    const uid = typeof section.heading.attrs?.anwSectionUid === "string"
+      ? section.heading.attrs.anwSectionUid.trim()
+      : "";
+    if (!uid) return [];
+    const narrative: Record<string, string | string[]> = {};
+    const design: Record<string, string | string[]> = {};
+    let group: "narrative" | "design" = "narrative";
+    for (const node of section.nodes.slice(1)) {
+      const value = textOf(node).trim();
+      if (!value) continue;
+      if (node.type === "heading" && /^Narrative Canon$/i.test(value)) {
+        group = "narrative";
+        continue;
+      }
+      if (node.type === "heading" && /^Comic Dash Design Reference$/i.test(value)) {
+        group = "design";
+        continue;
+      }
+      if (node.type === "heading") continue;
+      recordLine(group === "design" ? design : narrative, value);
+    }
+    const fragment = JSON.stringify({ type: "doc", content: section.nodes });
+    return [{
+      writerSectionUid: uid,
+      writerItemNameAtImport: section.name,
+      positionIndex,
+      name: section.name,
+      narrative,
+      designReference: Object.keys(design).length ? design : null,
+      contentJson: JSON.stringify(section.nodes),
+      contentTagged: tiptapJsonToTagged(fragment),
+      writerBaselineHash: syncHash(section.nodes),
+    }];
+  });
 }
 
 export function parseEpisodeHeading(
@@ -164,6 +300,64 @@ export function filterTiptapEpisodesByRange(
     filtered.push(...episode.nodes);
   }
 
+  return JSON.stringify({ ...doc, content: filtered });
+}
+
+export function filterTiptapEpisodesByExcludedUids(
+  contentJson: string | null,
+  excludedUids: Set<string>
+): string | null {
+  if (!contentJson || excludedUids.size === 0) return contentJson;
+  let doc: TiptapNode;
+  try {
+    doc = JSON.parse(contentJson);
+  } catch {
+    return contentJson;
+  }
+  if (!Array.isArray(doc.content)) return contentJson;
+
+  const preamble: TiptapNode[] = [];
+  const episodes: Array<EpisodeBlock & { writerSectionUid: string | null }> = [];
+  let activeChapter: ChapterBlock | null = null;
+  let activeEpisode: (EpisodeBlock & { writerSectionUid: string | null }) | null = null;
+  const flushEpisode = () => {
+    if (activeEpisode) episodes.push(activeEpisode);
+    activeEpisode = null;
+  };
+  for (const node of doc.content) {
+    const episodeHeading = episodeHeadingFromNode(node);
+    if (episodeHeading) {
+      flushEpisode();
+      const uid = node.attrs?.anwSectionUid;
+      activeEpisode = {
+        episodeNumber: episodeHeading.episodeNumber,
+        writerSectionUid: typeof uid === "string" ? uid : null,
+        chapter: activeChapter,
+        nodes: [node],
+      };
+      continue;
+    }
+    if (chapterHeadingFromNode(node) !== null) {
+      flushEpisode();
+      activeChapter = { nodes: [node] };
+      continue;
+    }
+    if (activeEpisode) activeEpisode.nodes.push(node);
+    else if (activeChapter) activeChapter.nodes.push(node);
+    else preamble.push(node);
+  }
+  flushEpisode();
+
+  const filtered: TiptapNode[] = [...preamble];
+  let emittedChapter: ChapterBlock | null = null;
+  for (const episode of episodes) {
+    if (episode.writerSectionUid && excludedUids.has(episode.writerSectionUid)) continue;
+    if (episode.chapter && episode.chapter !== emittedChapter) {
+      filtered.push(...episode.chapter.nodes);
+      emittedChapter = episode.chapter;
+    }
+    filtered.push(...episode.nodes);
+  }
   return JSON.stringify({ ...doc, content: filtered });
 }
 
@@ -329,6 +523,14 @@ export function parseH2Entities(
   contentJson: string | null
 ): ParsedEntity[] {
   const tagged = tiptapJsonToTagged(contentJson ?? null);
+  const kind = /^\[H[123]\]\s*Location\s*:/im.test(tagged) ? "location" : "character";
+  const structured = parseWriterEntityItems(contentJson, kind);
+  if (structured.length) {
+    return structured.map((item) => ({
+      name: item.name,
+      description: Object.values(item.narrative).flat().filter(Boolean).join("\n"),
+    }));
+  }
   const sections = splitByEntityHeading(tagged);
   const entitySections = sections.length > 0 ? sections : splitByH2(tagged);
   return entitySections
@@ -463,7 +665,7 @@ function narrativeDayFromMarker(
   const transition = exactTransition
     ?? (/direct\s+continuation|same\s+day/.test(normalizedTransition) ? "Same day" : null)
     ?? (/next\s+(?:day|morning|evening)|following\s+day/.test(normalizedTransition) ? "Next day" : null)
-    ?? (/later(?:\s+(?:that|the|same))?\s+(?:day|morning|afternoon|evening|night)|^later$/.test(normalizedTransition) ? "Later day" : null)
+    ?? (/later(?:\s+(?:that|the|same))?\s+(?:day|morning|afternoon|evening|night)|^later$/.test(normalizedTransition) ? "Later same day" : null)
     ?? "Unknown";
   return { day: first[1].trim(), transition: transition as NarrativeTransition };
 }

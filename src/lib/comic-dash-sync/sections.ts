@@ -107,21 +107,25 @@ function designLines(value: Record<string, unknown> | null): string[] {
 export function projectEpisode(episode: ComicDashEpisode, uid: string): TiptapNode[] {
   const title = episode.title.trim();
   const nodes: TiptapNode[] = [heading(`Episode ${episode.episodeNumber}${title ? `: ${title}` : ""}`, 3, uid)];
-  if (episode.description.trim()) nodes.push(paragraph(`Visual: ${episode.description.trim()} | Dialogue: | V.O.:`));
+  let sequenceNumber = 0;
   for (const block of [...episode.writingBlocks].sort((a, b) => a.order - b.order)) {
     const value = block.text.trim();
+    const parenthetical = block.delivery?.parenthetical.trim();
+    const tag = block.delivery?.tag.trim();
     if (block.type === "dialogue") {
       const speaker = block.speakerName?.trim();
-      nodes.push(paragraph(`Visual: | Dialogue: ${speaker ? `${speaker}: ` : ""}${value} | V.O.:`));
+      nodes.push(paragraph(speaker
+        ? `${speaker}${parenthetical ? ` (${parenthetical})` : ""}: \"${value}\"${tag ? ` [${tag}]` : ""}`
+        : value));
     } else if (block.type === "voice_over" || block.type === "narration") {
       const speaker = block.speakerName?.trim();
-      nodes.push(paragraph(`Visual: | Dialogue: | V.O.: ${speaker ? `${speaker}: ` : ""}${value}`));
+      nodes.push(paragraph(`${speaker || "VOICE"} (V.O.${parenthetical ? `, ${parenthetical}` : ""}): ${value}${tag ? ` [${tag}]` : ""}`));
+    } else if (block.type === "scene_heading") {
+      sequenceNumber += 1;
+      nodes.push(paragraph(`Seq ${sequenceNumber} \u2014 ${value}`));
     } else {
-      nodes.push(paragraph(`Visual: ${value} | Dialogue: | V.O.:`));
+      nodes.push(paragraph(`(Visual: ${value})`));
     }
-  }
-  if (episode.cliffhanger.trim()) {
-    nodes.push(paragraph(`Visual: Cliffhanger: ${episode.cliffhanger.trim()} | Dialogue: | V.O.:`));
   }
   return nodes;
 }
@@ -159,6 +163,32 @@ export function projectLocation(location: ComicDashLocation, uid: string): Tipta
     nodes.push(...design.map(paragraph));
   }
   return nodes;
+}
+
+export function mergeManagedEntitySection(existing: TiptapNode[], proposed: TiptapNode[]): TiptapNode[] {
+  if (!existing.length) return proposed;
+  const split = (nodes: TiptapNode[]) => {
+    const unmanaged: TiptapNode[] = [];
+    const narrative: TiptapNode[] = [];
+    const design: TiptapNode[] = [];
+    let target: TiptapNode[] | null = null;
+    for (const node of nodes.slice(1)) {
+      const value = nodeText(node).trim();
+      if (node.type === "heading" && /^Narrative Canon$/i.test(value)) target = narrative;
+      else if (node.type === "heading" && /^Comic Dash Design Reference$/i.test(value)) target = design;
+      else if (node.type === "heading" && (node.attrs?.level === 1 || node.attrs?.level === 2 || node.attrs?.level === 3)) target = null;
+      (target ?? unmanaged).push(node);
+    }
+    return { unmanaged, narrative, design };
+  };
+  const current = split(existing);
+  const next = split(proposed);
+  return [
+    proposed[0],
+    ...current.unmanaged,
+    ...(next.narrative.length ? next.narrative : current.narrative),
+    ...(next.design.length ? next.design : current.design),
+  ];
 }
 
 export function serializeDocument(preamble: TiptapNode[], sections: TiptapNode[][]): string {

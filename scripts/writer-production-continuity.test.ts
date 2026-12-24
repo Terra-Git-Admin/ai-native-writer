@@ -205,7 +205,7 @@ const normalizedGeneratedMarkers = parsePredefinedProductionFacts(doc([
   paragraph("(Group Requirement: Guests | Appearance: gathered gala guests | Speaking members: none)"),
 ]));
 assert.equal(normalizedGeneratedMarkers[0].sequences[0].narrativeDay?.transition, "Same day");
-assert.equal(normalizedGeneratedMarkers[0].sequences[1].narrativeDay?.transition, "Later day");
+assert.equal(normalizedGeneratedMarkers[0].sequences[1].narrativeDay?.transition, "Later same day");
 assert.deepEqual(
   normalizedGeneratedMarkers[0].sequences[1].events[0].type === "group_requirement"
     ? normalizedGeneratedMarkers[0].sequences[1].events[0].speakingMembers

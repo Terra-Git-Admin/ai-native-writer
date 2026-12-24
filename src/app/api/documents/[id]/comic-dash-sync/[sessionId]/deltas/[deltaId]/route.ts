@@ -3,11 +3,13 @@ import { NextResponse } from "next/server";
 
 import { auth } from "@/lib/auth";
 import { updateSyncDecision } from "@/lib/comic-dash-sync/review-service";
+import { comicDashReverseSyncEnabled } from "@/lib/comic-dash-sync/feature";
 import type { SyncDecision } from "@/lib/comic-dash-sync/types";
 import { db } from "@/lib/db";
 import { documents } from "@/lib/db/schema";
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string; sessionId: string; deltaId: string }> }) {
+  if (!comicDashReverseSyncEnabled()) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const user = await auth();
   if (!user?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { id, sessionId, deltaId } = await params;
