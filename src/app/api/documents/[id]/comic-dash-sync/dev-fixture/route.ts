@@ -56,6 +56,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     text: writerBeat?.text ?? "The lead enters the room.",
     speakerKey: null,
     speakerName: null,
+    delivery: null,
   };
   const generatedBaselineBlock = {
     sourceBlockId: "local_dialogue",
@@ -65,6 +66,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     text: writerDialogue?.text ?? "This is the generated Comic Dash baseline.",
     speakerKey: "local_lead",
     speakerName: writerDialogue?.speaker || "LEAD",
+    delivery: null,
   };
   const pkg: ComicDashSyncPackage = {
     schema: "comic_dash.writer_sync",
@@ -82,7 +84,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
         cliffhanger: `LOCAL SAMPLE ${sampleLabel}: A phone lights up with an impossible message.`,
         writingBlocks: [
           { ...generatedBaselineBeat, text: `LOCAL SAMPLE ${sampleLabel}: The opening beat now ends on the ringing phone.` },
-          { sourceBlockId: "local_dialogue", sourceSequenceId: "local_sequence_1", order: 1, type: "dialogue", text: `This localhost Comic Dash line was prepared at ${sampleLabel}.`, speakerKey: "local_lead", speakerName: "LEAD" },
+          { sourceBlockId: "local_dialogue", sourceSequenceId: "local_sequence_1", order: 1, type: "dialogue", text: `This localhost Comic Dash line was prepared at ${sampleLabel}.`, speakerKey: "local_lead", speakerName: "LEAD", delivery: { parenthetical: "quietly", tag: "tense" } },
         ],
         derivationContext: {
           pipelineKey: "local_writer_to_comic_dash",

@@ -820,6 +820,66 @@ export const handoffExports = sqliteTable(
   ]
 );
 
+// A row exists only after Writer has handed an episode to Comic Dash. Absence means
+// the episode is still Writer-owned. The binding outlives the four-hour delivery
+// link and is the authority boundary for all later exports and reverse syncs.
+export const comicDashEpisodeBindings = sqliteTable(
+  "comic_dash_episode_bindings",
+  {
+    id: text("id").primaryKey(),
+    documentId: text("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    writerSectionUid: text("writer_section_uid").notNull(),
+    episodeNumber: integer("episode_number").notNull(),
+    importBatchId: text("import_batch_id")
+      .notNull()
+      .references(() => handoffExports.id, { onDelete: "restrict" }),
+    writerBaselineHash: text("writer_baseline_hash").notNull(),
+    writerMirrorHash: text("writer_mirror_hash").notNull(),
+    handoffStatus: text("handoff_status", { enum: ["handoff_reserved", "dash_owned"] })
+      .notNull()
+      .default("handoff_reserved"),
+    sourceEpisodeId: text("source_episode_id"),
+    comicDashContentHash: text("comic_dash_content_hash"),
+    sourceRevision: text("source_revision"),
+    locallyDivergedAt: integer("locally_diverged_at", { mode: "timestamp" }),
+    lastSyncedAt: integer("last_synced_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("uq_comic_dash_episode_binding_doc_uid").on(table.documentId, table.writerSectionUid),
+    index("idx_comic_dash_episode_binding_doc_number").on(table.documentId, table.episodeNumber),
+    index("idx_comic_dash_episode_binding_source").on(table.sourceEpisodeId),
+  ]
+);
+
+export const comicDashExportEpisodeReleases = sqliteTable(
+  "comic_dash_export_episode_releases",
+  {
+    id: text("id").primaryKey(),
+    documentId: text("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    exportId: text("export_id")
+      .notNull()
+      .references(() => handoffExports.id, { onDelete: "restrict" }),
+    writerSectionUid: text("writer_section_uid").notNull(),
+    episodeNumber: integer("episode_number").notNull(),
+    upstreamStatus: text("upstream_status", { enum: ["not_imported"] }).notNull(),
+    upstreamCheckedAt: integer("upstream_checked_at", { mode: "timestamp" }).notNull(),
+    confirmedBy: text("confirmed_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    releasedAt: integer("released_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_comic_dash_export_release_export_uid").on(table.exportId, table.writerSectionUid),
+    index("idx_comic_dash_export_release_doc").on(table.documentId, table.releasedAt),
+  ]
+);
+
 export const voiceIntakeApplyReceipts = sqliteTable(
   "voice_intake_apply_receipts",
   {
@@ -894,6 +954,33 @@ export const comicDashSyncSessions = sqliteTable(
     uniqueIndex("uq_comic_dash_sync_doc_source").on(table.documentId, table.comicDashSyncId),
     index("idx_comic_dash_sync_doc_status_updated").on(table.documentId, table.status, table.updatedAt),
     check("ck_comic_dash_sync_revision_nonnegative", sql`${table.revision} >= 0`),
+  ]
+);
+
+export const comicDashSyncRedemptions = sqliteTable(
+  "comic_dash_sync_redemptions",
+  {
+    id: text("id").primaryKey(),
+    documentId: text("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    comicDashSyncId: text("comic_dash_sync_id").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    encryptedSyncCode: text("encrypted_sync_code"),
+    redeemedAt: integer("redeemed_at", { mode: "timestamp" }),
+    revisionCredentialExpiresAt: integer("revision_credential_expires_at", { mode: "timestamp" }),
+    status: text("status", { enum: ["redeeming", "redeemed", "failed"] })
+      .notNull()
+      .default("redeeming"),
+    sessionId: text("session_id").references(() => comicDashSyncSessions.id, { onDelete: "set null" }),
+    failureCode: text("failure_code"),
+    failureMessage: text("failure_message"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("uq_comic_dash_redemption_doc_source").on(table.documentId, table.comicDashSyncId),
+    uniqueIndex("uq_comic_dash_redemption_idempotency").on(table.idempotencyKey),
   ]
 );
 
@@ -1243,7 +1330,7 @@ export const contentTextSnapshots = sqliteTable(
       enum: ["predefined_lab", "predefined_tab", "handoff_export", "comic_dash_sync", "plot_lab", "ai_studio", "microdrama_plots"],
     }).notNull(),
     snapshotKind: text("snapshot_kind", {
-      enum: ["first_generation", "final_saved", "final_export", "interim_generation", "tombstone"],
+      enum: ["first_generation", "final_saved", "final_export", "interim_generation", "external_sync_source", "external_sync_applied", "tombstone"],
     }).notNull(),
     snapshotStatus: text("snapshot_status", {
       enum: ["active", "trashed_by_user", "abandoned_by_reset"],

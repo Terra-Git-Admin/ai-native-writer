@@ -108,6 +108,23 @@ interface ExportEpisodeOption {
   label: string;
 }
 
+interface ExportHistoryEpisode {
+  writerSectionUid: string;
+  episodeNumber: number;
+  title: string;
+  state: "handoff_reserved" | "dash_owned" | "released" | "unbound";
+  releasedAt: string | null;
+}
+
+interface ExportHistoryBatch {
+  exportId: string;
+  exportUrl: string;
+  createdAt: string;
+  expiresAt: string;
+  linkActive: boolean;
+  episodes: ExportHistoryEpisode[];
+}
+
 interface PlotLabAccessState {
   canUsePlotLab: boolean;
   canUsePlotLabTesterTools: boolean;
@@ -135,6 +152,27 @@ function getExportEpisodeOptions(contentJson: string | null): ExportEpisodeOptio
   return options.sort((a, b) => a.episodeNumber - b.episodeNumber);
 }
 
+function getStructuredEntityCount(
+  contentJson: string | null,
+  kind: "character" | "location"
+): number {
+  const tagged = tiptapJsonToTagged(contentJson ?? null);
+  if (!tagged) return 0;
+  const reservedHeadings = new Set([
+    "characters",
+    "locations",
+    "narrative canon",
+    "comic dash design reference",
+    "production classification",
+  ]);
+  return tagged.split("\n").filter((line) => {
+    const heading = line.match(/^\[H2\]\s*(.+)$/i)?.[1]?.trim();
+    if (!heading || reservedHeadings.has(heading.toLowerCase())) return false;
+    const explicit = heading.match(new RegExp(`^(?:${kind === "character" ? "Name" : "Location"})\\s*:\\s*(.+)$`, "i"));
+    return Boolean((explicit?.[1] ?? heading).trim());
+  }).length;
+}
+
 
 export default function DocumentPage() {
   const params = useParams<{ id: string }>();
@@ -143,6 +181,8 @@ export default function DocumentPage() {
   const { data: session } = useSession();
   const isAdmin = (session?.user as { role?: string } | undefined)?.role === "admin";
   const editorRef = useRef<EditorHandle>(null);
+  const exportDialogRef = useRef<HTMLDivElement>(null);
+  const restoreExportFocusRef = useRef(true);
   const [doc, setDoc] = useState<DocumentData | null>(null);
   const [tabs, setTabs] = useState<TabRow[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
@@ -209,6 +249,53 @@ export default function DocumentPage() {
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   const [exportFromEpisode, setExportFromEpisode] = useState("1");
   const [exportToEpisode, setExportToEpisode] = useState("");
+  const [handedOffEpisodeNumbers, setHandedOffEpisodeNumbers] = useState<number[]>([]);
+  const [exportBatches, setExportBatches] = useState<ExportHistoryBatch[]>([]);
+  const [openExportBatchId, setOpenExportBatchId] = useState<string | null>(null);
+  const [importStatusByBatch, setImportStatusByBatch] = useState<Record<string, "imported" | "pending" | "not_imported" | "unknown">>({});
+  const [releaseConfirmations, setReleaseConfirmations] = useState<Record<string, boolean>>({});
+  const [releaseBusyUid, setReleaseBusyUid] = useState<string | null>(null);
+  const [releaseMessage, setReleaseMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!exportModalOpen) return;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    restoreExportFocusRef.current = true;
+    const focusTimer = window.setTimeout(() => {
+      exportDialogRef.current?.querySelector<HTMLElement>("[data-export-initial-focus]")?.focus();
+    }, 0);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setExportModalOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = [...(exportDialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+      ) ?? [])];
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      if (restoreExportFocusRef.current) previouslyFocused?.focus();
+      restoreExportFocusRef.current = true;
+    };
+  }, [exportModalOpen]);
 
   // Live headings of the active tab — fed by the editor on every transaction
   // and consumed by the rail for the active tab's nested outline, so a newly
@@ -923,7 +1010,7 @@ export default function DocumentPage() {
       const res = await fetch(`/api/documents/${params.id}/export`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: "series", episodeRange }),
+        body: JSON.stringify({ episodeRange }),
       });
       const data = await res.json().catch(() => null);
       clientTrace("export.client.response", {
@@ -970,6 +1057,87 @@ export default function DocumentPage() {
     const episodesTab = tabs.find((tab) => tab.type === "predefined_episodes");
     return getExportEpisodeOptions(episodesTab?.content ?? null);
   }, [tabs]);
+
+  const emptyExportEntityTabs = useMemo(() => ([
+    { type: "characters", label: "Characters", kind: "character" as const },
+    { type: "locations", label: "Locations", kind: "location" as const },
+  ]).flatMap((entry) => {
+    const tab = tabs.find((candidate) => candidate.type === entry.type);
+    return !tab || getStructuredEntityCount(tab.content, entry.kind) === 0
+      ? [{ ...entry, tabId: tab?.id ?? null }]
+      : [];
+  }), [tabs]);
+
+  const loadExportOwnership = useCallback(async () => {
+    try {
+      const response = await fetch(`/api/documents/${params.id}/export`, { cache: "no-store" });
+      const data = await response.json().catch(() => null) as {
+        handedOffEpisodes?: Array<{ episodeNumber?: unknown }>;
+        exportBatches?: ExportHistoryBatch[];
+        error?: string;
+      } | null;
+      if (!response.ok) throw new Error(data?.error || "Could not load export history.");
+      const handedOff = (data?.handedOffEpisodes ?? [])
+        .map((item) => Number(item.episodeNumber))
+        .filter((value) => Number.isInteger(value) && value > 0)
+        .sort((left, right) => left - right);
+      setHandedOffEpisodeNumbers(handedOff);
+      setExportBatches(Array.isArray(data?.exportBatches) ? data.exportBatches : []);
+      const handedOffSet = new Set(handedOff);
+      const newEpisodes = exportEpisodeOptions.filter((option) => !handedOffSet.has(option.episodeNumber));
+      if (newEpisodes.length) {
+        setExportFromEpisode(String(newEpisodes[0].episodeNumber));
+        setExportToEpisode(String(newEpisodes[newEpisodes.length - 1].episodeNumber));
+      } else {
+        setExportFromEpisode("");
+        setExportToEpisode("");
+      }
+    } catch (cause) {
+      setExportError(cause instanceof Error ? cause.message : "Could not load export history.");
+    }
+  }, [exportEpisodeOptions, params.id]);
+
+  const checkExportImportStatus = useCallback(async (batch: ExportHistoryBatch) => {
+    const episode = batch.episodes.find((item) => item.state !== "released");
+    if (!episode) return;
+    setReleaseMessage(null);
+    try {
+      const response = await fetch(
+        `/api/documents/${params.id}/export/${encodeURIComponent(batch.exportId)}/import-status?writerSectionUid=${encodeURIComponent(episode.writerSectionUid)}`,
+        { cache: "no-store" }
+      );
+      const data = await response.json().catch(() => null) as { status?: "imported" | "pending" | "not_imported"; error?: string } | null;
+      if (!response.ok || !data?.status) throw new Error(data?.error || "Could not verify Comic Dash import status.");
+      setImportStatusByBatch((current) => ({ ...current, [batch.exportId]: data.status! }));
+      if (data.status === "imported") void loadExportOwnership();
+    } catch (cause) {
+      setImportStatusByBatch((current) => ({ ...current, [batch.exportId]: "unknown" }));
+      setReleaseMessage(cause instanceof Error ? cause.message : "Could not verify Comic Dash import status.");
+    }
+  }, [loadExportOwnership, params.id]);
+
+  const releaseExportEpisode = useCallback(async (batch: ExportHistoryBatch, episode: ExportHistoryEpisode) => {
+    if (!releaseConfirmations[episode.writerSectionUid]) return;
+    setReleaseBusyUid(episode.writerSectionUid);
+    setReleaseMessage(null);
+    try {
+      const response = await fetch(`/api/documents/${params.id}/export/${encodeURIComponent(batch.exportId)}/release`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ writerSectionUid: episode.writerSectionUid, confirmedNoExternalImport: true }),
+      });
+      const data = await response.json().catch(() => null) as { error?: string; status?: "imported" | "pending" } | null;
+      if (!response.ok) throw new Error(data?.error || "Episode could not be released.");
+      setReleaseMessage(`Episode ${episode.episodeNumber} was released back to Writer.`);
+      setReleaseConfirmations((current) => ({ ...current, [episode.writerSectionUid]: false }));
+      setImportStatusByBatch((current) => ({ ...current, [batch.exportId]: "not_imported" }));
+      await loadExportOwnership();
+    } catch (cause) {
+      setReleaseMessage(cause instanceof Error ? cause.message : "Episode could not be released.");
+    } finally {
+      setReleaseBusyUid(null);
+    }
+  }, [loadExportOwnership, params.id, releaseConfirmations]);
 
   useEffect(() => {
     if (exportEpisodeOptions.length === 0) return;
@@ -1243,6 +1411,7 @@ export default function DocumentPage() {
                 setExportError(null);
                 setHandoffExport(null);
                 setCopyStatus("idle");
+                void loadExportOwnership();
               }}
               disabled={exportLoading}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
@@ -1706,14 +1875,15 @@ export default function DocumentPage() {
       )}
       {exportModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-4"
           role="dialog"
           aria-modal="true"
+          aria-labelledby="export-dialog-title"
         >
-          <div className="w-full max-w-lg rounded-lg border border-border bg-card p-5 shadow-xl">
+          <div ref={exportDialogRef} className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-lg border border-border bg-card p-5 shadow-xl">
             <div className="mb-4 flex items-start justify-between gap-4">
               <div>
-                <h2 className="text-base font-semibold text-foreground">
+                <h2 id="export-dialog-title" className="text-base font-semibold text-foreground">
                   Export
                 </h2>
                 <p className="mt-1 text-sm text-muted-foreground">
@@ -1721,8 +1891,10 @@ export default function DocumentPage() {
                 </p>
               </div>
               <button
+                type="button"
+                data-export-initial-focus
                 onClick={() => setExportModalOpen(false)}
-                className="rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="inline-flex min-h-11 cursor-pointer items-center rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
                 Close
               </button>
@@ -1747,6 +1919,47 @@ export default function DocumentPage() {
 
             {!handoffExport && (
               <div className="space-y-4">
+                {exportBatches.length > 0 && (
+                  <section className="rounded-lg border border-border bg-muted/25 p-3" aria-labelledby="recent-comic-dash-exports">
+                    <h3 id="recent-comic-dash-exports" className="text-sm font-semibold">Recent Comic Dash exports</h3>
+                    <p className="mt-1 text-xs leading-5 text-muted-foreground">Reopen an export to verify import or release an episode Comic Dash never imported.</p>
+                    <div className="mt-3 space-y-2">
+                      {exportBatches.map((batch) => {
+                        const expanded = openExportBatchId === batch.exportId;
+                        const liveStatus = importStatusByBatch[batch.exportId];
+                        return (
+                          <div key={batch.exportId} className="rounded-md border border-border bg-background p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div><p className="text-sm font-medium">{batch.episodes.map((episode) => `E${episode.episodeNumber}`).join(", ")}</p><p className="mt-1 text-xs text-muted-foreground">{batch.linkActive ? "Link active" : "Link expired"} · {new Date(batch.createdAt).toLocaleString()}</p></div>
+                              <button type="button" onClick={() => setOpenExportBatchId(expanded ? null : batch.exportId)} className="min-h-11 cursor-pointer rounded-md border border-border px-3 text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">{expanded ? "Close" : "Reopen"}</button>
+                            </div>
+                            {expanded && (
+                              <div className="mt-3 space-y-3 border-t border-border pt-3">
+                                <div className="flex flex-wrap gap-2">
+                                  {batch.linkActive && <button type="button" onClick={() => void navigator.clipboard.writeText(batch.exportUrl)} className="min-h-11 rounded-md border border-border px-3 text-sm font-semibold hover:bg-muted">Copy same export link</button>}
+                                  {batch.episodes.some((episode) => episode.state !== "released") && <button type="button" onClick={() => void checkExportImportStatus(batch)} className="min-h-11 rounded-md border border-border px-3 text-sm font-semibold hover:bg-muted">Check Comic Dash status</button>}
+                                </div>
+                                {liveStatus && <p role="status" className={`rounded-md px-3 py-2 text-sm ${liveStatus === "not_imported" ? "bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100" : liveStatus === "unknown" ? "bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-100" : "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-100"}`}>Comic Dash status: {liveStatus === "not_imported" ? "Not imported — eligible for release after confirmation" : liveStatus === "pending" ? "Import open or running — release blocked" : liveStatus === "imported" ? "Imported — Comic Dash owns this batch" : "Unknown — release blocked"}</p>}
+                                {batch.episodes.map((episode) => (
+                                  <div key={episode.writerSectionUid} className="rounded-md border border-border p-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-medium">Episode {episode.episodeNumber}{episode.title ? `: ${episode.title}` : ""}</p><span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{episode.state === "handoff_reserved" ? "Reserved" : episode.state === "dash_owned" ? "Imported" : episode.state === "released" ? "Released" : "Unbound"}</span></div>
+                                    {episode.state === "handoff_reserved" && liveStatus === "not_imported" && (
+                                      <div className="mt-3 space-y-3">
+                                        <label className="flex items-start gap-2 text-sm leading-5"><input type="checkbox" checked={Boolean(releaseConfirmations[episode.writerSectionUid])} onChange={(event) => setReleaseConfirmations((current) => ({ ...current, [episode.writerSectionUid]: event.target.checked }))} className="mt-1 h-4 w-4" /><span>I confirm this episode was not manually imported or pasted into Comic Dash and no old import window remains open.</span></label>
+                                        <button type="button" disabled={!releaseConfirmations[episode.writerSectionUid] || releaseBusyUid === episode.writerSectionUid} onClick={() => void releaseExportEpisode(batch, episode)} className="min-h-11 rounded-md bg-red-700 px-4 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50">{releaseBusyUid === episode.writerSectionUid ? "Rechecking status..." : "Release episode to Writer"}</button>
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {releaseMessage && <p role="status" className="mt-3 rounded-md border border-border bg-background px-3 py-2 text-sm">{releaseMessage}</p>}
+                  </section>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <label className="block">
                     <span className="mb-1 block text-xs font-medium text-muted-foreground">
@@ -1785,14 +1998,41 @@ export default function DocumentPage() {
                 </div>
 
                 {exportEpisodeOptions.length > 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    Detected {exportEpisodeOptions.length} saved episodes: {exportEpisodeOptions[0].label} to {exportEpisodeOptions[exportEpisodeOptions.length - 1].label}.
-                  </p>
+                  <div className="space-y-1 text-xs text-muted-foreground">
+                    <p>Detected {exportEpisodeOptions.length} saved episodes: {exportEpisodeOptions[0].label} to {exportEpisodeOptions[exportEpisodeOptions.length - 1].label}.</p>
+                    <p>{handedOffEpisodeNumbers.length} already handed to Comic Dash. Only new episodes can be exported.</p>
+                  </div>
                 )}
                 {exportEpisodeOptions.length === 0 && (
                   <p className="text-xs text-amber-700 dark:text-amber-300">
                     No saved episode headings detected. You can still enter a range manually.
                   </p>
+                )}
+                {emptyExportEntityTabs.length > 0 && (
+                  <div role="status" aria-live="polite" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/35 dark:text-amber-100">
+                    <p className="font-semibold">Complete the story context before handoff</p>
+                    <p className="mt-1 text-xs leading-5">
+                      The saved {emptyExportEntityTabs.map((entry) => entry.label).join(" and ")} tab{emptyExportEntityTabs.length === 1 ? " is" : "s are"} empty. Export can continue, but Comic Dash will not receive structured {emptyExportEntityTabs.map((entry) => entry.label.toLowerCase()).join(" or ")}.
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-3">
+                      {emptyExportEntityTabs.map((entry) => entry.tabId ? (
+                        <button
+                          key={entry.type}
+                          type="button"
+                          onClick={() => {
+                            restoreExportFocusRef.current = false;
+                            setExportModalOpen(false);
+                            void handleTabSwitch(entry.tabId!);
+                          }}
+                          className="inline-flex min-h-11 cursor-pointer items-center rounded-md border border-amber-400 px-3 text-sm font-semibold hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-700 dark:border-amber-700 dark:hover:bg-amber-900/50 dark:focus-visible:ring-amber-300"
+                        >
+                          Open {entry.label}
+                        </button>
+                      ) : (
+                        <span key={entry.type} className="text-xs font-semibold">{entry.label} tab is missing</span>
+                      ))}
+                    </div>
+                  </div>
                 )}
                 {exportFromEpisode &&
                   exportToEpisode &&

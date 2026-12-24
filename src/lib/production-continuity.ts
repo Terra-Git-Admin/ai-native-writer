@@ -24,7 +24,7 @@ export const NARRATIVE_TRANSITIONS = [
   "Start",
   "Same day",
   "Next day",
-  "Later day",
+  "Later same day",
   "Flashback",
   "Unknown",
 ] as const;

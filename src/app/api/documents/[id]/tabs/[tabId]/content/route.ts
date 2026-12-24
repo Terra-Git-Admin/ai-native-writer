@@ -11,6 +11,7 @@ import {
   ensureEpisodeSectionUids,
 } from "@/lib/lineage/content-lineage";
 import { ensureAdSectionUids } from "@/lib/ads-catalog";
+import { ensureEntitySectionUids } from "@/lib/export/tiptap-parser";
 import {
   logEvent,
   logTrace,
@@ -130,6 +131,7 @@ async function maybeCreateTabVersion(
     .select({
       id: documentVersions.id,
       createdAt: documentVersions.createdAt,
+      pinnedUntil: documentVersions.pinnedUntil,
     })
     .from(documentVersions)
     .where(
@@ -148,6 +150,10 @@ async function maybeCreateTabVersion(
     const startOfToday = startOfTodayIST();
     const anchor = rows.find((r) => r.createdAt < startOfToday);
     if (anchor) keep.add(anchor.id);
+    const now = Date.now();
+    for (const row of rows) {
+      if (row.pinnedUntil && row.pinnedUntil.getTime() > now) keep.add(row.id);
+    }
 
     const toDelete = rows.filter((r) => !keep.has(r.id)).map((r) => r.id);
     if (toDelete.length > 0) {
@@ -496,6 +502,9 @@ export async function PUT(
     }
   } else if (isOwner && !commentMarkOnly && body.content && tab.type === "predefined_episodes") {
     const prepared = ensureEpisodeSectionUids(body.content);
+    contentToSave = prepared.contentJson ?? body.content;
+  } else if (isOwner && !commentMarkOnly && body.content && (tab.type === "characters" || tab.type === "locations")) {
+    const prepared = ensureEntitySectionUids(body.content, tab.type === "characters" ? "character" : "location");
     contentToSave = prepared.contentJson ?? body.content;
     } else if (isOwner && !commentMarkOnly && body.content && tab.type === "ads") {
       const prepared = ensureAdSectionUids(body.content);

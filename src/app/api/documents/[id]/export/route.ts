@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { documents } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
-import { buildExport } from "@/lib/export/writer-export";
+import { comicDashEpisodeBindings, comicDashExportEpisodeReleases, documents, handoffExports } from "@/lib/db/schema";
+import { asc, desc, eq } from "drizzle-orm";
+import { buildExport, EpisodeAlreadyHandedOffError } from "@/lib/export/writer-export";
 import { logEvent } from "@/lib/saveTrace";
 
 function getPublicBaseUrl(req: Request): string {
@@ -41,6 +41,72 @@ function parseEpisodeRange(body: unknown):
   }
 
   return { episodeRange: { from, to } };
+}
+
+// GET /api/documents/[id]/export
+// Returns only durable handoff ownership metadata. It never exposes export payloads.
+export async function GET(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const session = await auth();
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const { id } = await params;
+  const doc = await db.query.documents.findFirst({ where: eq(documents.id, id) });
+  if (!doc) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (doc.ownerId !== session.user.id && session.user.role !== "admin") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  const [bindings, releases, exports] = await Promise.all([
+    db.query.comicDashEpisodeBindings.findMany({
+      where: eq(comicDashEpisodeBindings.documentId, id),
+      orderBy: [asc(comicDashEpisodeBindings.episodeNumber)],
+      columns: { episodeNumber: true, writerSectionUid: true, importBatchId: true, handoffStatus: true },
+    }),
+    db.query.comicDashExportEpisodeReleases.findMany({
+      where: eq(comicDashExportEpisodeReleases.documentId, id),
+      orderBy: [asc(comicDashExportEpisodeReleases.episodeNumber)],
+    }),
+    db.query.handoffExports.findMany({
+      where: eq(handoffExports.documentId, id),
+      orderBy: [desc(handoffExports.createdAt)],
+    }),
+  ]);
+  const bindingByKey = new Map(bindings.map((entry) => [`${entry.importBatchId}:${entry.writerSectionUid}`, entry]));
+  const releaseByKey = new Map(releases.map((entry) => [`${entry.exportId}:${entry.writerSectionUid}`, entry]));
+  const now = Date.now();
+  const exportBatches = exports.flatMap((entry) => {
+    try {
+      const payload = JSON.parse(entry.exportJson) as {
+        predefinedEpisodes?: { items?: Array<{ writerSectionUid?: unknown; writerItemNumber?: unknown; title?: unknown; writerItemNameAtImport?: unknown }> };
+      };
+      const items = payload.predefinedEpisodes?.items;
+      if (!Array.isArray(items)) return [];
+      return [{
+        exportId: entry.id,
+        exportUrl: `${getPublicBaseUrl(req)}/api/export/${entry.id}`,
+        createdAt: entry.createdAt.toISOString(),
+        expiresAt: entry.expiresAt.toISOString(),
+        linkActive: entry.expiresAt.getTime() > now,
+        episodes: items.flatMap((item) => {
+          if (typeof item.writerSectionUid !== "string" || !Number.isInteger(Number(item.writerItemNumber))) return [];
+          const key = `${entry.id}:${item.writerSectionUid}`;
+          const binding = bindingByKey.get(key);
+          const release = releaseByKey.get(key);
+          return [{
+            writerSectionUid: item.writerSectionUid,
+            episodeNumber: Number(item.writerItemNumber),
+            title: typeof item.title === "string" ? item.title : typeof item.writerItemNameAtImport === "string" ? item.writerItemNameAtImport : "",
+            state: release ? "released" : binding?.handoffStatus ?? "unbound",
+            releasedAt: release?.releasedAt.toISOString() ?? null,
+          }];
+        }),
+      }];
+    } catch {
+      return [];
+    }
+  });
+  return NextResponse.json({ handedOffEpisodes: bindings, exportBatches }, { headers: { "Cache-Control": "no-store" } });
 }
 
 // POST /api/documents/[id]/export
@@ -122,6 +188,13 @@ export async function POST(
       elapsedMs: Date.now() - startedAt,
       err: err instanceof Error ? err.message : String(err),
     });
-    return NextResponse.json({ error: "Export failed" }, { status: 500 });
+    if (err instanceof EpisodeAlreadyHandedOffError) {
+      return NextResponse.json({
+        error: err.message,
+        code: err.code,
+        episodeNumbers: err.episodeNumbers,
+      }, { status: 409 });
+    }
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Export failed" }, { status: 500 });
   }
 }

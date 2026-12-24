@@ -2,12 +2,13 @@ import { and, asc, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 
 import { db, getDb } from "@/lib/db";
-import { comicDashSyncDeltas, comicDashSyncSessions, tabs } from "@/lib/db/schema";
+import { comicDashEpisodeBindings, comicDashSyncDeltas, comicDashSyncSessions, tabs } from "@/lib/db/schema";
 import { syncHash } from "./canonical-json";
 import { detectEpisodeContentChanges } from "./content-intelligence";
 import { extractWriterContent } from "./dialogue-diff";
 import {
   parseWriterDocument,
+  mergeManagedEntitySection,
   projectCharacter,
   projectEpisode,
   projectLocation,
@@ -47,7 +48,7 @@ function findMatch(item: ProposedItem, sections: WriterSection[]): {
     if (matches.length === 1) return { section: matches[0], method: "episode_number" };
   }
   if (item.lookupName) {
-    const normalized = item.lookupName.trim().toLocaleLowerCase();
+    const normalized = (item.sourceRef?.writerItemNameAtImport || item.lookupName).trim().toLocaleLowerCase();
     const matches = sections.filter((entry) => entry.name.trim().toLocaleLowerCase() === normalized);
     if (matches.length === 1) return { section: matches[0], method: "exact_name" };
   }
@@ -107,18 +108,26 @@ export async function ingestComicDashPackage(input: {
     if (!tab) throw new Error(`Writer is missing its ${tabType(category)} tab.`);
     parsed.set(category, parseWriterDocument(tab.content, category as SectionKind));
   }
+  const episodeBindings = await db.query.comicDashEpisodeBindings.findMany({
+    where: eq(comicDashEpisodeBindings.documentId, input.documentId),
+  });
+  const bindingByUid = new Map(episodeBindings.map((binding) => [binding.writerSectionUid, binding]));
 
   const now = new Date();
   const sessionId = `cdsync_${nanoid(16)}`;
   const deltaRows: Array<typeof comicDashSyncDeltas.$inferInsert> = itemsFromPackage(input.pkg).map((item) => {
     const match = findMatch(item, parsed.get(item.category)!.sections);
     const uid = match.section?.uid ?? item.sourceRef?.writerSectionUid ?? newUid(item.category);
-    const proposedNodes = item.makeNodes(uid);
+    const projectedNodes = item.makeNodes(uid);
+    const proposedNodes = match.section && item.category !== "predefined_episode"
+      ? mergeManagedEntitySection(match.section.nodes, projectedNodes)
+      : projectedNodes;
     const proposedHash = syncHash(proposedNodes);
     const baselineHash = item.sourceRef?.writerBaselineHash || null;
     const currentHash = match.section?.hash ?? null;
     const unchanged = currentHash === proposedHash;
     const conflict = !!match.section && !!baselineHash && currentHash !== baselineHash && !unchanged;
+    const writerOwnedEntityNeedsRelink = !item.sourceRef?.writerSectionUid || match.method !== "stable_id";
     return {
       id: `cddelta_${nanoid(16)}`,
       sessionId,
@@ -128,9 +137,12 @@ export async function ingestComicDashPackage(input: {
       writerSectionUid: uid,
       fieldPath: "",
       positionIndex: item.order,
-      deltaKind: unchanged ? "noop" as const : conflict ? "conflict" as const : match.section ? "update" as const : "add" as const,
+      // Characters and locations originate in Writer. Comic Dash may update the
+      // managed design-reference portion of an exported entity, but it cannot
+      // create or claim an entity through fuzzy/name matching.
+      deltaKind: writerOwnedEntityNeedsRelink ? "conflict" as const : unchanged ? "noop" as const : conflict ? "conflict" as const : "update" as const,
       mappingMethod: match.method,
-      mappingConfidence: match.method === "new_item" ? "none" as const : "high" as const,
+      mappingConfidence: writerOwnedEntityNeedsRelink ? "none" as const : "high" as const,
       baselineJson: null,
       currentWriterJson: match.section ? JSON.stringify(match.section.nodes) : null,
       comicDashJson: JSON.stringify(item),
@@ -142,13 +154,21 @@ export async function ingestComicDashPackage(input: {
       proposedHash,
       decision: unchanged ? "approved" as const : "pending" as const,
       deleteConfirmed: false,
-      ingestionMethod: "deterministic" as const,
+      ingestionMethod: writerOwnedEntityNeedsRelink ? "manual" as const : "deterministic" as const,
       createdAt: now,
       updatedAt: now,
     };
   });
 
   for (const episode of input.pkg.content.predefinedEpisodes) {
+    const sourceRef = episode.writerSourceRef;
+    const binding = sourceRef?.writerSectionUid ? bindingByUid.get(sourceRef.writerSectionUid) : null;
+    if (!sourceRef?.writerSectionUid || !binding) {
+      throw new Error(`UNBOUND_EPISODE: Episode ${episode.episodeNumber} was not handed to Comic Dash by this Writer document.`);
+    }
+    if (binding.importBatchId !== sourceRef.importBatchId || binding.writerBaselineHash !== sourceRef.writerBaselineHash) {
+      throw new Error(`UNBOUND_EPISODE: Episode ${episode.episodeNumber} has invalid Writer handoff provenance.`);
+    }
     const item: ProposedItem = {
       category: "predefined_episode",
       sourceEntityId: episode.sourceEpisodeId,
@@ -194,13 +214,81 @@ export async function ingestComicDashPackage(input: {
     }
     const matchedSection = match.section;
 
-    const detected = await detectEpisodeContentChanges({
+    const detected = detectEpisodeContentChanges({
       episode,
-      writerDialogue: extractWriterContent(matchedSection.nodes),
+      writerContent: extractWriterContent(matchedSection.nodes),
     });
+    if (detected.needsRelink) {
+      deltaRows.push({
+        id: `cddelta_${nanoid(16)}`,
+        sessionId,
+        category: "predefined_episode",
+        reviewUnit: "episode",
+        sourceEntityId: episode.sourceEpisodeId,
+        writerSectionUid: uid,
+        fieldPath: "relink_required",
+        positionIndex: episode.order * 1000,
+        deltaKind: "conflict",
+        mappingMethod: match.method,
+        mappingConfidence: "none",
+        baselineJson: null,
+        currentWriterJson: JSON.stringify(matchedSection.nodes),
+        comicDashJson: JSON.stringify({ episodeNumber: episode.episodeNumber, title: episode.title, warning: "MISSING_BASELINE" }),
+        proposedWriterJson: null,
+        editedWriterJson: null,
+        baselineHash: episode.writerSourceRef?.writerBaselineHash ?? null,
+        currentWriterHash: matchedSection.hash,
+        comicDashHash: item.sourceHash,
+        proposedHash: null,
+        decision: "pending",
+        deleteConfirmed: false,
+        ingestionMethod: "manual",
+        createdAt: now,
+        updatedAt: now,
+      });
+      continue;
+    }
     const dialogueChanges = detected.changes;
+    if (dialogueChanges.length === 0) {
+      deltaRows.push({
+        id: `cddelta_${nanoid(16)}`,
+        sessionId,
+        category: "predefined_episode",
+        reviewUnit: "episode",
+        sourceEntityId: episode.sourceEpisodeId,
+        writerSectionUid: uid,
+        fieldPath: "",
+        positionIndex: episode.order * 1000,
+        deltaKind: "noop",
+        mappingMethod: match.method,
+        mappingConfidence: "high",
+        baselineJson: null,
+        currentWriterJson: JSON.stringify(matchedSection.nodes),
+        comicDashJson: JSON.stringify({ episodeNumber: episode.episodeNumber, title: episode.title }),
+        proposedWriterJson: null,
+        editedWriterJson: null,
+        baselineHash: episode.writerSourceRef?.writerBaselineHash ?? null,
+        currentWriterHash: matchedSection.hash,
+        comicDashHash: item.sourceHash,
+        proposedHash: null,
+        decision: "approved",
+        deleteConfirmed: false,
+        ingestionMethod: "deterministic",
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
     dialogueChanges.forEach((change, changeIndex) => {
       const identity = change.incoming?.sourceBlockId ?? `${change.kind}_${change.current?.order ?? change.incoming?.order ?? changeIndex}`;
+      const contentType = change.incoming?.contentType ?? change.current?.contentType;
+      const fieldGroup = contentType === "dialogue" || contentType === "voice_over"
+        ? "dialogue"
+        : contentType === "scene_heading"
+          ? "sequence"
+          : contentType === "note"
+            ? "annotation"
+          : "beat";
+      const manual = change.detection?.mapping === "manual_required";
       deltaRows.push({
         id: `cddelta_${nanoid(16)}`,
         sessionId,
@@ -208,11 +296,11 @@ export async function ingestComicDashPackage(input: {
         reviewUnit: "field",
         sourceEntityId: episode.sourceEpisodeId,
         writerSectionUid: uid,
-        fieldPath: `${change.incoming?.contentType === "dialogue" || change.current?.contentType === "dialogue" ? "dialogue" : "beat"}:${identity}:${changeIndex}`,
+        fieldPath: `${fieldGroup}:${identity}:${changeIndex}`,
         positionIndex: episode.order * 1000 + changeIndex,
-        deltaKind: change.kind === "edit" ? "update" : change.kind === "remove" ? "delete" : "add",
+        deltaKind: manual ? "conflict" : change.kind === "move" ? "reorder" : change.kind === "edit" ? "update" : change.kind === "remove" ? "delete" : "add",
         mappingMethod: match.method,
-        mappingConfidence: "high",
+        mappingConfidence: manual ? "low" : "high",
         baselineJson: null,
         currentWriterJson: change.current ? JSON.stringify(change.current) : null,
         comicDashJson: JSON.stringify({ episodeNumber: episode.episodeNumber, title: episode.title, change }),
@@ -224,7 +312,7 @@ export async function ingestComicDashPackage(input: {
         proposedHash: syncHash(change),
         decision: "pending",
         deleteConfirmed: false,
-        ingestionMethod: detected.usedAi ? "ai_semantic_mapping" : "deterministic",
+        ingestionMethod: manual ? "manual" : "deterministic",
         createdAt: now,
         updatedAt: now,
       });
@@ -233,6 +321,12 @@ export async function ingestComicDashPackage(input: {
 
   for (const tombstone of input.pkg.tombstones) {
     const category = tombstone.entityType;
+    if (category === "predefined_episode") {
+      const binding = tombstone.writerSectionUid ? bindingByUid.get(tombstone.writerSectionUid) : null;
+      if (!binding || binding.writerBaselineHash !== tombstone.writerBaselineHash) {
+        throw new Error("UNBOUND_EPISODE: Comic Dash returned a deletion for an episode without valid Writer handoff provenance.");
+      }
+    }
     const sections = parsed.get(category)?.sections ?? [];
     const section = tombstone.writerSectionUid
       ? sections.find((entry) => entry.uid === tombstone.writerSectionUid)
@@ -249,7 +343,11 @@ export async function ingestComicDashPackage(input: {
       writerSectionUid: section.uid,
       fieldPath: "",
       positionIndex: section.position,
-      deltaKind: section.hash === tombstone.writerBaselineHash ? "delete" : "conflict",
+      // Writer owns the existence of character/location records. Comic Dash
+      // tombstones for those records are visible in review but never approvable.
+      deltaKind: category !== "predefined_episode"
+        ? "conflict"
+        : section.hash === tombstone.writerBaselineHash ? "delete" : "conflict",
       mappingMethod: tombstone.writerSectionUid ? "stable_id" : category === "predefined_episode" ? "episode_number" : "exact_name",
       mappingConfidence: "high",
       baselineJson: null,
@@ -263,7 +361,7 @@ export async function ingestComicDashPackage(input: {
       proposedHash: null,
       decision: "pending",
       deleteConfirmed: false,
-      ingestionMethod: "deterministic",
+      ingestionMethod: category === "predefined_episode" ? "deterministic" : "manual",
       createdAt: now,
       updatedAt: now,
     });
@@ -294,6 +392,20 @@ export async function ingestComicDashPackage(input: {
   getDb().transaction((tx) => {
     tx.insert(comicDashSyncSessions).values(session).run();
     if (deltaRows.length) tx.insert(comicDashSyncDeltas).values(deltaRows).run();
+    for (const episode of input.pkg.content.predefinedEpisodes) {
+      const uid = episode.writerSourceRef?.writerSectionUid;
+      if (!uid) continue;
+      tx.update(comicDashEpisodeBindings).set({
+        handoffStatus: "dash_owned",
+        sourceEpisodeId: episode.sourceEpisodeId,
+        comicDashContentHash: episode.currentContentHash,
+        sourceRevision: input.pkg.source.revision,
+        updatedAt: now,
+      }).where(and(
+        eq(comicDashEpisodeBindings.documentId, input.documentId),
+        eq(comicDashEpisodeBindings.writerSectionUid, uid)
+      )).run();
+    }
   });
   return session;
 }

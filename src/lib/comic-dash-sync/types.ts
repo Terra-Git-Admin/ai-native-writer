@@ -15,10 +15,14 @@ export interface ComicDashWritingBlock {
   sourceSequenceId?: string | null;
   sourceShotId?: string | null;
   order: number;
-  type: "action" | "dialogue" | "voice_over" | "narration" | "transition" | "note";
+  type: "scene_heading" | "action" | "dialogue" | "voice_over" | "narration" | "transition" | "note";
   text: string;
   speakerKey: string | null;
   speakerName: string | null;
+  delivery: {
+    parenthetical: string;
+    tag: string;
+  } | null;
 }
 
 /**
@@ -50,7 +54,8 @@ export interface ComicDashEpisode {
   description: string;
   cliffhanger: string;
   writingBlocks: ComicDashWritingBlock[];
-  derivationContext: ComicDashDerivationContext;
+  derivationContext: ComicDashDerivationContext | null;
+  baseline?: Record<string, unknown> | null;
   writerSourceRef: WriterSourceRef | null;
   currentContentHash: string;
 }
@@ -115,6 +120,11 @@ export interface ComicDashSyncPackage {
     locations: ComicDashLocation[];
   };
   tombstones: ComicDashTombstone[];
-  warnings: unknown[];
+  warnings: Array<{
+    code: string;
+    entityType?: SyncCategory;
+    sourceEntityId?: string;
+    message: string;
+  }>;
 }
 
