@@ -15,6 +15,7 @@ import {
   StudioWorkspaceNotFoundError,
 } from "@/lib/ai/studio-runtime";
 import { nanoid } from "nanoid";
+import { isRecoveryOnlyTabType } from "@/lib/feature-lifecycle";
 
 async function owned(id: string, userId: string) {
   try {
@@ -90,15 +91,16 @@ export async function PATCH(
     );
     const selected = ids.length
       ? await db
-          .select({ tabId: tabs.id, documentId: tabs.documentId, ownerId: documents.ownerId, archivedAt: documents.archivedAt })
+          .select({ tabId: tabs.id, tabType: tabs.type, documentId: tabs.documentId, ownerId: documents.ownerId, archivedAt: documents.archivedAt })
           .from(tabs)
           .innerJoin(documents, eq(documents.id, tabs.documentId))
           .where(inArray(tabs.id, ids))
       : [];
     const containsUnavailable = selected.some((item) =>
-      workspace.scope === "document"
+      isRecoveryOnlyTabType(item.tabType) ||
+      (workspace.scope === "document"
         ? item.documentId !== workspace.documentId
-        : Boolean(item.archivedAt && item.ownerId !== session.user.id)
+        : Boolean(item.archivedAt && item.ownerId !== session.user.id))
     );
     if (selected.length !== ids.length || containsUnavailable) {
       return NextResponse.json({ error: "One or more context tabs are unavailable" }, { status: 403 });

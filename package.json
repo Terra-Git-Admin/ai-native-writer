@@ -36,6 +36,7 @@
     "test:global-studio": "node scripts/global-studio-regression.test.mjs",
     "test:content-profile": "node --experimental-strip-types scripts/content-profile-regression.test.mjs",
     "test:document-organization": "node --experimental-strip-types scripts/document-organization.test.mjs",
+    "test:writer-cleanup": "node --experimental-strip-types scripts/writer-cleanup-regression.test.mjs && tsx scripts/writer-document-hygiene.regression-1.test.ts",
     "test:ad-lab": "node --experimental-strip-types scripts/ad-lab-regression.test.mjs",
     "test:ads-library": "node --experimental-strip-types scripts/ads-library.test.mjs",
     "test:predefined-lab-prompts": "node scripts/predefined-lab-prompt-regression.test.mjs && node --experimental-strip-types scripts/predefined-lab-working-source.test.mjs",

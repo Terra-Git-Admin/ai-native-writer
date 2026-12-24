@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db, dbFileStats } from "@/lib/db";
 import { documents, tabs, comments, documentVersions } from "@/lib/db/schema";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { compareDocs, extractCommentMarkIds } from "@/lib/commentMarks";
 import {
@@ -18,6 +18,7 @@ import {
   seatbeltEnabled,
   contentHash,
 } from "@/lib/saveTrace";
+import { isRecoveryOnlyTabType } from "@/lib/feature-lifecycle";
 
 // Per-tab version snapshot.
 //
@@ -204,6 +205,12 @@ export async function GET(
     logTrace("tab.get.404.tab", { docId: id, docTabIdPath: tabId, ...trace });
     return NextResponse.json({ error: "Tab not found" }, { status: 404 });
   }
+  if (isRecoveryOnlyTabType(tab.type)) {
+    return NextResponse.json(
+      { error: "This tab is available only through Admin recovery.", code: "FEATURE_RETIRED" },
+      { status: 410 }
+    );
+  }
 
   const msTotal = Date.now() - t0;
   logEvent("tab.get.ok", {
@@ -260,6 +267,12 @@ export async function PUT(
   if (!tab) {
     logTrace("tab.put.404.tab", { docId: id, docTabIdPath: tabId, ...trace });
     return NextResponse.json({ error: "Tab not found" }, { status: 404 });
+  }
+  if (isRecoveryOnlyTabType(tab.type)) {
+    return NextResponse.json(
+      { error: "This tab is retired and cannot be changed.", code: "FEATURE_RETIRED" },
+      { status: 410 }
+    );
   }
 
   const body = await req.json();

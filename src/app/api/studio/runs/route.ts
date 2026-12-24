@@ -24,8 +24,8 @@ export async function POST(req: Request) {
     const result = await createStudioRun({
       workspaceId: body.workspaceId,
       userId: session.user.id,
-      modelId: body.modelId || "gemini-3.1-pro-preview",
-      thinking: Boolean(body.thinking),
+      modelId: body.modelId || "gpt-5.2",
+      thinking: body.thinking !== false,
       idempotencyKey: body.idempotencyKey,
       request: body.request,
     });

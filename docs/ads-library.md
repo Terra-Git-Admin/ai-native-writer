@@ -1,5 +1,7 @@
 # Admin Ads Library
 
+> Historical document. The Ads Library and Ads tab are recovery-only under the current Writer surface lifecycle. See `docs/writer-surface-lifecycle.md`.
+
 The Ads Library is an admin-only cross-Series catalog. Writers keep the existing Series-first Ad Lab and protected Ads tab. The catalog reads saved Ads-tab content and stores only the admin-owned Creative Family → Subtype classification.
 
 ## Data contract

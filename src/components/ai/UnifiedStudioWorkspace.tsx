@@ -645,13 +645,13 @@ export default function UnifiedStudioWorkspace({
   if (!workspace) return <div className="flex flex-1 items-center justify-center p-8 text-sm text-red-600">{error || "Studio is unavailable."}</div>;
 
   return (
-    <section className="relative flex min-h-0 min-w-0 flex-1 bg-background" aria-label={scope === "global" ? "Global AI Studio" : "Document AI Studio"}>
+    <section className="relative flex min-h-0 min-w-0 flex-1 bg-background" aria-label={scope === "global" ? "Global Studio" : "Document Studio"}>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-3">
           <div className="flex min-w-0 items-center gap-2">
             <Bot className="h-5 w-5 shrink-0 text-indigo-600" aria-hidden="true" />
             <div className="min-w-0">
-              <h1 className="truncate text-base font-semibold text-foreground">PlotPix AI Studio</h1>
+              <h1 className="truncate text-base font-semibold text-foreground">{scope === "global" ? "Global Studio" : "Document Studio"}</h1>
               <p className="truncate text-[11px] text-muted-foreground" title={workspace.title}>{scope === "global" ? `Global Studio · Across documents · ${workspace.title}` : "Document Studio · Context stays with this document"}{detached ? " · Detached window" : ""}</p>
             </div>
           </div>

@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { documents, tabs } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { createJob, JobBlockedError, type PromptKind } from "@/lib/ai/jobs";
+import { RETIRED_AI_JOB_KINDS } from "@/lib/feature-lifecycle";
 
 const VALID_KINDS: ReadonlySet<PromptKind> = new Set<PromptKind>([
   "plot_chunks",
@@ -44,6 +45,13 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const { documentId, tabId, promptKind, modelId, thinking, userGuidance } = body;
+
+  if (typeof promptKind === "string" && RETIRED_AI_JOB_KINDS.has(promptKind)) {
+    return new Response(JSON.stringify({
+      error: "This AI job has been retired.",
+      code: "FEATURE_RETIRED",
+    }), { status: 410, headers: { "Content-Type": "application/json" } });
+  }
 
   if (promptKind === "prepare_character_questionnaire") {
     return new Response(JSON.stringify({

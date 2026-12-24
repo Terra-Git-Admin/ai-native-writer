@@ -383,14 +383,15 @@ async function testPrivateReleaseGateStaticWiring() {
   const workspace = await readFile(new URL("../src/components/labs/PlotLabWorkspace.tsx", import.meta.url), "utf8");
 
   assert.equal(schema.includes("plotLabAccess"), true);
-  assert.equal(auth.includes("session.user.plotLabAccess"), true);
-  assert.equal(adminPage.includes("Enable Plot Lab"), true);
-  assert.equal(usersRoute.includes("plotLabAccess"), true);
+  assert.equal(auth.includes("session.user.plotLabAccess"), false);
+  assert.equal(adminPage.includes("Enable Plot Lab"), false);
+  assert.equal(usersRoute.includes("plotLabAccess"), false);
   assert.equal(aiRoute.includes("getPlotLabAccess"), true);
   assert.equal(aiRoute.includes("isPlotLabStage2Mode"), true);
   assert.equal(access.includes("PLOT_LAB_PRIVATE_RELEASE_ENABLED"), true);
   assert.equal(access.includes("PLOT_LAB_STAGE2_ENABLED"), true);
   assert.equal(access.includes("document_forbidden"), true);
+  assert.equal(access.includes("active_user"), true);
   assert.equal(documentPage.includes("/api/plot-lab/access"), true);
   assert.equal(documentPage.includes("canUsePlotLab={plotLabAccess.canUsePlotLab}"), true);
   assert.equal(sidebar.includes("canUsePlotLab"), true);

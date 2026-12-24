@@ -6,10 +6,11 @@
 // unprotected and live at positions >= 13.
 
 import { nanoid } from "nanoid";
+import { isRecoveryOnlyTabType } from "@/lib/feature-lifecycle";
 
 // Bump when CANONICAL_TABS gains or changes tabs. Each doc tops up once on its
 // next open when its stored canonical_tabs_version is below this, then goes quiet.
-export const CURRENT_CANONICAL_TABS_VERSION = 6;
+export const CURRENT_CANONICAL_TABS_VERSION = 7;
 import type { InferInsertModel } from "drizzle-orm";
 import { tabs } from "./db/schema";
 
@@ -69,7 +70,7 @@ const originalResearchSkeleton = doc([
   h2("Original Episodes"),
 ]);
 
-export const CANONICAL_TABS: readonly CanonicalTabSpec[] = [
+const CANONICAL_TAB_SPECS: readonly CanonicalTabSpec[] = [
   {
     type: "series_overview",
     title: "Original Research",
@@ -121,16 +122,16 @@ export const CANONICAL_TABS: readonly CanonicalTabSpec[] = [
     content: doc([h1("Ads")]),
   },
   {
-    // AI Studio is the controlled conversation workspace. It uses only the
+    // Document Studio is the controlled conversation workspace. It uses only the
     // context and instructions the writer explicitly supplies.
     // Its content lives in ai_chat_history rather than a Tiptap document.
     type: "ai_studio",
-    title: "AI Studio",
+    title: "Document Studio",
     position: 7,
     content: null,
   },
   {
-    // Workbook remains the editable planning surface below AI Studio.
+    // Workbook remains the editable planning surface below Document Studio.
     type: "workbook",
     title: "Workbook",
     position: 8,
@@ -183,6 +184,14 @@ export const CANONICAL_TABS: readonly CanonicalTabSpec[] = [
     content: JSON.stringify({ blocks: { world_state: null, beat_sequence: null, story_logic: null } }),
   },
 ];
+
+export const CANONICAL_TABS: readonly CanonicalTabSpec[] =
+  CANONICAL_TAB_SPECS
+    .filter((spec) => !isRecoveryOnlyTabType(spec.type))
+    .map((spec, position) => ({
+      ...spec,
+      position,
+    }));
 
 export const CANONICAL_TAB_TYPES: readonly CanonicalTabType[] =
   CANONICAL_TABS.map((t) => t.type);

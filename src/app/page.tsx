@@ -49,7 +49,7 @@ export default function Home() {
             <span className="mt-6 inline-flex text-sm font-medium text-indigo-600">View documents <span aria-hidden="true" className="ml-1">→</span></span>
           </Link>
           <Link href="/studio" className="group rounded-xl border border-border bg-card p-6 transition-colors hover:border-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-            <h2 className="text-lg font-semibold group-hover:text-indigo-600">Global AI Studio</h2>
+            <h2 className="text-lg font-semibold group-hover:text-indigo-600">Global Studio</h2>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">Work across Writer documents in a durable conversation. Add only the document tabs or files needed for the task.</p>
             <span className="mt-6 inline-flex text-sm font-medium text-indigo-600">Open Global Studio <span aria-hidden="true" className="ml-1">→</span></span>
           </Link>

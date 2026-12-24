@@ -16,6 +16,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { prompts } from "@/lib/db/schema";
+import { RETIRED_PROMPT_IDS } from "@/lib/feature-lifecycle";
 import {
   EDIT_SYSTEM_PROMPT,
   DRAFT_SYSTEM_PROMPT,
@@ -154,6 +155,7 @@ export async function seedPromptsFromCode(): Promise<number> {
   const now = new Date();
   let count = 0;
   for (const d of DEFAULTS) {
+    if (RETIRED_PROMPT_IDS.has(d.id)) continue;
     const existing = await db.query.prompts.findFirst({
       where: eq(prompts.id, d.id),
     });

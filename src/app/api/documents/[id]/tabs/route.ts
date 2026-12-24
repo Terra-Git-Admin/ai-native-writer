@@ -8,6 +8,7 @@ import { logEvent, logTrace } from "@/lib/saveTrace";
 import { inferTabType, type InferredTabType } from "@/lib/tab-type-inference";
 import { CURRENT_CANONICAL_TABS_VERSION } from "@/lib/canonical-tabs";
 import { insertMissingCanonicalTabs } from "@/lib/backfill-canonical-tabs";
+import { isRecoveryOnlyTabType } from "@/lib/feature-lifecycle";
 
 const VALID_TYPES: readonly string[] = [
   "custom",
@@ -45,7 +46,7 @@ export async function GET(
   const { id } = await params;
   const doc = await db.query.documents.findFirst({
     where: eq(documents.id, id),
-    columns: { id: true, canonicalTabsVersion: true },
+    columns: { id: true, canonicalTabsVersion: true, activeTabId: true },
   });
   if (!doc) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -81,8 +82,18 @@ export async function GET(
     .orderBy(tabs.position);
   const msFinalRead = Date.now() - tReadStart;
 
-  const tabCount = rows.length;
-  const totalContentBytes = rows.reduce(
+  const visibleRows = rows
+    .filter((row) => !isRecoveryOnlyTabType(row.type))
+    .map((row) => row.type === "ai_studio" ? { ...row, title: "Document Studio" } : row);
+  if (doc.activeTabId && !visibleRows.some((row) => row.id === doc.activeTabId)) {
+    await db
+      .update(documents)
+      .set({ activeTabId: visibleRows[0]?.id ?? null })
+      .where(eq(documents.id, id));
+  }
+
+  const tabCount = visibleRows.length;
+  const totalContentBytes = visibleRows.reduce(
     (s, r) => s + (r.content?.length ?? 0),
     0
   );
@@ -100,7 +111,7 @@ export async function GET(
     msTotal: Date.now() - t0,
   });
 
-  return NextResponse.json(rows);
+  return NextResponse.json(visibleRows);
 }
 
 // POST /api/documents/[id]/tabs — create a new tab.
@@ -133,6 +144,12 @@ export async function POST(
   const inferred = inferTabType(title);
   const type: InferredTabType =
     body.type && VALID_TYPES.includes(body.type) ? body.type : inferred.type;
+  if (isRecoveryOnlyTabType(type)) {
+    return NextResponse.json(
+      { error: "This tab type has been retired.", code: "FEATURE_RETIRED" },
+      { status: 410 }
+    );
+  }
 
   // Sequence number: explicit override > inferred (for predefined_episodes) >
   // auto-increment max+1 for predefined_episodes > null.

@@ -1,5 +1,7 @@
 # Ad Lab MVP
 
+> Historical document. Ad Lab is recovery-only under the current Writer surface lifecycle; new runs and Ads export are disabled. See `docs/writer-surface-lifecycle.md`.
+
 Ad Lab lives inside each Series. The home page remains Series-first and every Series receives a protected **Ads** tab immediately after **Predefined Episodes**.
 
 ## Writer flow

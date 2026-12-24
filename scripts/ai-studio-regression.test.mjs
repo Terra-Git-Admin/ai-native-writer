@@ -22,7 +22,7 @@ const [canonicalTabs, tabRail, studio, studioConversation, studioTemplates, docu
   read("src/app/api/documents/[id]/tabs/[tabId]/content/route.ts"),
 ]);
 
-includes(canonicalTabs, "CURRENT_CANONICAL_TABS_VERSION = 6", "AI Studio ordering must bump the canonical tab version.");
+includes(canonicalTabs, "CURRENT_CANONICAL_TABS_VERSION = 7", "Document Studio cleanup must bump the canonical tab version.");
 includes(canonicalTabs, 'type: "ai_studio"', "AI Studio must be a canonical document tab.");
 assert.ok(canonicalTabs.indexOf('type: "ai_studio"') < canonicalTabs.indexOf('type: "workbook"'), "AI Studio must appear above Workbook.");
 includes(documentPage, 'activeTab?.type === "ai_studio"', "The document page must render Studio in the tab canvas.");
@@ -35,7 +35,7 @@ assert.ok(!studio.includes('id: "research_agent"'), "Unavailable agents must rem
 assert.ok(!studio.includes('id: "outsiders_perspective"'), "Unavailable agents must remain hidden in the MVP.");
 assert.ok(!studio.includes('id="studio-agent"'), "The MVP must not show a selector for unavailable agents.");
 includes(prompts, "PLOTPIX AI STUDIO - CORE v1.1", "Studio must use the current dedicated core prompt.");
-includes(studio, "PlotPix AI Studio", "Studio must use the PlotPix product name.");
+includes(studio, "Document Studio", "The document-scoped surface must use the Document Studio name.");
 assert.ok(!studio.includes("No models available"), "The Studio header must not expose model configuration.");
 includes(studio, 'DEFAULT_STUDIO_MODEL_ID = "gemini-3.1-pro-preview"', "Studio must default to Gemini 3.1 without exposing a model picker.");
 assert.ok(!studio.includes("Always included"), "Every Studio context tab must be removable.");

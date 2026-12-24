@@ -14,7 +14,7 @@ import {
   studioWorkspaces,
   tabs,
 } from "@/lib/db/schema";
-import { getAIModel } from "@/lib/ai/providers";
+import { getAIModel, getReasoningProviderOptions } from "@/lib/ai/providers";
 import {
   AI_STUDIO_PROMPT_VERSION,
   AI_STUDIO_SYSTEM_PROMPT,
@@ -308,16 +308,13 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
       "studio",
       orientation
     );
-    const model = await getAIModel(run.modelId, true);
+    const model = await getAIModel(run.modelId, run.thinking);
     const result = streamText({
       model,
       system: systemPrompt,
       messages: request.messages,
       abortSignal: runner.controller.signal,
-      providerOptions: {
-        anthropic: { thinking: { type: "enabled", budgetTokens: 10000 } },
-        google: { thinkingConfig: { thinkingBudget: 10000 } },
-      },
+      providerOptions: getReasoningProviderOptions(run.modelId, run.thinking),
       onError: ({ error }) => {
         logEvent("studio_run.provider_error", {
           id,

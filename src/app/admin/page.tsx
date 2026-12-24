@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { OrientationBadge, OrientationSelect } from "@/components/documents/OrientationControl";
 import type { DocumentOrientation } from "@/lib/document-orientation";
+import PromptEditor from "@/components/settings/PromptEditor";
 
 interface User {
   id: string;
@@ -14,7 +15,6 @@ interface User {
   image: string | null;
   role: "admin" | "user";
   active: boolean;
-  plotLabAccess: boolean;
   createdAt: string;
 }
 
@@ -23,6 +23,7 @@ interface Doc {
   title: string;
   orientation: DocumentOrientation;
   ownerId: string;
+  archivedAt: string | null;
   updatedAt: string;
 }
 
@@ -55,6 +56,11 @@ interface StudioConversationDetail {
   runs: Array<{ id: string; status: string; modelId: string; createdAt: string }>;
 }
 
+interface LegacyDocumentDetail {
+  document: { id: string; title: string; ownerId: string };
+  tabs: Array<{ id: string; title: string; type: string; content: string | null; updatedAt: string }>;
+}
+
 export default function AdminPage() {
   const { data: session } = useSession();
   const router = useRouter();
@@ -64,7 +70,12 @@ export default function AdminPage() {
   const [tasteBrief, setTasteBrief] = useState<PitchLabTasteBrief | null>(null);
   const [studioConversations, setStudioConversations] = useState<StudioConversation[]>([]);
   const [studioDetail, setStudioDetail] = useState<StudioConversationDetail | null>(null);
-  const [tab, setTab] = useState<"users" | "docs" | "studio" | "pitch" | "ai">("users");
+  const [legacyDetail, setLegacyDetail] = useState<LegacyDocumentDetail | null>(null);
+  const [tab, setTab] = useState<"users" | "docs" | "studio" | "pitch" | "prompts" | "ai">("users");
+  const [userView, setUserView] = useState<"active" | "inactive">("active");
+  const [documentView, setDocumentView] = useState<"active" | "archived">("active");
+  const [documentSearch, setDocumentSearch] = useState("");
+  const [documentOwner, setDocumentOwner] = useState("all");
 
   // AI settings form
   const [anthropicKey, setAnthropicKey] = useState("");
@@ -131,15 +142,6 @@ export default function AdminPage() {
     fetchData();
   };
 
-  const togglePlotLabAccess = async (userId: string, currentAccess: boolean) => {
-    await fetch(`/api/admin/users/${userId}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plotLabAccess: !currentAccess }),
-    });
-    fetchData();
-  };
-
   const transferOwnership = async (docId: string) => {
     if (!transferUserId) return;
     await fetch(`/api/admin/documents/${docId}/owner`, {
@@ -150,6 +152,11 @@ export default function AdminPage() {
     setTransferDocId(null);
     setTransferUserId("");
     fetchData();
+  };
+
+  const openLegacyContent = async (docId: string) => {
+    const response = await fetch(`/api/admin/documents/${docId}/legacy-tabs`);
+    if (response.ok) setLegacyDetail(await response.json());
   };
 
   const changeOrientation = async (doc: Doc, orientation: DocumentOrientation) => {
@@ -230,6 +237,14 @@ export default function AdminPage() {
     return u?.name || u?.email || ownerId;
   };
 
+  const visibleUsers = users.filter((user) => userView === "active" ? user.active : !user.active);
+  const visibleDocs = docs.filter((doc) => {
+    if (documentView === "active" ? Boolean(doc.archivedAt) : !doc.archivedAt) return false;
+    if (documentOwner !== "all" && doc.ownerId !== documentOwner) return false;
+    const query = documentSearch.trim().toLocaleLowerCase();
+    return !query || (doc.title || "Untitled").toLocaleLowerCase().includes(query) || ownerName(doc.ownerId).toLocaleLowerCase().includes(query);
+  });
+
   return (
     <div className="min-h-screen">
       <header className="border-b border-border bg-card">
@@ -246,7 +261,7 @@ export default function AdminPage() {
       <main className="mx-auto max-w-5xl px-6 py-6">
         {/* Tabs */}
         <div className="mb-6 flex gap-1 border-b border-border">
-          {(["users", "docs", "studio", "pitch", "ai"] as const).map((t) => (
+          {(["users", "docs", "studio", "pitch", "prompts", "ai"] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -256,7 +271,7 @@ export default function AdminPage() {
                   : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
-              {t === "users" ? "Users" : t === "docs" ? "Documents" : t === "studio" ? "Studio conversations" : t === "pitch" ? "Pitch Lab" : "AI Settings"}
+              {t === "users" ? "Users" : t === "docs" ? "Documents" : t === "studio" ? "Studio conversations" : t === "pitch" ? "Pitch Lab" : t === "prompts" ? "Prompts" : "AI Settings"}
             </button>
           ))}
         </div>
@@ -264,10 +279,14 @@ export default function AdminPage() {
         {/* Users Tab */}
         {tab === "users" && (
           <div className="space-y-2">
-            {users.map((user) => {
-              const hasPlotLabAccess = user.role === "admin" || user.plotLabAccess;
-              const canTogglePlotLabAccess = user.id !== session.user.id && user.role !== "admin";
-
+            <div className="mb-4 flex gap-2" role="group" aria-label="User status">
+              {(["active", "inactive"] as const).map((view) => (
+                <button key={view} type="button" onClick={() => setUserView(view)} className={`min-h-10 rounded-md border px-3 text-sm font-medium ${userView === view ? "border-indigo-500 bg-indigo-950/30 text-indigo-300" : "border-border text-muted-foreground hover:text-foreground"}`}>
+                  {view === "active" ? "Active" : "Inactive"}
+                </button>
+              ))}
+            </div>
+            {visibleUsers.map((user) => {
               return (
               <div
                 key={user.id}
@@ -305,11 +324,6 @@ export default function AdminPage() {
                   >
                     {user.role}
                   </span>
-                  {hasPlotLabAccess && (
-                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">
-                      {user.role === "admin" ? "Plot Lab admin" : "Plot Lab"}
-                    </span>
-                  )}
                   {user.id !== session.user.id && (
                     <>
                       <button
@@ -330,26 +344,14 @@ export default function AdminPage() {
                       >
                         {user.active ? "Deactivate" : "Activate"}
                       </button>
-                      {canTogglePlotLabAccess && (
-                        <button
-                          onClick={() => togglePlotLabAccess(user.id, user.plotLabAccess)}
-                          className={`text-xs ${
-                            user.plotLabAccess
-                              ? "text-red-600 hover:text-red-800"
-                              : "text-indigo-600 hover:text-indigo-800"
-                          }`}
-                        >
-                          {user.plotLabAccess ? "Disable Plot Lab" : "Enable Plot Lab"}
-                        </button>
-                      )}
                     </>
                   )}
                 </div>
               </div>
             );
             })}
-            {users.length === 0 && (
-              <p className="py-8 text-center text-muted-foreground">No users yet</p>
+            {visibleUsers.length === 0 && (
+              <p className="py-8 text-center text-muted-foreground">No {userView} users</p>
             )}
           </div>
         )}
@@ -357,7 +359,25 @@ export default function AdminPage() {
         {/* Documents Tab */}
         {tab === "docs" && (
           <div className="space-y-2">
-            {docs.map((doc) => (
+            <div className="mb-4 grid gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-[1fr_220px_auto]">
+              <label className="text-xs font-medium text-muted-foreground">Search documents
+                <input value={documentSearch} onChange={(event) => setDocumentSearch(event.target.value)} placeholder="Title or owner" className="mt-2 min-h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" />
+              </label>
+              <label className="text-xs font-medium text-muted-foreground">Owner
+                <select value={documentOwner} onChange={(event) => setDocumentOwner(event.target.value)} className="mt-2 min-h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                  <option value="all">All owners</option>
+                  {users.map((user) => <option key={user.id} value={user.id}>{user.name || user.email}</option>)}
+                </select>
+              </label>
+              <div className="flex items-end gap-2" role="group" aria-label="Document status">
+                {(["active", "archived"] as const).map((view) => (
+                  <button key={view} type="button" onClick={() => setDocumentView(view)} className={`min-h-10 rounded-md border px-3 text-sm font-medium ${documentView === view ? "border-indigo-500 bg-indigo-950/30 text-indigo-300" : "border-border text-muted-foreground hover:text-foreground"}`}>
+                    {view === "active" ? "Active" : "Archived"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {visibleDocs.map((doc) => (
               <div
                 key={doc.id}
                 className="flex items-center justify-between rounded-lg border border-border px-4 py-3"
@@ -369,6 +389,13 @@ export default function AdminPage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void openLegacyContent(doc.id)}
+                    className="text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    Legacy content
+                  </button>
                   <OrientationSelect value={doc.orientation} onChange={(orientation) => void changeOrientation(doc, orientation)} ariaLabel={`Format for ${doc.title || "Untitled"}`} />
                   {transferDocId === doc.id ? (
                     <div className="flex items-center gap-2">
@@ -410,11 +437,37 @@ export default function AdminPage() {
                 </div>
               </div>
             ))}
-            {docs.length === 0 && (
+            {visibleDocs.length === 0 && (
               <p className="py-8 text-center text-muted-foreground">
-                No documents yet
+                No matching {documentView} documents
               </p>
             )}
+          </div>
+        )}
+
+        {legacyDetail && (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="legacy-content-title">
+            <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+              <div className="flex items-center justify-between border-b border-border px-5 py-4">
+                <div>
+                  <h2 id="legacy-content-title" className="font-semibold">Legacy content · {legacyDetail.document.title || "Untitled"}</h2>
+                  <p className="mt-1 text-xs text-muted-foreground">Read-only recovery view</p>
+                </div>
+                <button type="button" aria-label="Close legacy content" onClick={() => setLegacyDetail(null)} className="grid h-10 w-10 place-items-center rounded-md text-xl text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">&times;</button>
+              </div>
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+                {legacyDetail.tabs.length === 0 && <p className="text-sm text-muted-foreground">No retired tabs in this document.</p>}
+                {legacyDetail.tabs.map((legacyTab) => (
+                  <section key={legacyTab.id} className="rounded-lg border border-border p-4">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div><h3 className="font-medium">{legacyTab.title}</h3><p className="text-xs text-muted-foreground">{legacyTab.type}</p></div>
+                      <button type="button" onClick={() => void navigator.clipboard.writeText(legacyTab.content ?? "")} className="min-h-10 rounded-md border border-border px-3 text-xs font-medium hover:bg-muted">Copy raw content</button>
+                    </div>
+                    <textarea readOnly value={legacyTab.content ?? ""} aria-label={`${legacyTab.title} raw content`} className="h-52 w-full resize-y rounded-md border border-border bg-background p-3 font-mono text-xs leading-relaxed text-muted-foreground" />
+                  </section>
+                ))}
+              </div>
+            </div>
           </div>
         )}
 
@@ -489,6 +542,12 @@ export default function AdminPage() {
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {tab === "prompts" && (
+          <div className="h-[70vh] min-h-[520px] overflow-hidden rounded-lg border border-border bg-card">
+            <PromptEditor onClose={() => setTab("users")} />
           </div>
         )}
 
