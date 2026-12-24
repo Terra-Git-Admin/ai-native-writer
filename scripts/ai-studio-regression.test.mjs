@@ -80,7 +80,7 @@ includes(studio, "setContextRefs([])", "A new conversation must clear selected t
 includes(studio, "setContextAttachments([])", "A new conversation must clear attachments.");
 includes(studio, 'setConversationInstructions("")', "A new conversation must clear conversation instructions.");
 includes(studio, "Prompt templates", "Studio setup must expose prompt templates.");
-includes(studio, "Selecting one displays and copies it.", "Template selection must explain its copy behavior.");
+includes(studio, "Only templates saved by writers appear here.", "Studio must explain that only writer-saved templates are listed.");
 includes(studio, "navigator.clipboard.writeText", "Selecting or copying a template must write its text to the clipboard.");
 includes(studio, "Add to templates", "Edited prompt text must be addable as a template.");
 includes(studio, "The last selected template stays visible here.", "The selected template text must remain visible.");
@@ -91,8 +91,8 @@ includes(studio, "onMouseDown={handleResizeStart}", "Studio must reuse the exist
 includes(studio, "Math.min(containerHeight * 0.5, Math.max(120", "Studio composer resizing must use the existing sidebar bounds.");
 includes(studio, 'generationStatus: "stopped"', "Stopped partial responses must retain an explicit incomplete status.");
 includes(studio, "requireStudioOutput", "Studio must surface provider failures that produce an empty text stream.");
-includes(studioTemplates, 'STUDIO_PROMPT_TEMPLATE_VERSION = "v1.1"', "Default Studio templates must carry the current version.");
-assert.ok(!studioTemplates.includes("[H3] and [P] format"), "Studio templates must not request editor serialization tags.");
+assert.ok(!studioTemplates.includes("DEFAULT_STUDIO_PROMPT_TEMPLATES"), "Studio must not ship built-in prompt templates.");
+assert.ok(!studioTemplates.includes("Revise this plot"), "Removed built-in templates must not remain in source.");
 includes(editRoute, '"x-ai-request-sha256"', "Studio responses must expose the exact request hash for forensic replay.");
 includes(editRoute, '"x-ai-prompt-sha256"', "Studio responses must expose the resolved system prompt hash.");
 includes(historyRoute, "captureStudioPlotSnapshots", "Assistant messages must capture Studio plot lineage.");

@@ -131,6 +131,7 @@ export default function AdsLibraryPage() {
       <Link href="/" className="text-xl font-bold">AI Writer</Link>
       <nav aria-label="Primary navigation" className="ml-4 flex min-w-0 items-center gap-4 overflow-x-auto whitespace-nowrap text-sm">
         <Link href="/" className="text-muted-foreground hover:text-foreground">Home</Link>
+        <Link href="/studio" className="text-muted-foreground hover:text-foreground">Studio</Link>
         {pitchLabEnabled && <Link href="/pitch-lab" className="text-muted-foreground hover:text-foreground">Pitch Lab</Link>}
         <ThemeToggle /><Link href="/admin" className="text-muted-foreground hover:text-foreground">Admin</Link>
         <span className="hidden md:inline">{session.user.name}</span><button onClick={() => signOut()} className="text-muted-foreground hover:text-foreground">Sign out</button>

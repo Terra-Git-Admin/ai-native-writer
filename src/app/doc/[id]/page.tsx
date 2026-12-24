@@ -259,6 +259,12 @@ export default function DocumentPage() {
   const AI_SIDEBAR_MAX = 900;
   const [aiSidebarWidth, setAiSidebarWidth] = useState(AI_SIDEBAR_DEFAULT);
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  const lastNonStudioTabIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (activeTab && activeTab.type !== "ai_studio") {
+      lastNonStudioTabIdRef.current = activeTab.id;
+    }
+  }, [activeTab]);
   useEffect(() => {
     if (aiSidebarOpen && activeTab?.type === "workbook" && aiSidebarWidth < 560) {
       setAiSidebarWidth(560);
@@ -1145,6 +1151,13 @@ export default function DocumentPage() {
               <div className="mx-1 h-5 w-px bg-border" />
             </>
           )}
+          <button
+            type="button"
+            onClick={() => router.push("/studio")}
+            className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            Global Studio
+          </button>
           <ThemeToggle />
           {doc.isOwner && (
             <>
@@ -1511,7 +1524,7 @@ export default function DocumentPage() {
               </div>
             )}
 
-            {activeTab?.type === "ai_studio" ? (
+            <div className={activeTab?.type === "ai_studio" ? "contents" : "hidden"}>
               <AIStudioWorkspace
                 documentId={doc.id}
                 tabs={tabs}
@@ -1519,8 +1532,14 @@ export default function DocumentPage() {
                 thinking={thinkingEnabled}
                 models={aiModels}
                 onSetModel={setSelectedModelId}
+                onDetached={() => {
+                  const fallback = lastNonStudioTabIdRef.current
+                    ?? tabs.find((tab) => tab.type !== "ai_studio")?.id;
+                  if (fallback) void handleTabSwitch(fallback);
+                }}
               />
-            ) : activeTab?.type === "pipeline_playground" ? (
+            </div>
+            {activeTab?.type !== "ai_studio" && (activeTab?.type === "pipeline_playground" ? (
               predefinedLabActive ? (
                 <div className="flex min-h-0 flex-1 items-center justify-center p-6">
                   <div className="max-w-md rounded-lg border border-border bg-card p-5 text-center shadow-sm">
@@ -1568,7 +1587,7 @@ export default function DocumentPage() {
                   onSaved={handleEditorSaved}
                 />
               </>
-            )}
+            ))}
           </div>
         )}
 

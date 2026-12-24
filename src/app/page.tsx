@@ -5,11 +5,9 @@ import { signOut, useSession } from "next-auth/react";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
-import { isPitchLabEnabledForClient } from "@/lib/pitch-lab-flags";
 
 export default function Home() {
   const { data: session, status } = useSession();
-  const pitchLabEnabled = isPitchLabEnabledForClient();
   const router = useRouter();
 
   useEffect(() => {
@@ -37,20 +35,23 @@ export default function Home() {
         <div className="max-w-2xl">
           <p className="mb-2 text-sm font-medium text-indigo-600">AI Native Writer</p>
           <h1 className="text-3xl font-semibold tracking-tight">What would you like to work on?</h1>
-          <p className="mt-3 text-muted-foreground">Start with a new pilot idea or continue with a document.</p>
+          <p className="mt-3 text-muted-foreground">Start with a new pilot idea, continue with a document, or open a Global Studio conversation.</p>
         </div>
-        <div className="mt-8 grid gap-4 sm:grid-cols-2">
-          {pitchLabEnabled && (
-            <Link href="/pitch-lab" className="group rounded-xl border border-border bg-card p-6 transition-colors hover:border-indigo-400">
-              <h2 className="text-lg font-semibold group-hover:text-indigo-600">Create new pilot ideas</h2>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground">Generate plot ideas, shortlist the promising ones, and shape one into a new Writer document.</p>
-              <span className="mt-6 inline-flex text-sm font-medium text-indigo-600">Open Pitch Lab <span aria-hidden="true" className="ml-1">→</span></span>
-            </Link>
-          )}
-          <Link href="/docs" className="group rounded-xl border border-border bg-card p-6 transition-colors hover:border-indigo-400">
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Link href="/pitch-lab" className="group rounded-xl border border-border bg-card p-6 transition-colors hover:border-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+            <h2 className="text-lg font-semibold group-hover:text-indigo-600">Create new pilot ideas</h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">Generate plot ideas, shortlist the promising ones, and shape one into a new Writer document.</p>
+            <span className="mt-6 inline-flex text-sm font-medium text-indigo-600">Open Pitch Lab <span aria-hidden="true" className="ml-1">→</span></span>
+          </Link>
+          <Link href="/docs" className="group rounded-xl border border-border bg-card p-6 transition-colors hover:border-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
             <h2 className="text-lg font-semibold group-hover:text-indigo-600">View my docs</h2>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">Open an existing project or create a blank Writer document.</p>
             <span className="mt-6 inline-flex text-sm font-medium text-indigo-600">View documents <span aria-hidden="true" className="ml-1">→</span></span>
+          </Link>
+          <Link href="/studio" className="group rounded-xl border border-border bg-card p-6 transition-colors hover:border-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+            <h2 className="text-lg font-semibold group-hover:text-indigo-600">Global AI Studio</h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">Work across Writer documents in a durable conversation. Add only the document tabs or files needed for the task.</p>
+            <span className="mt-6 inline-flex text-sm font-medium text-indigo-600">Open Global Studio <span aria-hidden="true" className="ml-1">→</span></span>
           </Link>
         </div>
       </main>

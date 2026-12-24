@@ -361,6 +361,9 @@ export default function DocumentsPage() {
             <Link href="/" className="text-muted-foreground hover:text-foreground">
               Home
             </Link>
+            <Link href="/studio" className="text-muted-foreground hover:text-foreground">
+              Studio
+            </Link>
             {pitchLabEnabled && (
               <Link
                 href="/pitch-lab"

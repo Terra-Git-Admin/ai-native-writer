@@ -14,18 +14,21 @@ export async function register(): Promise<void> {
   // Lazy import to avoid pulling DB code into edge bundles. Top-level imports
   // would crash the edge runtime where better-sqlite3 is unavailable.
   const { recoverOrphanJobs } = await import("@/lib/ai/jobs");
+  const { recoverOrphanStudioRuns } = await import("@/lib/ai/studio-runtime");
   const { recoverInterruptedPredefinedBulkRuns } = await import("@/lib/predefined-bulk/service");
   const { logEvent } = await import("@/lib/saveTrace");
   const { seedPromptsFromCode } = await import("@/lib/ai/seed-prompts");
 
   try {
-    const [recovered, recoveredBulkRuns] = await Promise.all([
+    const [recovered, recoveredBulkRuns, recoveredStudioRuns] = await Promise.all([
       recoverOrphanJobs(),
       recoverInterruptedPredefinedBulkRuns(),
+      recoverOrphanStudioRuns(),
     ]);
     logEvent("instrumentation.boot.ok", {
       orphanJobsRecovered: recovered,
       predefinedBulkRunsPaused: recoveredBulkRuns,
+      studioRunsRecovered: recoveredStudioRuns,
     });
   } catch (err) {
     logEvent("instrumentation.boot.fail", {
