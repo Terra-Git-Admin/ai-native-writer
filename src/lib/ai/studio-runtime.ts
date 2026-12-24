@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { nanoid } from "nanoid";
-import { streamText } from "ai";
+import { generateText, Output, streamText } from "ai";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
@@ -18,13 +18,22 @@ import { getAIModel, getReasoningProviderOptions } from "@/lib/ai/providers";
 import {
   AI_STUDIO_PROMPT_VERSION,
   AI_STUDIO_SYSTEM_PROMPT,
+  AI_STUDIO_CANVAS_PROMPT_VERSION,
+  AI_STUDIO_CANVAS_SYSTEM_PROMPT,
 } from "@/lib/ai/prompts";
 import { composePromptForOrientation } from "@/lib/ai/content-profile";
 import { parseDocumentOrientation } from "@/lib/document-orientation";
 import {
   requireStudioOutput,
   sanitizeStudioOutput,
+  classifyStudioRequestIntent,
+  type StudioContextSourceSnapshot,
 } from "@/lib/ai/studio-conversation";
+import {
+  studioCanvasGenerationSchema,
+  validateStudioCanvasGeneration,
+  type StudioCanvasV1,
+} from "@/lib/ai/studio-canvas";
 import { captureStudioPlotSnapshots } from "@/lib/lineage/content-lineage";
 import { logEvent } from "@/lib/saveTrace";
 
@@ -40,7 +49,7 @@ export type StudioRunRequest = {
   messages: Array<{ role: "user" | "assistant"; content: string }>;
   userContent: string;
   userMetadata?: Record<string, unknown>;
-  requestIntent?: "explain" | "transform" | "general";
+  requestIntent?: "explain" | "transform" | "visualize" | "general";
 };
 
 export type StudioRunner = {
@@ -57,6 +66,29 @@ const globalState = globalThis as unknown as {
 const activeRuns = (globalState.__aiNativeWriterStudioRuns ??= new Map());
 const RUN_TTL_MS = 5 * 60 * 1000;
 
+function resolveStudioCanvasModelId(selectedModelId: string): string {
+  const configured = process.env.STUDIO_CANVAS_MODEL_ID?.trim();
+  for (const candidate of [configured, selectedModelId]) {
+    if (candidate && /^(?:gemini-|gpt-)/.test(candidate)) return candidate;
+  }
+  return "gemini-3.1-pro-preview";
+}
+
+function canvasContextSources(value: unknown): StudioContextSourceSnapshot[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((source): source is StudioContextSourceSnapshot => {
+    if (!source || typeof source !== "object") return false;
+    const candidate = source as Partial<StudioContextSourceSnapshot>;
+    return (
+      typeof candidate.id === "string" &&
+      typeof candidate.title === "string" &&
+      (candidate.type === "document_tab" || candidate.type === "attachment") &&
+      typeof candidate.contentVersion === "string" &&
+      typeof candidate.content === "string"
+    );
+  });
+}
+
 export class StudioWorkspaceNotFoundError extends Error {}
 export class StudioRunBlockedError extends Error {
   constructor(public runId: string) {
@@ -66,13 +98,20 @@ export class StudioRunBlockedError extends Error {
 
 export async function getOwnedStudioWorkspace(id: string, userId: string) {
   const workspace = await db.query.studioWorkspaces.findFirst({
-    where: and(eq(studioWorkspaces.id, id), eq(studioWorkspaces.ownerId, userId)),
+    where: and(
+      eq(studioWorkspaces.id, id),
+      eq(studioWorkspaces.ownerId, userId),
+    ),
   });
-  if (!workspace) throw new StudioWorkspaceNotFoundError("Studio conversation not found.");
+  if (!workspace)
+    throw new StudioWorkspaceNotFoundError("Studio conversation not found.");
   return workspace;
 }
 
-export async function getOrCreateDocumentStudioWorkspace(documentId: string, userId: string) {
+export async function getOrCreateDocumentStudioWorkspace(
+  documentId: string,
+  userId: string,
+) {
   const document = await db.query.documents.findFirst({
     where: eq(documents.id, documentId),
   });
@@ -84,7 +123,7 @@ export async function getOrCreateDocumentStudioWorkspace(documentId: string, use
     where: and(
       eq(studioWorkspaces.scope, "document"),
       eq(studioWorkspaces.documentId, documentId),
-      eq(studioWorkspaces.ownerId, userId)
+      eq(studioWorkspaces.ownerId, userId),
     ),
   });
   if (existing) return existing;
@@ -106,14 +145,19 @@ export async function getOrCreateDocumentStudioWorkspace(documentId: string, use
   const legacy = await db
     .select()
     .from(aiChatHistory)
-    .where(and(eq(aiChatHistory.documentId, documentId), eq(aiChatHistory.mode, "studio")))
+    .where(
+      and(
+        eq(aiChatHistory.documentId, documentId),
+        eq(aiChatHistory.mode, "studio"),
+      ),
+    )
     .orderBy(aiChatHistory.createdAt);
   const messageRows = legacy
     .filter(
       (entry) =>
         entry.entryType === "message" &&
         (entry.role === "user" || entry.role === "assistant") &&
-        entry.content
+        entry.content,
     )
     .map((entry) => ({
       id: entry.id,
@@ -126,7 +170,9 @@ export async function getOrCreateDocumentStudioWorkspace(documentId: string, use
     }));
   if (messageRows.length) {
     await db.insert(studioMessages).values(messageRows).onConflictDoNothing();
-    const latestContext = [...legacy].reverse().map((entry) => {
+    const latestContext = [...legacy]
+      .reverse()
+      .map((entry) => {
       if (!entry.metadata) return null;
       try {
         const parsed = JSON.parse(entry.metadata) as {
@@ -140,24 +186,36 @@ export async function getOrCreateDocumentStudioWorkspace(documentId: string, use
       } catch {
         return null;
       }
-    }).find(Boolean);
-    const contextTabIds = latestContext?.sources
-      ?.filter((source) => source.type === "document_tab" && typeof source.id === "string")
+      })
+      .find(Boolean);
+    const contextTabIds =
+      latestContext?.sources
+        ?.filter(
+          (source) =>
+            source.type === "document_tab" && typeof source.id === "string",
+        )
       .map((source) => source.id as string) ?? [];
     if (contextTabIds.length) {
       const validTabs = await db
         .select({ id: tabs.id })
         .from(tabs)
-        .where(and(eq(tabs.documentId, documentId), inArray(tabs.id, contextTabIds)));
+        .where(
+          and(eq(tabs.documentId, documentId), inArray(tabs.id, contextTabIds)),
+        );
       if (validTabs.length) {
-        await db.insert(studioContextRefs).values(validTabs.map((tab) => ({
+        await db
+          .insert(studioContextRefs)
+          .values(
+            validTabs.map((tab) => ({
           id: nanoid(12),
           workspaceId: id,
           documentId,
           tabId: tab.id,
           addedBy: userId,
           addedAt: now,
-        }))).onConflictDoNothing();
+            })),
+          )
+          .onConflictDoNothing();
       }
     }
     await db
@@ -165,7 +223,9 @@ export async function getOrCreateDocumentStudioWorkspace(documentId: string, use
       .set({
         lastMessageAt: messageRows[messageRows.length - 1].createdAt,
         instructions: latestContext?.conversationInstructions ?? "",
-        instructionsLocked: Boolean(latestContext?.conversationInstructionsLocked),
+        instructionsLocked: Boolean(
+          latestContext?.conversationInstructionsLocked,
+        ),
       })
       .where(eq(studioWorkspaces.id, id));
   }
@@ -174,7 +234,10 @@ export async function getOrCreateDocumentStudioWorkspace(documentId: string, use
   }))!;
 }
 
-export async function createGlobalStudioWorkspace(userId: string, title = "New conversation") {
+export async function createGlobalStudioWorkspace(
+  userId: string,
+  title = "New conversation",
+) {
   const id = nanoid(12);
   const now = new Date();
   await db.insert(studioWorkspaces).values({
@@ -202,19 +265,23 @@ export async function createStudioRun(opts: {
   idempotencyKey: string;
   request: StudioRunRequest;
 }) {
-  const workspace = await getOwnedStudioWorkspace(opts.workspaceId, opts.userId);
+  const workspace = await getOwnedStudioWorkspace(
+    opts.workspaceId,
+    opts.userId,
+  );
   const duplicate = await db.query.studioRuns.findFirst({
     where: and(
       eq(studioRuns.workspaceId, workspace.id),
-      eq(studioRuns.idempotencyKey, opts.idempotencyKey)
+      eq(studioRuns.idempotencyKey, opts.idempotencyKey),
     ),
   });
-  if (duplicate) return { id: duplicate.id, userMessageId: duplicate.userMessageId };
+  if (duplicate)
+    return { id: duplicate.id, userMessageId: duplicate.userMessageId };
 
   const running = await db.query.studioRuns.findFirst({
     where: and(
       eq(studioRuns.workspaceId, workspace.id),
-      inArray(studioRuns.status, ["pending", "running"])
+      inArray(studioRuns.status, ["pending", "running"]),
     ),
   });
   if (running) throw new StudioRunBlockedError(running.id);
@@ -223,7 +290,8 @@ export async function createStudioRun(opts: {
   const userMessageId = nanoid(12);
   const now = new Date();
   db.transaction((tx) => {
-    tx.insert(studioMessages).values({
+    tx.insert(studioMessages)
+      .values({
       id: userMessageId,
       workspaceId: workspace.id,
       role: "user",
@@ -233,8 +301,10 @@ export async function createStudioRun(opts: {
         : null,
       createdBy: opts.userId,
       createdAt: now,
-    }).run();
-    tx.insert(studioRuns).values({
+      })
+      .run();
+    tx.insert(studioRuns)
+      .values({
       id: runId,
       workspaceId: workspace.id,
       userMessageId,
@@ -245,9 +315,9 @@ export async function createStudioRun(opts: {
       requestJson: JSON.stringify(opts.request),
       createdBy: opts.userId,
       createdAt: now,
-    }).run();
-    tx
-      .update(studioWorkspaces)
+      })
+      .run();
+    tx.update(studioWorkspaces)
       .set({
         activeRunId: runId,
         draftText: "",
@@ -277,7 +347,9 @@ export async function createStudioRun(opts: {
 }
 
 async function runStudioTurn(id: string, runner: StudioRunner) {
-  const run = await db.query.studioRuns.findFirst({ where: eq(studioRuns.id, id) });
+  const run = await db.query.studioRuns.findFirst({
+    where: eq(studioRuns.id, id),
+  });
   if (!run) return activeRuns.delete(id);
   const workspace = await db.query.studioWorkspaces.findFirst({
     where: eq(studioWorkspaces.id, run.workspaceId),
@@ -293,66 +365,131 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
   runner.emitter.emit("status", "running");
 
   let lastPartialWrite = 0;
+  const requestIntent = classifyStudioRequestIntent(request.userContent);
   try {
-    const promptRow = await db.query.prompts.findFirst({ where: eq(prompts.id, "studio") });
+    const promptId = requestIntent === "visualize" ? "studio_canvas" : "studio";
+    const promptRow = await db.query.prompts.findFirst({
+      where: eq(prompts.id, promptId),
+    });
     const promptSource = promptRow?.content ? "db" : "fallback";
     const orientation = workspace.documentId
       ? parseDocumentOrientation(
-          (await db.query.documents.findFirst({
-            where: eq(documents.id, workspace.documentId),
-          }))?.orientation
+          (
+            await db.query.documents.findFirst({
+              where: eq(documents.id, workspace.documentId),
+            })
+          )?.orientation,
         )
       : "portrait";
-    const systemPrompt = composePromptForOrientation(
-      promptRow?.content || AI_STUDIO_SYSTEM_PROMPT,
-      "studio",
-      orientation
-    );
-    const model = await getAIModel(run.modelId, run.thinking);
-    const result = streamText({
-      model,
-      system: systemPrompt,
-      messages: request.messages,
-      abortSignal: runner.controller.signal,
-      providerOptions: getReasoningProviderOptions(run.modelId, run.thinking),
-      onError: ({ error }) => {
-        logEvent("studio_run.provider_error", {
-          id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      },
-    });
-    for await (const chunk of result.textStream) {
-      runner.buffer += chunk;
-      runner.emitter.emit("token", chunk);
-      if (Date.now() - lastPartialWrite > 1000) {
-        lastPartialWrite = Date.now();
-        await db
-          .update(studioRuns)
-          .set({ partialOutput: runner.buffer })
-          .where(eq(studioRuns.id, id));
+    const systemPrompt =
+      requestIntent === "visualize"
+        ? promptRow?.content || AI_STUDIO_CANVAS_SYSTEM_PROMPT
+        : composePromptForOrientation(
+            promptRow?.content || AI_STUDIO_SYSTEM_PROMPT,
+            "studio",
+            orientation,
+          );
+    const generationModelId =
+      requestIntent === "visualize"
+        ? resolveStudioCanvasModelId(run.modelId)
+        : run.modelId;
+    const generationThinking = requestIntent === "visualize" ? true : run.thinking;
+    const model = await getAIModel(generationModelId, generationThinking);
+    let content: string;
+    let usage: unknown = null;
+    let finishReason: unknown = null;
+    let studioCanvas: StudioCanvasV1 | null = null;
+
+    if (requestIntent === "visualize") {
+      const sources = canvasContextSources(request.userMetadata?.sources);
+      if (!sources.length) {
+        throw new Error("Canvas requires at least one selected context source.");
       }
+      const result = await generateText({
+        model,
+        system: systemPrompt,
+        messages: request.messages,
+        abortSignal: runner.controller.signal,
+        output: Output.object({
+          schema: studioCanvasGenerationSchema,
+          name: "studio_causal_canvas",
+          description: "A source-grounded Causal Lanes story visualization.",
+        }),
+        providerOptions: getReasoningProviderOptions(
+          generationModelId,
+          generationThinking,
+        ),
+      });
+      studioCanvas = validateStudioCanvasGeneration(result.output, {
+        sourceFingerprint:
+          typeof request.userMetadata?.contextFingerprint === "string"
+            ? request.userMetadata.contextFingerprint
+            : createHash("sha256")
+                .update(JSON.stringify(request.messages))
+                .digest("hex"),
+        sources,
+      });
+      content = studioCanvas.summary;
+      runner.buffer = content;
+      runner.emitter.emit("snapshot", content);
+      usage = result.usage;
+      finishReason = result.finishReason;
+    } else {
+      const result = streamText({
+        model,
+        system: systemPrompt,
+        messages: request.messages,
+        abortSignal: runner.controller.signal,
+        providerOptions: getReasoningProviderOptions(
+          generationModelId,
+          generationThinking,
+        ),
+        onError: ({ error }) => {
+          logEvent("studio_run.provider_error", {
+            id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        },
+      });
+      for await (const chunk of result.textStream) {
+        runner.buffer += chunk;
+        runner.emitter.emit("token", chunk);
+        if (Date.now() - lastPartialWrite > 1000) {
+          lastPartialWrite = Date.now();
+          await db
+            .update(studioRuns)
+            .set({ partialOutput: runner.buffer })
+            .where(eq(studioRuns.id, id));
+        }
+      }
+      content = requireStudioOutput(sanitizeStudioOutput(runner.buffer));
+      runner.buffer = content;
+      [usage, finishReason] = await Promise.all([
+        Promise.resolve(result.usage).catch(() => null),
+        Promise.resolve(result.finishReason).catch(() => null),
+      ]);
     }
 
-    const content = requireStudioOutput(sanitizeStudioOutput(runner.buffer));
-    runner.buffer = content;
-    const [usage, finishReason] = await Promise.all([
-      Promise.resolve(result.usage).catch(() => null),
-      Promise.resolve(result.finishReason).catch(() => null),
-    ]);
     const promptHash = createHash("sha256").update(systemPrompt).digest("hex");
     const requestHash = createHash("sha256")
-      .update(JSON.stringify({ system: systemPrompt, messages: request.messages }))
+      .update(
+        JSON.stringify({ system: systemPrompt, messages: request.messages }),
+      )
       .digest("hex");
     const assistantMessageId = nanoid(12);
     const completedAt = new Date();
-    const turnIndex = request.messages.filter((message) => message.role === "user").length;
+    const turnIndex = request.messages.filter(
+      (message) => message.role === "user",
+    ).length;
     const metadata: Record<string, unknown> = {
       ...(request.userMetadata ?? {}),
       requestHash,
       promptProvenance: {
-        id: "studio",
-        version: AI_STUDIO_PROMPT_VERSION,
+        id: promptId,
+        version:
+          requestIntent === "visualize"
+            ? AI_STUDIO_CANVAS_PROMPT_VERSION
+            : AI_STUDIO_PROMPT_VERSION,
         source: promptSource,
         hash: promptHash,
       },
@@ -360,19 +497,21 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
         conversationId: workspace.id,
         turnIndex,
         userMessageId: run.userMessageId,
-        modelId: run.modelId,
+        modelId: generationModelId,
         promptTemplateId: null,
         promptTemplateHash: null,
         generationStatus: "completed",
-        requestIntent: request.requestIntent ?? "general",
+        requestIntent,
         runId: id,
       },
+      ...(studioCanvas ? { studioCanvas, studioCanvasStatus: "ready" } : {}),
     };
 
     if (
       workspace.scope === "document" &&
       workspace.documentId &&
-      request.requestIntent !== "explain"
+      requestIntent !== "explain" &&
+      requestIntent !== "visualize"
     ) {
       try {
         metadata.studioLineage = await captureStudioPlotSnapshots({
@@ -388,9 +527,12 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
           promptTemplateHash: null,
           contextReceipt: {
             conversationInstructionVersion:
-              (request.userMetadata?.conversationInstructionVersion as string | null) ?? null,
-            conversationInstructionsLocked:
-              Boolean(request.userMetadata?.conversationInstructionsLocked),
+              (request.userMetadata?.conversationInstructionVersion as
+                | string
+                | null) ?? null,
+            conversationInstructionsLocked: Boolean(
+              request.userMetadata?.conversationInstructionsLocked,
+            ),
             sources: Array.isArray(request.userMetadata?.sources)
               ? request.userMetadata.sources
               : [],
@@ -403,7 +545,8 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
     }
 
     db.transaction((tx) => {
-      tx.insert(studioMessages).values({
+      tx.insert(studioMessages)
+        .values({
         id: assistantMessageId,
         workspaceId: workspace.id,
         role: "assistant",
@@ -411,22 +554,30 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
         metadata: JSON.stringify(metadata),
         createdBy: run.createdBy,
         createdAt: completedAt,
-      }).run();
-      tx
-        .update(studioRuns)
+        })
+        .run();
+      tx.update(studioRuns)
         .set({
           assistantMessageId,
           status: "completed",
           partialOutput: content,
           resultText: content,
-          responseMetadata: JSON.stringify({ usage, finishReason, requestHash, promptHash }),
+          responseMetadata: JSON.stringify({
+            usage,
+            finishReason,
+            requestHash,
+            promptHash,
+          }),
           completedAt,
         })
         .where(eq(studioRuns.id, id))
         .run();
-      tx
-        .update(studioWorkspaces)
-        .set({ activeRunId: null, updatedAt: completedAt, lastMessageAt: completedAt })
+      tx.update(studioWorkspaces)
+        .set({
+          activeRunId: null,
+          updatedAt: completedAt,
+          lastMessageAt: completedAt,
+        })
         .where(eq(studioWorkspaces.id, workspace.id))
         .run();
     });
@@ -440,7 +591,9 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
   } catch (error) {
     const cancelled = runner.controller.signal.aborted;
     const completedAt = new Date();
-    const partial = sanitizeStudioOutput(runner.buffer).trim();
+    const failureDetail =
+      error instanceof Error ? error.message : String(error);
+    let partial = sanitizeStudioOutput(runner.buffer).trim();
     let assistantMessageId: string | null = null;
     if (cancelled && partial) {
       assistantMessageId = nanoid(12);
@@ -462,35 +615,66 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
         createdBy: run.createdBy,
         createdAt: completedAt,
       });
+    } else if (!cancelled && requestIntent === "visualize") {
+      const failureReason =
+        /canvas|schema|source|stage|lane|beat|object|output/i.test(
+          failureDetail,
+        )
+          ? "invalid_output"
+          : "provider_error";
+      partial =
+        failureReason === "invalid_output"
+          ? "Canvas could not be built from the selected context. Review the context or retry the request."
+          : "Canvas generation failed. Retry the request in a moment.";
+      assistantMessageId = nanoid(12);
+      await db.insert(studioMessages).values({
+        id: assistantMessageId,
+        workspaceId: workspace.id,
+        role: "assistant",
+        content: partial,
+        metadata: JSON.stringify({
+          ...(request.userMetadata ?? {}),
+          studioCanvasStatus: "failed",
+          studioCanvasFailureReason: failureReason,
+          studioTurn: {
+            conversationId: workspace.id,
+            userMessageId: run.userMessageId,
+            modelId: resolveStudioCanvasModelId(run.modelId),
+            generationStatus: "failed",
+            requestIntent,
+            runId: id,
+          },
+        }),
+        createdBy: run.createdBy,
+        createdAt: completedAt,
+      });
     }
     runner.status = cancelled ? "cancelled" : "failed";
     db.transaction((tx) => {
-      tx
-        .update(studioRuns)
+      tx.update(studioRuns)
         .set({
           assistantMessageId,
           status: runner.status,
           partialOutput: partial,
           resultText: partial || null,
-          failureReason: cancelled
-            ? "stopped_by_user"
-            : error instanceof Error
-              ? error.message
-              : String(error),
+          failureReason: cancelled ? "stopped_by_user" : failureDetail,
           completedAt,
         })
         .where(eq(studioRuns.id, id))
         .run();
-      tx
-        .update(studioWorkspaces)
-        .set({ activeRunId: null, updatedAt: completedAt })
+      tx.update(studioWorkspaces)
+        .set({
+          activeRunId: null,
+          updatedAt: completedAt,
+          ...(assistantMessageId ? { lastMessageAt: completedAt } : {}),
+        })
         .where(eq(studioWorkspaces.id, workspace.id))
         .run();
     });
     runner.emitter.emit(cancelled ? "cancelled" : "error", {
       content: partial,
       messageId: assistantMessageId,
-      reason: cancelled ? "stopped_by_user" : error instanceof Error ? error.message : String(error),
+      reason: cancelled ? "stopped_by_user" : partial || failureDetail,
       completedAt: completedAt.toISOString(),
     });
   } finally {
@@ -499,7 +683,9 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
 }
 
 export async function cancelStudioRun(id: string, userId: string) {
-  const run = await db.query.studioRuns.findFirst({ where: eq(studioRuns.id, id) });
+  const run = await db.query.studioRuns.findFirst({
+    where: eq(studioRuns.id, id),
+  });
   if (!run) return false;
   await getOwnedStudioWorkspace(run.workspaceId, userId);
   const runner = activeRuns.get(id);
@@ -509,9 +695,16 @@ export async function cancelStudioRun(id: string, userId: string) {
   }
   const updated = await db
     .update(studioRuns)
-    .set({ status: "cancelled", failureReason: "stopped_without_runner", completedAt: new Date() })
+    .set({
+      status: "cancelled",
+      failureReason: "stopped_without_runner",
+      completedAt: new Date(),
+    })
     .where(
-      and(eq(studioRuns.id, id), inArray(studioRuns.status, ["pending", "running"]))
+      and(
+        eq(studioRuns.id, id),
+        inArray(studioRuns.status, ["pending", "running"]),
+      ),
     )
     .returning({ id: studioRuns.id });
   return updated.length > 0;
@@ -521,7 +714,11 @@ export async function recoverOrphanStudioRuns() {
   const now = new Date();
   const recovered = await db
     .update(studioRuns)
-    .set({ status: "failed", failureReason: "instance_restart", completedAt: now })
+    .set({
+      status: "failed",
+      failureReason: "instance_restart",
+      completedAt: now,
+    })
     .where(inArray(studioRuns.status, ["pending", "running"]))
     .returning({ id: studioRuns.id, workspaceId: studioRuns.workspaceId });
   for (const item of recovered) {

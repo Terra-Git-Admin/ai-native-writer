@@ -73,7 +73,7 @@ type ContextReceipt = {
     promptTemplateId?: string | null;
     promptTemplateHash?: string | null;
     generationStatus?: "completed" | "stopped";
-    requestIntent?: "explain" | "transform" | "general";
+    requestIntent?: "explain" | "transform" | "visualize" | "general";
   };
   studioLineage?: {
     linked: Array<{ episodeNumber: number; lineageId: string; snapshotId: string | null }>;
