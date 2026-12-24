@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 import { comicDashPackageBindingIssue, validateComicDashSyncPackage } from "../src/lib/comic-dash-sync/contracts";
 import { detectEpisodeContentChanges } from "../src/lib/comic-dash-sync/content-intelligence";
-import { syncHash } from "../src/lib/comic-dash-sync/canonical-json";
+import { canonicalJson, syncHash } from "../src/lib/comic-dash-sync/canonical-json";
 import { parseComicDashSyncLink } from "../src/lib/comic-dash-sync/link";
 import {
   parseWriterDocument,
@@ -119,6 +119,10 @@ assert.throws(() => validateComicDashSyncPackage({
   },
 }), /order must be unique/);
 assert.equal(syncHash({ b: 2, a: 1 }), syncHash({ a: 1, b: 2 }));
+assert.equal(
+  canonicalJson({ aa: 2, aA: 1, nested: { a: 4, Z: 3 } }),
+  '{"aA":1,"aa":2,"nested":{"Z":3,"a":4}}',
+);
 
 assert.deepEqual(
   parseComicDashSyncLink("https://stage-writer.plotpix.ai/doc/writer_1/comic-dash-sync#sync=cdws_1&code=one-time-code", "writer_1"),
