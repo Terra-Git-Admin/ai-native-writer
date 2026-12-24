@@ -4,7 +4,8 @@ import { db } from "@/lib/db";
 import { documents, tabs } from "@/lib/db/schema";
 import { and, eq } from "drizzle-orm";
 import { logTrace } from "@/lib/saveTrace";
-import { inferTabType, type InferredTabType } from "@/lib/tab-type-inference";
+import { inferTabType } from "@/lib/tab-type-inference";
+import { isRecoveryOnlyTabType } from "@/lib/feature-lifecycle";
 
 const VALID_TYPES: readonly string[] = [
   "custom",
@@ -59,6 +60,12 @@ export async function PATCH(
   });
   if (!tab) {
     return NextResponse.json({ error: "Tab not found" }, { status: 404 });
+  }
+  if (isRecoveryOnlyTabType(tab.type)) {
+    return NextResponse.json(
+      { error: "This tab has been retired and is read-only in Admin recovery.", code: "FEATURE_RETIRED" },
+      { status: 410 }
+    );
   }
 
   const body = await req.json().catch(() => ({}));
@@ -155,10 +162,16 @@ export async function DELETE(
   // Block deletion of protected canonical tabs.
   const target = await db.query.tabs.findFirst({
     where: and(eq(tabs.id, tabId), eq(tabs.documentId, id)),
-    columns: { isProtected: true },
+    columns: { isProtected: true, type: true },
   });
   if (!target) {
     return NextResponse.json({ error: "Tab not found" }, { status: 404 });
+  }
+  if (isRecoveryOnlyTabType(target.type)) {
+    return NextResponse.json(
+      { error: "Historical retired tabs cannot be deleted.", code: "FEATURE_RETIRED" },
+      { status: 410 }
+    );
   }
   if (target.isProtected) {
     return NextResponse.json(

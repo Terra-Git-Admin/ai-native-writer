@@ -91,7 +91,7 @@ export async function POST(
   });
   const charactersTab = rows.find((tab) => tab.type === "characters");
   const plotsTab = rows.find((tab) => tab.type === "microdrama_plots");
-  const skeletonTab = rows.find((tab) => tab.type === "series_skeleton");
+  const researchTab = rows.find((tab) => tab.type === "series_overview");
   if (!charactersTab || !plotsTab) {
     return NextResponse.json({ error: "Characters or Microdrama Plots tab is missing." }, { status: 409 });
   }
@@ -152,7 +152,7 @@ export async function POST(
   const { text } = await generateText({
     model,
     system: storedPrompt?.content || CHARACTER_PRODUCTION_CLASSIFICATION_PROMPT,
-    prompt: `## Existing Character Entries\n${tipTapCharacterHeadings(characterNames)}\n\n## Characters Tab\n${tipTapOrNone(charactersTab.content)}\n\n## Microdrama Plots\n${plotsTagged}\n\n## Series Skeleton\n${tipTapOrNone(skeletonTab?.content ?? null)}`,
+    prompt: `## Existing Character Entries\n${tipTapCharacterHeadings(characterNames)}\n\n## Characters Tab\n${tipTapOrNone(charactersTab.content)}\n\n## Microdrama Plots\n${plotsTagged}\n\n## Original Research\n${tipTapOrNone(researchTab?.content ?? null)}`,
   });
   const classifications = parseProductionClassificationOutput(text);
   const errors = validateProductionClassifications(classifications, characterNames);

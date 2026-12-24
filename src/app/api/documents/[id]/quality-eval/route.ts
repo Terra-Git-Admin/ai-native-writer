@@ -58,7 +58,7 @@ function extractEpisodeSections(content: string | null): string[] {
   }
 }
 
-// Extract the first section of the Series Skeleton tab (Overview / Series Summary).
+// Extract the first section of Original Research (Overview / Series Summary).
 // Reads all content up to — but not including — the second top-level (H1/H2) heading.
 function extractSeriesSummary(content: string | null): string | null {
   if (!content) return null;
@@ -124,11 +124,11 @@ export async function POST(
     );
   }
 
-  // Load the selected Predefined Episodes tab and the Series Skeleton tab in parallel
-  const [episodeTab, skeletonTab] = await Promise.all([
+  // Load the selected Predefined Episodes tab and Original Research in parallel.
+  const [episodeTab, researchTab] = await Promise.all([
     db.query.tabs.findFirst({ where: eq(tabs.id, episodeTabId) }),
     db.query.tabs.findFirst({
-      where: and(eq(tabs.documentId, id), eq(tabs.type, "series_skeleton")),
+      where: and(eq(tabs.documentId, id), eq(tabs.type, "series_overview")),
     }),
   ]);
 
@@ -136,7 +136,7 @@ export async function POST(
     return NextResponse.json({ error: "Tab not found" }, { status: 404 });
   }
 
-  const seriesSummary = extractSeriesSummary(skeletonTab?.content ?? null);
+  const seriesSummary = extractSeriesSummary(researchTab?.content ?? null);
 
   // All episodes are in the Predefined Episodes tab; take up to 3 before the selected one
   const sections = extractEpisodeSections(episodeTab.content);
@@ -167,7 +167,7 @@ export async function POST(
 
   const userMessage = [
     seriesSummary
-      ? `SERIES SUMMARY (from Series Skeleton):\n${seriesSummary}`
+      ? `SERIES SUMMARY (from Original Research):\n${seriesSummary}`
       : "SERIES SUMMARY: Not available.",
     prevContext
       ? `\nPREVIOUS EPISODES (for hook, story progression, and predictability context):\n${prevContext}`

@@ -897,12 +897,12 @@ export default function AIStudioWorkspace({
   }, [documentId, onDetached]);
 
   return (
-    <section className="relative flex min-h-0 min-w-0 flex-1 bg-background" aria-label="Document AI Studio">
+    <section className="relative flex min-h-0 min-w-0 flex-1 bg-background" aria-label="Document Studio">
       <div ref={containerRef} className="flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-3">
           <div className="flex min-w-0 items-center gap-2">
             <Bot className="h-5 w-5 text-indigo-600" aria-hidden="true" />
-            <div className="min-w-0"><h1 className="truncate text-base font-semibold text-foreground">PlotPix AI Studio</h1><p className="truncate text-[11px] text-muted-foreground">Document Studio · Context stays with this document{detached ? " · Detached window" : ""}</p></div>
+            <div className="min-w-0"><h1 className="truncate text-base font-semibold text-foreground">Document Studio</h1><p className="truncate text-[11px] text-muted-foreground">Context stays with this document{detached ? " · Detached window" : ""}</p></div>
           </div>
           <div className="flex items-center gap-2">
             {!detached && (

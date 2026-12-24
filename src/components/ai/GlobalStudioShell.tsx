@@ -6,7 +6,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Archive, ArchiveRestore, MessageSquarePlus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Search, Trash2 } from "lucide-react";
 import UnifiedStudioWorkspace from "@/components/ai/UnifiedStudioWorkspace";
-import PromptEditor from "@/components/settings/PromptEditor";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 
 type Conversation = {
@@ -25,7 +24,6 @@ export default function GlobalStudioShell({ conversationId, detached = false }: 
   const [railOpen, setRailOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [menuId, setMenuId] = useState<string | null>(null);
-  const [promptsOpen, setPromptsOpen] = useState(false);
 
   useEffect(() => {
     queueMicrotask(() => setRailOpen(!detached && window.matchMedia("(min-width: 1024px)").matches));
@@ -114,7 +112,6 @@ export default function GlobalStudioShell({ conversationId, detached = false }: 
               <span className="font-medium text-foreground" aria-current="page">Studio</span>
               <Link href="/pitch-lab" className="text-muted-foreground hover:text-foreground">Pitch Lab</Link>
               <ThemeToggle />
-              <button type="button" onClick={() => setPromptsOpen(true)} className="text-muted-foreground hover:text-foreground">Prompts</button>
               {session?.user?.role === "admin" && <Link href="/admin" className="text-muted-foreground hover:text-foreground">Admin</Link>}
               <span className="hidden text-foreground md:inline">{session?.user?.name}</span>
               <button type="button" onClick={() => signOut()} className="text-muted-foreground hover:text-foreground">Sign out</button>
@@ -123,11 +120,10 @@ export default function GlobalStudioShell({ conversationId, detached = false }: 
         </header>
         <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-background px-4">
           <button type="button" onClick={() => setRailOpen((value) => !value)} className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" aria-label={railOpen ? "Close conversations" : "Open conversations"} aria-expanded={railOpen} aria-controls="studio-conversation-list">{railOpen ? <PanelLeftClose className="h-4 w-4" aria-hidden="true" /> : <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />}</button>
-          <span className="text-sm font-semibold">Global AI Studio</span>
+          <span className="text-sm font-semibold">Global Studio</span>
           <span className="hidden text-xs text-muted-foreground sm:inline">Works across your Writer documents</span>
         </div>
       </>}
-      {promptsOpen && <div className="fixed inset-0 z-50 flex justify-end"><button aria-label="Close prompts" className="absolute inset-0 bg-black/30" onClick={() => setPromptsOpen(false)} /><div className="relative h-full w-full max-w-[480px] bg-muted shadow-xl"><PromptEditor onClose={() => setPromptsOpen(false)} /></div></div>}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {railOpen && !detached && <button type="button" className="absolute inset-0 z-20 bg-slate-950/30 lg:hidden" aria-label="Close conversations" onClick={() => setRailOpen(false)} />}
         {railOpen && !detached && <aside id="studio-conversation-list" className="absolute inset-y-0 left-0 z-30 flex w-[min(18rem,calc(100vw-3rem))] shrink-0 flex-col border-r border-border bg-card shadow-xl lg:static lg:w-72 lg:shadow-none" aria-label="Studio conversations">

@@ -4,7 +4,8 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { documents, predefinedBulkRuns, prompts } from "@/lib/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
-import { getAIModel } from "@/lib/ai/providers";
+import { getAIModel, getReasoningProviderOptions } from "@/lib/ai/providers";
+import { RETIRED_AI_MODES } from "@/lib/feature-lifecycle";
 import { logTrace } from "@/lib/saveTrace";
 import {
   EDIT_SYSTEM_PROMPT,
@@ -220,6 +221,7 @@ export async function POST(req: Request) {
     messages,
     mode = "edit",
     modelId,
+    thinking = true,
     documentId,
   } = body as {
     messages: { role: "user" | "assistant"; content: string }[];
@@ -241,6 +243,12 @@ export async function POST(req: Request) {
     return new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 });
   }
   const safeMode = resolvedMode as Mode;
+  if (RETIRED_AI_MODES.has(safeMode)) {
+    return new Response(
+      JSON.stringify({ error: "This AI workflow has been retired.", code: "FEATURE_RETIRED" }),
+      { status: 410 }
+    );
+  }
   const isAdmin = (session.user as { role?: string } | undefined)?.role === "admin";
   if (documentId && safeMode.startsWith("predef_lab_")) {
     const activeBulkRun = await db.query.predefinedBulkRuns.findFirst({
@@ -337,8 +345,12 @@ export async function POST(req: Request) {
     const requestedModelId =
       PREDEFINED_LAB_ENHANCER_MODES.has(safeMode) || PREDEFINED_LAB_FORCED_GEMINI_31_MODES.has(safeMode)
         ? "gemini-3.1-pro-preview"
-        : modelId || "claude-sonnet-4-20250514";
-    const model = await getAIModel(requestedModelId, true);
+        : modelId || "gpt-5.2";
+    const effectiveThinking =
+      PREDEFINED_LAB_ENHANCER_MODES.has(safeMode) || PREDEFINED_LAB_FORCED_GEMINI_31_MODES.has(safeMode)
+        ? true
+        : thinking;
+    const model = await getAIModel(requestedModelId, effectiveThinking);
     logTrace("ai.edit.model_resolved", {
       mode: safeMode,
       orientation,
@@ -362,10 +374,7 @@ export async function POST(req: Request) {
       })),
       providerOptions: PREDEFINED_LAB_ENHANCER_MODES.has(safeMode) || safeMode === "predef_lab_intention_repair"
         ? { google: { thinkingConfig: { thinkingLevel: "high" } } }
-        : {
-            anthropic: { thinking: { type: "enabled", budgetTokens: 10000 } },
-            google: { thinkingConfig: { thinkingBudget: 10000 } },
-          },
+        : getReasoningProviderOptions(requestedModelId, effectiveThinking),
     };
 
     const result = streamText(streamOptions);

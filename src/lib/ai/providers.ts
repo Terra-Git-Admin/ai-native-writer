@@ -1,12 +1,11 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
+import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import { db } from "@/lib/db";
 import { aiSettings } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { decrypt } from "@/lib/crypto";
-
-const OPENAI_FALLBACK_MODEL_ID = "gpt-5.2";
 
 interface AIModel {
   id: string;
@@ -96,23 +95,7 @@ export async function getAIModel(modelId: string, thinking: boolean = false) {
 
   const provider = modelDef.provider;
 
-  let apiKey = await getProviderApiKey(provider);
-  let resolvedProvider = provider;
-  let resolvedModelId = modelId;
-
-  if (!apiKey && provider !== "openai") {
-    const fallbackApiKey = await getProviderApiKey("openai");
-    if (fallbackApiKey) {
-      console.warn("[ai] falling back to OpenAI provider", {
-        requestedProvider: provider,
-        requestedModelId: modelId,
-        fallbackModelId: OPENAI_FALLBACK_MODEL_ID,
-      });
-      apiKey = fallbackApiKey;
-      resolvedProvider = "openai";
-      resolvedModelId = OPENAI_FALLBACK_MODEL_ID;
-    }
-  }
+  const apiKey = await getProviderApiKey(provider);
 
   if (!apiKey) {
     throw new Error(
@@ -120,16 +103,32 @@ export async function getAIModel(modelId: string, thinking: boolean = false) {
     );
   }
 
-  if (resolvedProvider === "anthropic") {
+  if (provider === "anthropic") {
     const anthropic = createAnthropic({ apiKey });
-    return anthropic(resolvedModelId);
-  } else if (resolvedProvider === "openai") {
+    return anthropic(modelId);
+  } else if (provider === "openai") {
     const openai = createOpenAI({ apiKey });
-    return openai(resolvedModelId);
+    return openai(modelId);
   } else {
     const google = createGoogleGenerativeAI({ apiKey });
-    return google(resolvedModelId);
+    return google(modelId);
   }
+}
+
+export function getReasoningProviderOptions(
+  modelId: string,
+  thinking: boolean
+): ProviderOptions | undefined {
+  if (!thinking) return undefined;
+  const modelDef = AI_MODELS.find((model) => model.id === modelId);
+  if (!modelDef) throw new Error(`Unknown model: ${modelId}`);
+  if (modelDef.provider === "openai") {
+    return { openai: { reasoningEffort: "high" as const } };
+  }
+  if (modelDef.provider === "anthropic") {
+    return { anthropic: { thinking: { type: "enabled" as const, budgetTokens: 10000 } } };
+  }
+  return { google: { thinkingConfig: { thinkingBudget: 10000 } } };
 }
 
 // Return which providers have keys configured (for the frontend to filter models)

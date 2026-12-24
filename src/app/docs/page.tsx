@@ -27,15 +27,12 @@ import {
   useState,
 } from "react";
 import type { FormEvent, ReactNode } from "react";
-import PromptEditor from "@/components/settings/PromptEditor";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import {
   orientationLabel,
   type DocumentOrientation,
 } from "@/lib/document-orientation";
 import { isPitchLabEnabledForClient } from "@/lib/pitch-lab-flags";
-import { isAdsLibraryEnabledForClient } from "@/lib/ads-library-flags";
-import LibraryModeSwitch from "@/components/documents/LibraryModeSwitch";
 
 interface WriterDocument {
   id: string;
@@ -93,7 +90,6 @@ export default function DocumentsPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
   const pitchLabEnabled = isPitchLabEnabledForClient();
-  const adsLibraryEnabled = isAdsLibraryEnabledForClient();
   const [docs, setDocs] = useState<WriterDocument[]>([]);
   const [folders, setFolders] = useState<WriterFolder[]>([]);
   const [view, setView] = useState<LibraryView>({ kind: "all" });
@@ -103,7 +99,6 @@ export default function DocumentsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [promptsOpen, setPromptsOpen] = useState(false);
   const [folderDialog, setFolderDialog] = useState<FolderDialogState>(null);
   const [deleteFolderTarget, setDeleteFolderTarget] =
     useState<WriterFolder | null>(null);
@@ -373,12 +368,6 @@ export default function DocumentsPage() {
               </Link>
             )}
             <ThemeToggle />
-            <button
-              onClick={() => setPromptsOpen(true)}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              Prompts
-            </button>
             {session?.user?.role === "admin" && (
               <Link href="/admin" className="text-muted-foreground hover:text-foreground">
                 Admin
@@ -395,29 +384,7 @@ export default function DocumentsPage() {
         </div>
       </header>
 
-      {promptsOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end">
-          <button
-            aria-label="Close prompts"
-            className="absolute inset-0 bg-black/30"
-            onClick={() => setPromptsOpen(false)}
-          />
-          <div className="relative h-full w-full max-w-[480px] bg-muted shadow-xl">
-            <PromptEditor onClose={() => setPromptsOpen(false)} />
-          </div>
-        </div>
-      )}
-
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-        {session?.user?.role === "admin" && adsLibraryEnabled && (
-          <div className="mb-6 flex items-center justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium text-indigo-600">Library</p>
-              <h1 className="mt-1 text-2xl font-semibold tracking-tight">Scripts</h1>
-            </div>
-            <LibraryModeSwitch active="scripts" />
-          </div>
-        )}
         <section className="mb-10">
           <div className="mb-4 flex items-center justify-between gap-4">
             <h2 className="text-lg font-semibold">Your Documents</h2>

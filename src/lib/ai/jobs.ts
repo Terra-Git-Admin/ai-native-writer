@@ -28,7 +28,7 @@ import { and, eq, inArray, or } from "drizzle-orm";
 import { db, getDb } from "@/lib/db";
 import { aiJobs, plotLabActions, plotLabSessions, predefinedBulkRuns } from "@/lib/db/schema";
 import { hydrateSeasonPlanDraft } from "@/lib/plot-lab-v2/season-plan-contracts";
-import { getAIModel } from "@/lib/ai/providers";
+import { getAIModel, getReasoningProviderOptions } from "@/lib/ai/providers";
 import { getAction, resolveSystemPrompt } from "@/lib/ai/actions";
 import { CONTENT_PROFILE_CONTRACT_VERSION } from "@/lib/ai/content-profile";
 import { parseDocumentOrientation, type DocumentOrientation } from "@/lib/document-orientation";
@@ -361,17 +361,14 @@ async function runJob(id: string, runner: JobRunner): Promise<void> {
       orientation,
     });
 
-    const model = await getAIModel(job.modelId, true);
+    const model = await getAIModel(job.modelId, job.thinking);
 
     const streamOptions: Parameters<typeof streamText>[0] = {
       model,
       system: systemPrompt,
       messages: [{ role: "user", content: userMessage }],
       abortSignal: runner.controller.signal,
-      providerOptions: {
-        anthropic: { thinking: { type: "enabled", budgetTokens: 10000 } },
-        google: { thinkingConfig: { thinkingBudget: 10000 } },
-      },
+      providerOptions: getReasoningProviderOptions(job.modelId, job.thinking),
       onError: ({ error }) => {
         logEvent("ai_job.stream.provider_error", {
           id,

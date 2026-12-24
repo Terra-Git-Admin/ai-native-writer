@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo, RefObject } from "react";
 import type { TabRow } from "@/components/editor/TabRail";
 import type { EditorHandle } from "@/components/editor/Editor";
-import { buildAIContext, buildPipelineStepContext, buildPlotLabContext, tiptapJsonToTagged } from "@/lib/ai/context-engine";
+import { buildAIContext, buildPlotLabContext, tiptapJsonToTagged } from "@/lib/ai/context-engine";
 import { parseCharacterProfiles, normalizeCharacterName } from "@/lib/ai/characters";
 import type { useJob, JobKind } from "@/lib/ai/useJob";
 import { handleTextareaLineMoveKeyDown } from "@/lib/editing/line-move";
@@ -98,7 +98,6 @@ function assistantEmptyState(tabType: string, plotLabActive: boolean): string {
 
 // ─── Props ───
 
-type PipelineBranch = "monetization" | "regular";
 type PlotLabSaveKind = "decision_lock" | "character_lock" | "location_lock" | "beat_shortlist" | "episode_sketch_lock" | "final_plot_commit";
 
 const PLOT_LAB_SAVE_LABELS: Record<PlotLabSaveKind, string> = {
@@ -336,14 +335,11 @@ interface AIChatSidebarProps {
   modelId: string;
   thinking: boolean;
   isAdmin: boolean;
-  pipelineBranch: PipelineBranch;
   plotLabActive: boolean;
   canUsePlotLab: boolean;
   aiJob: AIJobController;
   onFlushPendingSave: () => Promise<void>;
   onAIJobApplied: (landedTabId: string) => Promise<void>;
-  onSetModel: (modelId: string) => void;
-  onSetThinking: (enabled: boolean) => void;
   onSetTitle: (title: string) => void;
   onPlotLabActiveChange: (active: boolean) => void;
   onOpenPredefinedLab: () => Promise<void>;
@@ -358,53 +354,16 @@ export default function AIChatSidebar({
   modelId,
   thinking,
   isAdmin,
-  pipelineBranch,
   plotLabActive,
   canUsePlotLab,
   aiJob,
   onFlushPendingSave,
   onAIJobApplied,
-  onSetModel,
-  onSetThinking,
   onPlotLabActiveChange,
   onOpenPredefinedLab,
   onClose,
 }: AIChatSidebarProps) {
-  type PipelineStepId =
-    | "pipe_world_state"
-    | "pipe_beat_gen"
-    | "pipe_causality"
-    | "pipe_plot_synth"
-    | "pipe_continuation_state"
-    | "pipe_continuation_beats"
-    | "pipe_continuation_logic"
-    | "pipe_continuation_synth";
-
-  type PipelineGroup = "Monetization Runway" | "Beyond Monetization";
-
-  const PIPELINE_STEPS = useMemo<{
-    id: PipelineStepId;
-    label: string;
-    group: PipelineGroup;
-    enabledWhenTabType: string;
-    requiredTabLabel: string;
-  }[]>(() => [
-    { id: "pipe_world_state", label: "Build World", group: "Monetization Runway", enabledWhenTabType: "series_overview", requiredTabLabel: "Series Overview" },
-    { id: "pipe_beat_gen", label: "Suggest Beats", group: "Monetization Runway", enabledWhenTabType: "world_state", requiredTabLabel: "World State" },
-    { id: "pipe_causality", label: "Connect the Story", group: "Monetization Runway", enabledWhenTabType: "beat_sequence", requiredTabLabel: "Beats" },
-    { id: "pipe_plot_synth", label: "Write Plots", group: "Monetization Runway", enabledWhenTabType: "story_logic", requiredTabLabel: "Story Logic" },
-    { id: "pipe_continuation_state", label: "Build Continuation State", group: "Beyond Monetization", enabledWhenTabType: "microdrama_plots", requiredTabLabel: "Microdrama Plots" },
-    { id: "pipe_continuation_beats", label: "Suggest Continuation Beats", group: "Beyond Monetization", enabledWhenTabType: "world_state", requiredTabLabel: "World State" },
-    { id: "pipe_continuation_logic", label: "Connect Continuation Story", group: "Beyond Monetization", enabledWhenTabType: "beat_sequence", requiredTabLabel: "Beats" },
-    { id: "pipe_continuation_synth", label: "Write Continuation Pack", group: "Beyond Monetization", enabledWhenTabType: "story_logic", requiredTabLabel: "Story Logic" },
-  ], []);
-  const [activeStep, setActiveStep] = useState<PipelineStepId | null>(null);
-  const selectedPipelineGroup: PipelineGroup = isAdmin && pipelineBranch === "regular" ? "Beyond Monetization" : "Monetization Runway";
-  const mode: Mode = plotLabActive ? "plot_lab_chat" : activeStep ?? "chat";
-  const getStepLabel = useCallback((step: { id: PipelineStepId; label: string }) => {
-    if (isAdmin && step.id === "pipe_plot_synth") return "Write Monetization Plot";
-    return step.label;
-  }, [isAdmin]);
+  const mode: Mode = plotLabActive ? "plot_lab_chat" : "chat";
   const getModeLabel = useCallback((entryMode: Mode) => {
     if (isAdmin && entryMode === "pipe_plot_synth") return "Write Monetization Plot";
     return MODE_LABELS[entryMode];
@@ -511,12 +470,6 @@ export default function AIChatSidebar({
     }
   }, [isOpeningPredefinedLab, onOpenPredefinedLab]);
 
-  useEffect(() => {
-    if (activeTab.type !== "microdrama_plots" && activeStep && !isStreaming) {
-      setActiveStep(null);
-    }
-  }, [activeStep, activeTab.type, isStreaming]);
-
   const handleApplyJob = useCallback(async () => {
     if (aiJob.state.status !== "completed" || !aiJob.state.output) return;
     if (!aiJob.state.kind || !aiJob.state.originTabId) return;
@@ -582,7 +535,6 @@ export default function AIChatSidebar({
     setError(null);
     setInput("");
     setNotice(null);
-    setActiveStep(null);
     fetch(`/api/ai/chat-history?documentId=${documentId}`, { method: "DELETE" }).catch(() => {});
   }, [documentId]);
 
@@ -947,85 +899,6 @@ export default function AIChatSidebar({
 
   // ─── Pipeline step helpers ───
 
-  useEffect(() => {
-    if (plotLabActive && activeStep) setActiveStep(null);
-  }, [activeStep, plotLabActive]);
-
-  useEffect(() => {
-    if (!activeStep) return;
-    const activeGroup = PIPELINE_STEPS.find((step) => step.id === activeStep)?.group;
-    if (activeGroup && activeGroup !== selectedPipelineGroup) setActiveStep(null);
-  }, [activeStep, selectedPipelineGroup, PIPELINE_STEPS]);
-  const isTabNonEmpty = useCallback((tabType: string): boolean => {
-    const t = tabs.find((tab) => tab.type === tabType);
-    if (!t?.content) return false;
-    const tagged = tiptapJsonToTagged(t.content);
-    // Strip H1 stubs so an empty new tab (only "[H1] World State") reads as empty
-    const withoutH1 = tagged
-      .split("\n")
-      .filter((line) => !line.trim().startsWith("[H1]"))
-      .join("\n");
-    return withoutH1.trim().length > 30;
-  }, [tabs]);
-
-  const handleStepClick = useCallback(
-    async (stepId: PipelineStepId) => {
-      if (isStreaming) return;
-
-      // Always confirm before running a pipeline step — it clears chat history
-      // so the agent starts fresh with the right context.
-      const step = PIPELINE_STEPS.find((s) => s.id === stepId);
-      const stepLabel = step ? getStepLabel(step) : stepId;
-      if (history.length > 0 || messages.length > 0) {
-        const confirmed = window.confirm(
-          `Run "${stepLabel}"?\n\nThis will clear the current chat history and start fresh. Confirm the relevant tabs are updated before continuing.`
-        );
-        if (!confirmed) return;
-      }
-
-      // Clear history (local state + server)
-      setHistory([]);
-      setMessages([]);
-      setStreamingText("");
-      setError(null);
-      fetch(`/api/ai/chat-history?documentId=${documentId}`, { method: "DELETE" }).catch(() => {});
-
-      setActiveStep(stepId);
-
-      const liveWorkbookContent =
-        activeTab.type === "workbook"
-          ? (editorRef.current?.getContentJSON?.() ?? null)
-          : null;
-
-      const context = buildPipelineStepContext(stepId, tabs, liveWorkbookContent);
-
-      console.debug("[pipeline:step]", {
-        stepId,
-        activeTabType: activeTab.type,
-        usedLiveWorkbook: liveWorkbookContent !== null,
-        contextChars: context.length,
-      });
-
-      const initialMessage: ChatMessage = {
-        role: "user",
-        content: context || "(no context available for this step yet)",
-      };
-      setMessages([initialMessage, { role: "assistant", content: "" }]);
-
-      await sendMessages([initialMessage], {
-        selectionAtSubmit: false,
-        originTabId: activeTab.id,
-        modeOverride: stepId,
-      });
-    },
-    [isStreaming, history, messages, documentId, activeTab, editorRef, tabs, sendMessages, getStepLabel, PIPELINE_STEPS]
-  );
-
-  const handleExitStep = useCallback(() => {
-    setActiveStep(null);
-    setMessages([]);
-  }, []);
-
   // ─── Render ───
 
   return (
@@ -1035,12 +908,8 @@ export default function AIChatSidebar({
       <div className="flex flex-shrink-0 items-center justify-between border-b border-border px-4 py-2.5">
         <div>
           <h3 className="font-semibold text-indigo-700 leading-tight">{plotLabActive ? "Plot Lab" : "AI Assistant"}</h3>
-          {plotLabActive ? (
+          {plotLabActive && (
             <p className="text-[10px] text-indigo-500 leading-tight">Levi workspace agent</p>
-          ) : activeStep && (
-            <p className="text-[10px] text-indigo-500 leading-tight">
-              {getModeLabel(activeStep)}
-            </p>
           )}
         </div>
         <div className="flex items-center gap-1">
@@ -1088,56 +957,7 @@ export default function AIChatSidebar({
         <div className="flex-shrink-0 border-b border-border px-3 py-2">
           <div className="mb-1.5 flex items-center justify-between">
             <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Actions</span>
-            {activeTab.type === "microdrama_plots" && activeStep && (
-              <button
-                type="button"
-                onClick={handleExitStep}
-                className="text-[10px] text-indigo-500 hover:text-indigo-700"
-              >
-                Exit
-              </button>
-            )}
           </div>
-
-          {activeTab.type === "microdrama_plots" && (
-            <div>
-              <div className="mb-1 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
-                {selectedPipelineGroup === "Monetization Runway"
-                  ? "EP1 to monetization"
-                  : "Post-monetization continuation"}
-              </div>
-              <div className="grid grid-cols-2 gap-1">
-                {PIPELINE_STEPS.filter((step) => step.group === selectedPipelineGroup).map((step) => {
-                  const tabFilled = isTabNonEmpty(step.enabledWhenTabType);
-                  const enabled = tabFilled && !isStreaming && !isAIBusy;
-                  const isActive = activeStep === step.id;
-                  return (
-                    <button
-                      key={step.id}
-                      type="button"
-                      onClick={() => handleStepClick(step.id)}
-                      disabled={!enabled}
-                      title={!tabFilled ? "Fill " + step.requiredTabLabel + " tab first" : undefined}
-                      className={`rounded px-2 py-1.5 text-left text-[11px] font-medium leading-tight transition-colors
-                        ${isActive
-                          ? "bg-indigo-600 text-white"
-                          : enabled
-                          ? "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:bg-indigo-900/40"
-                          : "cursor-not-allowed bg-muted text-muted-foreground"
-                        }`}
-                    >
-                      <span className="block">{getStepLabel(step)}</span>
-                      {!tabFilled && (
-                        <span className="mt-0.5 block text-[9px] font-normal leading-tight text-muted-foreground">
-                          Fill {step.requiredTabLabel}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
 
           {activeTab.type === "workbook" && (
             <div className="space-y-2">

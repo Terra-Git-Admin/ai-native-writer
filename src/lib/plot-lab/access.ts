@@ -5,12 +5,11 @@ import { documents, users } from "@/lib/db/schema";
 
 export type PlotLabAccessReason =
   | "admin"
-  | "user_enabled"
+  | "active_user"
   | "release_disabled"
   | "stage2_disabled"
   | "unauthenticated"
   | "inactive_user"
-  | "user_not_allowed"
   | "document_required"
   | "document_not_found"
   | "document_forbidden";
@@ -75,7 +74,6 @@ export async function getPlotLabAccess(
       id: true,
       role: true,
       active: true,
-      plotLabAccess: true,
     },
   });
 
@@ -84,11 +82,6 @@ export async function getPlotLabAccess(
   }
 
   const isAdmin = user.role === "admin";
-  const hasUserAccess = isAdmin || user.plotLabAccess;
-  if (!hasUserAccess) {
-    return blocked("user_not_allowed");
-  }
-
   if (options.documentId) {
     const doc = await db.query.documents.findFirst({
       where: eq(documents.id, options.documentId),
@@ -106,7 +99,7 @@ export async function getPlotLabAccess(
     canUsePlotLab: true,
     canUsePlotLabTesterTools: true,
     usePlotLabV2: isPlotLabV2Enabled(),
-    reason: isAdmin ? "admin" : "user_enabled",
+    reason: isAdmin ? "admin" : "active_user",
   };
 }
 

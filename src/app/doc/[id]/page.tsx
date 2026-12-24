@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
@@ -10,7 +11,6 @@ import AIChatSidebar from "@/components/ai/AIChatSidebar";
 import AIStudioWorkspace from "@/components/ai/AIStudioWorkspace";
 import QualityAgentModal from "@/components/ai/QualityAgentModal";
 import QualityAgentPanel from "@/components/ai/QualityAgentPanel";
-import StoryboardPanel from "@/components/ai/StoryboardPanel";
 import ResearchAgentPanel from "@/components/ai/ResearchAgentPanel";
 import OutsidersPerspectivePanel from "@/components/ai/OutsidersPerspectivePanel";
 import OutsidersPerspectiveModal from "@/components/ai/OutsidersPerspectiveModal";
@@ -19,11 +19,8 @@ import PlotScanPanel from "@/components/ai/PlotScanPanel";
 import CommentSidebar from "@/components/comments/CommentSidebar";
 import VersionHistory from "@/components/editor/VersionHistory";
 import TextToSpeechButton from "@/components/editor/TextToSpeechButton";
-import PromptEditor from "@/components/settings/PromptEditor";
-import PipelinePlayground from "@/components/playground/PipelinePlayground";
 import PredefinedLabStageWorkspace from "@/components/labs/PredefinedLabStageWorkspace";
 import type { PredefinedBulkRunSummary } from "@/components/labs/PredefinedBulkWorkspace";
-import AdLabWorkspace from "@/components/labs/AdLabWorkspace";
 import PlotLabWorkspace from "@/components/labs/PlotLabWorkspace";
 import PlotLabV2Workspace from "@/components/labs/PlotLabV2Workspace";
 import { useJob } from "@/lib/ai/useJob";
@@ -33,8 +30,6 @@ import { taggedTextToTiptapDoc } from "@/lib/editor/tagged-parser";
 import { clientTrace } from "@/lib/clientTrace";
 import { OrientationBadge } from "@/components/documents/OrientationControl";
 import type { DocumentOrientation } from "@/lib/document-orientation";
-import { isAdLabEnabledForClient } from "@/lib/ad-lab-flags";
-import { selectAdLabModelId } from "@/lib/ad-lab";
 import SmartMicNotes from "@/components/voice/SmartMicNotes";
 import ComicDashSyncLauncher from "@/components/comic-dash-sync/ComicDashSyncLauncher";
 
@@ -44,8 +39,6 @@ export type ApplyToTabResult = {
   landedTabId?: string;
   fellBack?: boolean;
 };
-
-type PipelineBranch = "monetization" | "regular";
 
 const LAB_PANE_DEFAULT = 0.5;
 const LAB_PANE_MIN = 0.32;
@@ -149,7 +142,6 @@ export default function DocumentPage() {
   const searchParams = useSearchParams();
   const { data: session } = useSession();
   const isAdmin = (session?.user as { role?: string } | undefined)?.role === "admin";
-  const adLabEnabled = isAdLabEnabledForClient();
   const editorRef = useRef<EditorHandle>(null);
   const [doc, setDoc] = useState<DocumentData | null>(null);
   const [tabs, setTabs] = useState<TabRow[]>([]);
@@ -176,7 +168,6 @@ export default function DocumentPage() {
     usePlotLabV2: false,
     reason: "loading",
   });
-  const [pipelineBranch, setPipelineBranch] = useState<PipelineBranch>("monetization");
 
   const [commentSidebarOpen, setCommentSidebarOpen] = useState(false);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
@@ -189,10 +180,8 @@ export default function DocumentPage() {
   } | null>(null);
 
   const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
-  const [promptsOpen, setPromptsOpen] = useState(false);
   const [predefinedLabOpen, setPredefinedLabOpen] = useState(false);
   const [predefinedLabMounted, setPredefinedLabMounted] = useState(false);
-  const [labKind, setLabKind] = useState<"predefined" | "ad">("predefined");
   const [predefinedBulkRun, setPredefinedBulkRun] = useState<PredefinedBulkRunSummary | null>(null);
   const [sourcePaneCollapsed, setSourcePaneCollapsed] = useState(false);
   const [qualityModalOpen, setQualityModalOpen] = useState(false);
@@ -201,12 +190,7 @@ export default function DocumentPage() {
     episodeLabel: string;
     episodeIndex: number;
   } | null>(null);
-  const [storyboardOpen, setStoryboardOpen] = useState(false);
   const [researchAgentOpen, setResearchAgentOpen] = useState(false);
-  // Set to true when Research Agent is opened because Pilot Episode was
-  // triggered but Original Research was empty — auto-fires pilot job after
-  // research is applied.
-  const pilotPendingRef = useRef(false);
   const [outsidersModalOpen, setOutsidersModalOpen] = useState(false);
   const [outsidersPanelRequest, setOutsidersPanelRequest] = useState<{
     episodeTabId: string;
@@ -223,10 +207,8 @@ export default function DocumentPage() {
   const [firstPassReportLoading, setFirstPassReportLoading] = useState(false);
   const [firstPassReportError, setFirstPassReportError] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
-  const [adLinkNotice, setAdLinkNotice] = useState<string | null>(null);
   const [exportFromEpisode, setExportFromEpisode] = useState("1");
   const [exportToEpisode, setExportToEpisode] = useState("");
-  const [exportScope, setExportScope] = useState<"series" | "ads" | null>(null);
 
   // Live headings of the active tab — fed by the editor on every transaction
   // and consumed by the rail for the active tab's nested outline, so a newly
@@ -241,11 +223,7 @@ export default function DocumentPage() {
   const [selectedModelId, setSelectedModelId] = useState("");
   const [thinkingEnabled, setThinkingEnabled] = useState(true);
 
-  // Durable AI job (workbook actions: Plot Chunks / Next Episode Plot /
-  // Next Reference Episode). Hoisted to the doc-page level so the
-  // EventSource and accumulated output survive AI-sidebar open/close —
-  // closing the sidebar should NOT abort an in-flight generation. The
-  // hook's cleanup only fires when the user navigates away from the doc.
+  // Preserve any historical in-flight durable job while AI Chat is closed.
   const aiJob = useJob({
     documentId: params.id,
     tabId: activeTabId ?? "",
@@ -541,7 +519,6 @@ export default function DocumentPage() {
         setPredefinedLabOpen(false);
         setCommentSidebarOpen(false);
         setVersionHistoryOpen(false);
-        setPromptsOpen(false);
         setResearchAgentOpen(false);
         setOutsidersPanelRequest(null);
         setQualityPanelRequest(null);
@@ -621,7 +598,6 @@ export default function DocumentPage() {
       throw new Error("Could not refresh tabs before opening Predefined Lab.");
     }
 
-    setLabKind("predefined");
     if (selectedModelId === "local-sample") {
       setSelectedModelId(aiModels.find((model) => !model.thinking)?.id ?? "");
     }
@@ -631,28 +607,11 @@ export default function DocumentPage() {
     setAiSidebarOpen(false);
     setCommentSidebarOpen(false);
     setVersionHistoryOpen(false);
-    setPromptsOpen(false);
     setResearchAgentOpen(false);
     setOutsidersPanelRequest(null);
     setQualityPanelRequest(null);
     setNarrativeScanOpen(false);
     setPlotScanOpen(false);
-  }, [aiModels, handlePredefinedLabRefreshTabs, selectedModelId]);
-
-  const handleOpenAdLab = useCallback(async (): Promise<void> => {
-    const refreshedTabs = await handlePredefinedLabRefreshTabs();
-    if (!refreshedTabs.some((tab) => tab.type === "ads")) {
-      throw new Error("Could not find the Series Ads tab.");
-    }
-    setLabKind("ad");
-    setSelectedModelId(selectAdLabModelId(aiModels, selectedModelId));
-    setPredefinedLabMounted(true);
-    setPredefinedLabOpen(true);
-    setPlotLabActive(false);
-    setAiSidebarOpen(false);
-    setCommentSidebarOpen(false);
-    setVersionHistoryOpen(false);
-    setPromptsOpen(false);
   }, [aiModels, handlePredefinedLabRefreshTabs, selectedModelId]);
 
   const handlePredefinedLabPrepareRunSource = useCallback(async (): Promise<TabRow[]> => {
@@ -902,7 +861,6 @@ export default function DocumentPage() {
       setCommentSidebarOpen(true);
       setAiSidebarOpen(false);
       setVersionHistoryOpen(false);
-      setPromptsOpen(false);
       setActiveCommentId(commentMarkId);
     },
     []
@@ -928,16 +886,16 @@ export default function DocumentPage() {
   const handleCreateHandoffExport = useCallback(async () => {
     const from = Number(exportFromEpisode);
     const to = Number(exportToEpisode);
-    if (exportScope !== "ads" && (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < 1)) {
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < 1) {
       setExportError("Choose a valid episode range.");
       return;
     }
-    if (exportScope !== "ads" && from > to) {
+    if (from > to) {
       setExportError("Start episode must be before end episode.");
       return;
     }
 
-    const episodeRange = exportScope === "ads" ? null : { from, to };
+    const episodeRange = { from, to };
     setExportLoading(true);
     setExportError(null);
     setCopyStatus("idle");
@@ -965,7 +923,7 @@ export default function DocumentPage() {
       const res = await fetch(`/api/documents/${params.id}/export`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(exportScope === "ads" ? { scope: "ads" } : { scope: "series", episodeRange }),
+        body: JSON.stringify({ scope: "series", episodeRange }),
       });
       const data = await res.json().catch(() => null);
       clientTrace("export.client.response", {
@@ -982,7 +940,7 @@ export default function DocumentPage() {
       }
       setHandoffExport(data as HandoffExportResult);
       setFirstPassReport(null);
-      if (isAdmin && exportScope !== "ads") void loadFirstPassReport(data.exportId);
+      if (isAdmin) void loadFirstPassReport(data.exportId);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Export failed";
       clientTrace("export.client.fail", {
@@ -996,7 +954,7 @@ export default function DocumentPage() {
     } finally {
       setExportLoading(false);
     }
-  }, [exportFromEpisode, exportScope, exportToEpisode, isAdmin, loadFirstPassReport, params.id]);
+  }, [exportFromEpisode, exportToEpisode, isAdmin, loadFirstPassReport, params.id]);
 
   const handleCopyExportUrl = useCallback(async () => {
     if (!handoffExport?.exportUrl) return;
@@ -1021,22 +979,6 @@ export default function DocumentPage() {
     );
   }, [exportEpisodeOptions]);
 
-  useEffect(() => {
-    const sectionUid = searchParams.get("section");
-    if (loading || !activeTabId || !sectionUid) return;
-    let attempts = 0;
-    const interval = window.setInterval(() => {
-      attempts += 1;
-      if (editorRef.current?.scrollToHeadingByUid(sectionUid)) {
-        window.clearInterval(interval);
-        setAdLinkNotice(null);
-      } else if (attempts >= 12) {
-        window.clearInterval(interval);
-        setAdLinkNotice("This ad no longer exists in the Series Ads tab.");
-      }
-    }, 200);
-    return () => window.clearInterval(interval);
-  }, [activeTabId, loading, searchParams]);
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
@@ -1075,11 +1017,6 @@ export default function DocumentPage() {
 
   return (
     <div className="flex h-screen flex-col">
-      {adLinkNotice && (
-        <div role="status" className="absolute left-1/2 top-14 z-[70] -translate-x-1/2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 shadow-lg dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
-          {adLinkNotice}
-        </div>
-      )}
       <header className="flex items-center justify-between border-b border-border bg-card px-4 py-2">
         <div className="flex items-center gap-3">
           <button
@@ -1121,16 +1058,13 @@ export default function DocumentPage() {
               documentId={doc.id}
             />
           )}
-          {doc.isOwner && (aiModels.length > 0 || (predefinedLabOpen && labKind === "ad")) && (
+          {doc.isOwner && aiModels.length > 0 && (
             <>
               <select
                 value={selectedModelId}
                 onChange={(e) => setSelectedModelId(e.target.value)}
                 className="rounded-lg border border-border bg-muted px-2 py-1.5 text-xs text-foreground focus:border-indigo-300 focus:outline-none"
               >
-                {predefinedLabOpen && labKind === "ad" && (
-                  <option value="local-sample">Local sample (no AI)</option>
-                )}
                 {aiModels
                   .filter((m) => !m.thinking)
                   .map((m) => (
@@ -1167,7 +1101,6 @@ export default function DocumentPage() {
                   if (!versionHistoryOpen) {
                     setAiSidebarOpen(false);
                     setCommentSidebarOpen(false);
-                    setPromptsOpen(false);
                     setPredefinedLabOpen(false);
                   }
                 }}
@@ -1189,7 +1122,6 @@ export default function DocumentPage() {
                   if (!aiSidebarOpen) {
                     setCommentSidebarOpen(false);
                     setVersionHistoryOpen(false);
-                    setPromptsOpen(false);
                     setPredefinedLabOpen(false);
                   }
                 }}
@@ -1201,7 +1133,7 @@ export default function DocumentPage() {
                     : "text-muted-foreground hover:bg-muted"
                 }`}
               >
-                {plotLabAccess.canUsePlotLab ? "AI / Plot Lab" : "AI"}
+                AI Chat
               </button>}
             </>
           )}
@@ -1221,7 +1153,7 @@ export default function DocumentPage() {
                   type="button"
                   onClick={async (event) => {
                     event.currentTarget.closest("details")?.removeAttribute("open");
-                    const nextOpen = !predefinedLabOpen || labKind !== "predefined";
+                    const nextOpen = !predefinedLabOpen;
                     if (nextOpen) {
                       try {
                         await handleOpenPredefinedLab();
@@ -1235,7 +1167,6 @@ export default function DocumentPage() {
                     setAiSidebarOpen(false);
                     setCommentSidebarOpen(false);
                     setVersionHistoryOpen(false);
-                    setPromptsOpen(false);
                     setResearchAgentOpen(false);
                     setOutsidersPanelRequest(null);
                     setQualityPanelRequest(null);
@@ -1250,29 +1181,12 @@ export default function DocumentPage() {
                 >
                   Predefined
                 </button>
-                {adLabEnabled && (
-                  <button
-                    type="button"
-                    onClick={async (event) => {
-                      event.currentTarget.closest("details")?.removeAttribute("open");
-                      try { await handleOpenAdLab(); } catch { /* leave the current workspace visible */ }
-                    }}
-                    className={`w-full rounded px-3 py-2 text-left text-sm transition-colors ${
-                      predefinedLabOpen && labKind === "ad"
-                        ? "bg-pink-50 text-pink-700 dark:bg-pink-950/40 dark:text-pink-300"
-                        : "hover:bg-muted"
-                    }`}
-                  >
-                    Ad Lab
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled
-                  className="w-full cursor-not-allowed rounded px-3 py-2 text-left text-sm text-muted-foreground opacity-60"
+                <Link
+                  href="/pitch-lab"
+                  className="block w-full rounded px-3 py-2 text-left text-sm transition-colors hover:bg-muted"
                 >
                   Pitch Lab
-                </button>
+                </Link>
                 {plotLabAccess.canUsePlotLab && (
                   <button
                     type="button"
@@ -1283,7 +1197,6 @@ export default function DocumentPage() {
                       setPredefinedLabOpen(false);
                       setCommentSidebarOpen(false);
                       setVersionHistoryOpen(false);
-                      setPromptsOpen(false);
                       setResearchAgentOpen(false);
                       setOutsidersPanelRequest(null);
                       setQualityPanelRequest(null);
@@ -1330,7 +1243,6 @@ export default function DocumentPage() {
                 setExportError(null);
                 setHandoffExport(null);
                 setCopyStatus("idle");
-                setExportScope(null);
               }}
               disabled={exportLoading}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
@@ -1349,30 +1261,12 @@ export default function DocumentPage() {
               getContentJSON={() => editorRef.current?.getContentJSON() ?? activeTab.content}
             />
           )}
-          <details className={`relative ${predefinedLabOpen ? "pointer-events-none opacity-45" : ""}`}>
+          {isAdmin && <details className={`relative ${predefinedLabOpen ? "pointer-events-none opacity-45" : ""}`}>
             <summary className="cursor-pointer list-none rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors marker:hidden hover:bg-muted">
               Admin
             </summary>
             <div className="absolute right-0 z-30 mt-2 w-52 rounded-md border border-border bg-card p-1 shadow-lg">
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.currentTarget.closest("details")?.removeAttribute("open");
-                  setPromptsOpen(!promptsOpen);
-                  if (!promptsOpen) {
-                    setAiSidebarOpen(false);
-                    setCommentSidebarOpen(false);
-                    setVersionHistoryOpen(false);
-                    setPredefinedLabOpen(false);
-                  }
-                }}
-                className={`w-full rounded px-3 py-2 text-left text-sm transition-colors ${
-                  promptsOpen ? "bg-muted text-foreground" : "hover:bg-muted"
-                }`}
-              >
-                Prompts
-              </button>
-              {doc?.isOwner && activeTab?.type === "workbook" && (
+              {activeTab?.type === "workbook" && (
                 <button
                   type="button"
                   onClick={(event) => {
@@ -1463,7 +1357,7 @@ export default function DocumentPage() {
                   </div>
                 )}
             </div>
-          </details>
+          </details>}
           {session?.user?.name && (
             <div className="ml-2 flex items-center gap-2">
               {session.user.image && (
@@ -1539,31 +1433,7 @@ export default function DocumentPage() {
                 }}
               />
             </div>
-            {activeTab?.type !== "ai_studio" && (activeTab?.type === "pipeline_playground" ? (
-              predefinedLabActive ? (
-                <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-                  <div className="max-w-md rounded-lg border border-border bg-card p-5 text-center shadow-sm">
-                    <p className="text-sm font-semibold text-foreground">Playground is not available beside Lab.</p>
-                    <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                      Close Predefined Lab to open Playground.
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <PipelinePlayground
-                  key={activeTabId}
-                  tab={activeTab}
-                  tabs={tabs}
-                  documentId={doc.id}
-                  modelId={selectedModelId}
-                  thinking={thinkingEnabled}
-                  isAdmin={isAdmin}
-                  pipelineBranch={pipelineBranch}
-                  onPipelineBranchChange={setPipelineBranch}
-                  onTabsChange={handleTabsChange}
-                />
-              )
-            ) : (
+            {activeTab?.type !== "ai_studio" && (
               <>
                 {bulkSourceLocked && (
                   <div role="status" className="border-b border-cyan-200 bg-cyan-50 px-4 py-2 text-sm text-cyan-900 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-100">
@@ -1587,7 +1457,7 @@ export default function DocumentPage() {
                   onSaved={handleEditorSaved}
                 />
               </>
-            ))}
+            )}
           </div>
         )}
 
@@ -1619,32 +1489,18 @@ export default function DocumentPage() {
                 <ChevronRight className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
-            {labKind === "predefined" ? (
-              <PredefinedLabStageWorkspace
-                documentId={doc.id}
-                orientation={doc.orientation}
-                tabs={tabs}
-                modelId={selectedModelId}
-                thinking={thinkingEnabled}
-                onRefreshTabs={handlePredefinedLabRefreshTabs}
-                onPrepareRunSource={handlePredefinedLabPrepareRunSource}
-                initialBulkRunSummary={predefinedBulkRun}
-                onBulkRunStateChange={handlePredefinedBulkStateChange}
-                onReviewPredefinedEpisodes={handleReviewPredefinedEpisodes}
-              />
-            ) : (
-              <AdLabWorkspace
-                documentId={doc.id}
-                tabs={tabs}
-                modelId={selectedModelId}
-                thinking={thinkingEnabled}
-                onRefreshTabs={handlePredefinedLabRefreshTabs}
-                onSaved={async (tabId) => {
-                  await handleForceTabRefresh(tabId);
-                  await handleTabSwitch(tabId);
-                }}
-              />
-            )}
+            <PredefinedLabStageWorkspace
+              documentId={doc.id}
+              orientation={doc.orientation}
+              tabs={tabs}
+              modelId={selectedModelId}
+              thinking={thinkingEnabled}
+              onRefreshTabs={handlePredefinedLabRefreshTabs}
+              onPrepareRunSource={handlePredefinedLabPrepareRunSource}
+              initialBulkRunSummary={predefinedBulkRun}
+              onBulkRunStateChange={handlePredefinedBulkStateChange}
+              onReviewPredefinedEpisodes={handleReviewPredefinedEpisodes}
+            />
           </div>
         )}
 
@@ -1734,7 +1590,6 @@ export default function DocumentPage() {
               modelId={selectedModelId}
               thinking={thinkingEnabled}
               isAdmin={isAdmin}
-              pipelineBranch={pipelineBranch}
               plotLabActive={plotLabActive}
               canUsePlotLab={plotLabAccess.canUsePlotLab}
               aiJob={aiJob}
@@ -1743,8 +1598,6 @@ export default function DocumentPage() {
               onFlushPendingSave={async () => {
                 await editorRef.current?.flushPendingSave?.();
               }}
-              onSetModel={(id) => setSelectedModelId(id)}
-              onSetThinking={(enabled) => setThinkingEnabled(enabled)}
               onPlotLabActiveChange={(next) => {
                 setPlotLabActive(Boolean(next && plotLabAccess.canUsePlotLab));
               }}
@@ -1776,11 +1629,6 @@ export default function DocumentPage() {
             />
           </div>
         )}
-        {promptsOpen && (
-          <div className="w-96 border-l border-border bg-muted">
-            <PromptEditor onClose={() => setPromptsOpen(false)} />
-          </div>
-        )}
         {researchAgentOpen && (
           <div className="w-96 border-l border-border bg-muted">
             <ResearchAgentPanel
@@ -1789,14 +1637,6 @@ export default function DocumentPage() {
               onApplyToTab={applyToTab}
               onClose={() => {
                 setResearchAgentOpen(false);
-                pilotPendingRef.current = false;
-              }}
-              onResearchApplied={async () => {
-                if (!pilotPendingRef.current) return;
-                pilotPendingRef.current = false;
-                setResearchAgentOpen(false);
-                setAiSidebarOpen(true);
-                await aiJob.start("pilot_episode");
               }}
             />
           </div>
@@ -1905,20 +1745,7 @@ export default function DocumentPage() {
               </button>
             )}
 
-            {!handoffExport && !exportScope && (
-              <div className="grid grid-cols-2 gap-3">
-                <button type="button" onClick={() => setExportScope("series")} className="rounded-lg border border-border p-4 text-left hover:border-indigo-400 hover:bg-muted/50">
-                  <span className="block text-sm font-semibold">Export Series</span>
-                  <span className="mt-1 block text-xs text-muted-foreground">Use the existing episode export flow.</span>
-                </button>
-                <button type="button" onClick={() => setExportScope("ads")} className="rounded-lg border border-border p-4 text-left hover:border-pink-400 hover:bg-muted/50">
-                  <span className="block text-sm font-semibold">Export Ads</span>
-                  <span className="mt-1 block text-xs text-muted-foreground">Export every entry in the Ads tab.</span>
-                </button>
-              </div>
-            )}
-
-            {!handoffExport && exportScope === "series" && (
+            {!handoffExport && (
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
                   <label className="block">
@@ -1985,27 +1812,17 @@ export default function DocumentPage() {
               </div>
             )}
 
-            {!handoffExport && exportScope === "ads" && (
-              <div className="space-y-4">
-                <p className="text-sm text-muted-foreground">All saved entries in the Series Ads tab will be included in the same four-hour handoff link used by Writer exports.</p>
-                <button onClick={handleCreateHandoffExport} disabled={exportLoading} className="w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-60 dark:bg-slate-100 dark:text-slate-950">
-                  {exportLoading ? "Creating export..." : "Generate Ads export link"}
-                </button>
-                <button type="button" onClick={() => setExportScope(null)} className="text-xs font-medium text-muted-foreground hover:text-foreground">Back</button>
-              </div>
-            )}
-
             {handoffExport && !exportLoading && (
               <div className="space-y-4">
                 <div className="rounded-md border border-border bg-muted px-3 py-2">
                   <div className="text-lg font-semibold text-foreground">
-                    {exportScope === "ads" ? handoffExport.preview.ads ?? 0 : handoffExport.preview.episodes}
+                    {handoffExport.preview.episodes}
                   </div>
-                  <div className="text-xs text-muted-foreground">{exportScope === "ads" ? "Ads" : "Episodes"}</div>
+                  <div className="text-xs text-muted-foreground">Episodes</div>
                 </div>
 
                 <div className="rounded-md border border-border bg-muted/70 px-3 py-2 text-sm text-muted-foreground">
-                  {exportScope === "ads" ? "All Ads" : selectedRangeLabel} from the last saved Writer snapshot. Link active for 4 hours.
+                  {selectedRangeLabel} from the last saved Writer snapshot. Link active for 4 hours.
                 </div>
 
                 <div>
@@ -2045,7 +1862,7 @@ export default function DocumentPage() {
                   }}
                   className="text-xs font-medium text-muted-foreground hover:text-foreground"
                 >
-                  {exportScope === "ads" ? "Create another export" : "Choose a different range"}
+                  Choose a different range
                 </button>
               </div>
             )}
