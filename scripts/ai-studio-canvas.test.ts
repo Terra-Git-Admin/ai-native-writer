@@ -66,6 +66,24 @@ assert.deepEqual(
   ["episode-4"],
 );
 
+const episodicCanvas = validateStudioCanvasGeneration(
+  {
+    ...generation,
+    kind: "episode_progression",
+    stages: Array.from({ length: 8 }, (_, index) => ({
+      id: `episode-${index + 1}`,
+      label: `Episode ${index + 1}`,
+      order: index,
+    })),
+    beats: generation.beats.map((beat, index) => ({
+      ...beat,
+      stageId: index === 0 ? "episode-1" : "episode-8",
+    })),
+  },
+  { sourceFingerprint: "context-v1", sources },
+);
+assert.equal(episodicCanvas.stages.length, 8);
+
 const selected = getCanvasBeatContext(
   "assistant-canvas",
   canvas,

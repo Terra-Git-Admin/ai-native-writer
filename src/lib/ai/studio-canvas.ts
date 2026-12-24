@@ -135,7 +135,7 @@ export const studioCanvasGenerationSchema = jsonSchema<StudioCanvasGeneration>({
     stages: {
       type: "array",
       minItems: 2,
-      maxItems: 6,
+      maxItems: 12,
       items: {
         type: "object",
         additionalProperties: false,
@@ -249,9 +249,9 @@ export function validateStudioCanvasGeneration(
   if (
     !Array.isArray(input.stages) ||
     input.stages.length < 2 ||
-    input.stages.length > 6
+    input.stages.length > 12
   )
-    throw new Error("Canvas must contain 2 to 6 stages.");
+    throw new Error("Canvas must contain 2 to 12 stages.");
   if (
     !Array.isArray(input.lanes) ||
     input.lanes.length < 1 ||

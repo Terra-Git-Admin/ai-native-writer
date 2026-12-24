@@ -4,27 +4,8 @@ import { useMemo, useState } from "react";
 import { ArrowLeft, FileText, MessageSquareText } from "lucide-react";
 import type {
   StudioCanvasBeat,
-  StudioCanvasRelation,
   StudioCanvasV1,
 } from "@/lib/ai/studio-canvas";
-
-const RELATION_LABELS: Record<StudioCanvasRelation, string> = {
-  because: "Because",
-  therefore: "Therefore",
-  but_then: "But then",
-  meanwhile: "Meanwhile",
-  result: "Result",
-  missing_beat: "Missing beat",
-};
-
-const RELATION_STYLES: Record<StudioCanvasRelation, string> = {
-  because: "border-t-indigo-500",
-  therefore: "border-t-sky-500",
-  but_then: "border-t-amber-500",
-  meanwhile: "border-t-teal-500",
-  result: "border-t-violet-500",
-  missing_beat: "border-dashed border-t-rose-500",
-};
 
 type Props = {
   canvas: StudioCanvasV1;
@@ -52,7 +33,7 @@ function BeatCard({
     .filter(Boolean) as string[];
   return (
     <article
-      className={`rounded-lg border border-border border-t-4 bg-card shadow-sm ${RELATION_STYLES[beat.relation]} ${selected ? "ring-2 ring-indigo-500 ring-offset-2 ring-offset-background" : ""}`}
+      className={`rounded-lg border border-border bg-card shadow-sm ${selected ? "ring-2 ring-indigo-500 ring-offset-2 ring-offset-background" : ""}`}
     >
       <button
         type="button"
@@ -60,11 +41,7 @@ function BeatCard({
         aria-expanded={selected}
         className="min-h-11 w-full cursor-pointer p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
       >
-        <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
-          {RELATION_LABELS[beat.relation]}
-          {beat.grounding === "inference" ? " · Inference" : ""}
-        </span>
-        <strong className="mt-1.5 block text-xs leading-5 text-foreground">
+        <strong className="block text-xs leading-5 text-foreground">
           {beat.label}
         </strong>
       </button>
@@ -206,16 +183,19 @@ export default function StudioCanvasView({
           )}
 
           <div
-            className="hidden overflow-x-auto rounded-xl border border-border bg-background md:block"
+            className="hidden overflow-x-auto overscroll-x-contain rounded-xl border border-border bg-background md:block"
             tabIndex={0}
-            aria-label="Causal lanes. Scroll horizontally if needed."
+            aria-label="Episodic lanes. Scroll horizontally to move through episodes."
           >
-            <table className="w-full min-w-[760px] table-fixed border-collapse">
+            <table
+              className="table-fixed border-collapse"
+              style={{ minWidth: `${144 + stages.length * 220}px` }}
+            >
               <thead>
                 <tr>
                   <th
                     scope="col"
-                    className="w-36 border-b border-r border-border bg-muted/50 p-3 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground"
+                    className="sticky left-0 z-20 w-36 min-w-36 border-b border-r border-border bg-muted p-3 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground"
                   >
                     Lane
                   </th>
@@ -223,7 +203,7 @@ export default function StudioCanvasView({
                     <th
                       key={stage.id}
                       scope="col"
-                      className="border-b border-border bg-muted/50 p-3 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground"
+                      className="w-[220px] min-w-[220px] border-b border-border bg-muted/50 p-3 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground"
                     >
                       {stage.label}
                     </th>
@@ -235,14 +215,14 @@ export default function StudioCanvasView({
                   <tr key={lane.id} className="align-top">
                     <th
                       scope="row"
-                      className="border-r border-t border-border p-3 text-left text-xs font-semibold text-foreground first:border-t-0"
+                      className="sticky left-0 z-10 w-36 min-w-36 border-r border-t border-border bg-background p-3 text-left text-xs font-semibold text-foreground first:border-t-0"
                     >
                       {lane.label}
                     </th>
                     {stages.map((stage) => (
                       <td
                         key={stage.id}
-                        className="border-t border-border p-2 first:border-t-0"
+                        className="w-[220px] min-w-[220px] border-t border-border p-2 first:border-t-0"
                       >
                         <div className="space-y-2">
                           {beatsFor(lane.id, stage.id).map((beat) => (
