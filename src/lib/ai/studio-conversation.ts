@@ -33,6 +33,14 @@ export interface StudioConversationMessage {
     laneLabel: string;
     stageLabel: string;
     sourceRefs: Array<{ id: string; title: string; type: string }>;
+    causes: Array<{ id: string; label: string; relation: string }>;
+    effects: Array<{ id: string; label: string; relation: string }>;
+    setupPayoffs: Array<{
+      id: string;
+      label: string;
+      direction: "setup" | "payoff";
+    }>;
+    diagnostics: string[];
   };
 }
 
@@ -165,7 +173,7 @@ export function renderStudioWriterRequest(
 ): string {
   const request = `<writer_request>\n${cdata(content)}\n</writer_request>`;
   const selectedBeat = canvasBeatContext
-    ? `<selected_canvas_beat canvas_message_id="${xmlAttribute(canvasBeatContext.canvasMessageId)}" beat_id="${xmlAttribute(canvasBeatContext.beatId)}" relation="${xmlAttribute(canvasBeatContext.relation)}" lane="${xmlAttribute(canvasBeatContext.laneLabel)}" stage="${xmlAttribute(canvasBeatContext.stageLabel)}">\n<label>${cdata(canvasBeatContext.label)}</label>\n<body>${cdata(canvasBeatContext.body)}</body>\n<sources>\n${canvasBeatContext.sourceRefs.map((source) => `<source id="${xmlAttribute(source.id)}" title="${xmlAttribute(source.title)}" type="${xmlAttribute(source.type)}" />`).join("\n")}\n</sources>\n</selected_canvas_beat>`
+    ? `<selected_canvas_beat canvas_message_id="${xmlAttribute(canvasBeatContext.canvasMessageId)}" beat_id="${xmlAttribute(canvasBeatContext.beatId)}" relation="${xmlAttribute(canvasBeatContext.relation)}" lane="${xmlAttribute(canvasBeatContext.laneLabel)}" stage="${xmlAttribute(canvasBeatContext.stageLabel)}">\n<label>${cdata(canvasBeatContext.label)}</label>\n<body>${cdata(canvasBeatContext.body)}</body>\n<diagnostics>${canvasBeatContext.diagnostics.map(cdata).join(" | ")}</diagnostics>\n<causes>\n${canvasBeatContext.causes.map((beat) => `<beat id="${xmlAttribute(beat.id)}" relation="${xmlAttribute(beat.relation)}">${cdata(beat.label)}</beat>`).join("\n")}\n</causes>\n<effects>\n${canvasBeatContext.effects.map((beat) => `<beat id="${xmlAttribute(beat.id)}" relation="${xmlAttribute(beat.relation)}">${cdata(beat.label)}</beat>`).join("\n")}\n</effects>\n<setup_payoffs>\n${canvasBeatContext.setupPayoffs.map((beat) => `<beat id="${xmlAttribute(beat.id)}" direction="${beat.direction}">${cdata(beat.label)}</beat>`).join("\n")}\n</setup_payoffs>\n<sources>\n${canvasBeatContext.sourceRefs.map((source) => `<source id="${xmlAttribute(source.id)}" title="${xmlAttribute(source.title)}" type="${xmlAttribute(source.type)}" />`).join("\n")}\n</sources>\n</selected_canvas_beat>`
     : "";
   return [
     contextState ? renderStudioContextUpdate(contextState) : "",

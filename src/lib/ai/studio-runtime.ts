@@ -32,7 +32,7 @@ import {
 import {
   studioCanvasGenerationSchema,
   validateStudioCanvasGeneration,
-  type StudioCanvasV1,
+  type StudioCanvasV3,
 } from "@/lib/ai/studio-canvas";
 import { captureStudioPlotSnapshots } from "@/lib/lineage/content-lineage";
 import { logEvent } from "@/lib/saveTrace";
@@ -398,7 +398,7 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
     let content: string;
     let usage: unknown = null;
     let finishReason: unknown = null;
-    let studioCanvas: StudioCanvasV1 | null = null;
+    let studioCanvas: StudioCanvasV3 | null = null;
 
     if (requestIntent === "visualize") {
       const sources = canvasContextSources(request.userMetadata?.sources);
@@ -412,8 +412,9 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
         abortSignal: runner.controller.signal,
         output: Output.object({
           schema: studioCanvasGenerationSchema,
-          name: "studio_causal_canvas",
-          description: "A source-grounded Causal Lanes story visualization.",
+          name: "studio_story_analysis_canvas",
+          description:
+            "A source-grounded scriptwriter visualization of story movement, causality, characters, and setup-payoff structure.",
         }),
         providerOptions: getReasoningProviderOptions(
           generationModelId,

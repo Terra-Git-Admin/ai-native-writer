@@ -34,9 +34,9 @@ import {
 } from "@/lib/ai/studio-conversation";
 import {
   getCanvasBeatContext,
-  isStudioCanvasV1,
+  isStudioCanvas,
   type SelectedCanvasBeatContext,
-  type StudioCanvasV1,
+  type StudioCanvas,
 } from "@/lib/ai/studio-canvas";
 
 type StudioModel = {
@@ -143,9 +143,9 @@ function messageMetadata(
   }
 }
 
-function messageCanvas(message: StudioMessage): StudioCanvasV1 | null {
+function messageCanvas(message: StudioMessage): StudioCanvas | null {
   const canvas = messageMetadata(message)?.studioCanvas;
-  return isStudioCanvasV1(canvas) ? canvas : null;
+  return isStudioCanvas(canvas) ? canvas : null;
 }
 
 export default function UnifiedStudioWorkspace({

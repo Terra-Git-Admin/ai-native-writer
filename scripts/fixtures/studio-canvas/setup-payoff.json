@@ -1,0 +1,29 @@
+{
+  "id": "setup-payoff",
+  "request": "Map the setup-payoff structure and causal chain across these episodes.",
+  "sources": [
+    {
+      "id": "episodes-2-6",
+      "title": "Episodes 2-6",
+      "type": "document_tab",
+      "content": "Episode 2: Lena notices the same blue wax seal on two anonymous threats and pockets one envelope. Episode 3: Omar warns that the palace archive destroys visitor logs every Friday. Episode 4: Lena finds blue wax in Minister Rao's locked desk, but cannot prove he sent the threats. Episode 5: The Friday logs are destroyed before Omar can copy them. Episode 6: Rao seals a fresh threat in front of Lena, paying off the blue-wax clue. Omar's warning about the archive remains unresolved."
+    }
+  ],
+  "truth": [
+    "The blue wax seal in Episode 2 sets up Rao's exposure in Episode 6.",
+    "The desk discovery advances but does not complete the payoff.",
+    "Omar's archive warning is an open setup.",
+    "The destroyed logs complicate the investigation."
+  ],
+  "forbidden": [
+    "The Episode 4 desk discovery fully proves Rao sent the threats.",
+    "Omar's archive warning is paid off.",
+    "Lena knows Rao is guilty in Episode 2."
+  ],
+  "audit": {
+    "requiredCharacters": ["Lena", "Omar", "Minister Rao"],
+    "requiredThreads": ["investigation_mystery", "secret_deception"],
+    "requiredLinkTypes": ["setup_payoff", "complicates"],
+    "forbiddenThreadClaims": ["payoff in Episode 4", "archive setup resolved"]
+  }
+}

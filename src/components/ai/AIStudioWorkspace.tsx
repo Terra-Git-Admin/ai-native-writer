@@ -34,6 +34,12 @@ import {
   type StudioContextState,
 } from "@/lib/ai/studio-conversation";
 import type { StudioPromptTemplate } from "@/lib/ai/studio-prompt-templates";
+import StudioCanvasView from "@/components/ai/StudioCanvasView";
+import {
+  getCanvasBeatContext,
+  isStudioCanvas,
+  type StudioCanvas,
+} from "@/lib/ai/studio-canvas";
 
 type StudioMessage = {
   id: string;
@@ -83,6 +89,8 @@ type ContextReceipt = {
 
 type StudioMessageMetadata = ContextReceipt & {
   studioContext?: StudioContextState;
+  studioCanvas?: StudioCanvas;
+  studioCanvasStatus?: "ready" | "failed";
 };
 
 type ContextRef = {
@@ -167,7 +175,14 @@ function parseMetadata(value: string | null | undefined): StudioMessageMetadata 
   if (!value) return undefined;
   try {
     const parsed = JSON.parse(value) as StudioMessageMetadata;
-    return Array.isArray(parsed.sources) ? parsed : undefined;
+    if (Array.isArray(parsed.sources)) return parsed;
+    if (!isStudioCanvas(parsed.studioCanvas)) return undefined;
+    return {
+      ...parsed,
+      sources: [],
+      conversationInstructionVersion: null,
+      conversationInstructionsLocked: false,
+    };
   } catch {
     return undefined;
   }
@@ -197,6 +212,11 @@ async function loadStudioMessages(documentId: string): Promise<StudioMessage[]> 
         receipt: entry.role === "assistant" ? metadata : undefined,
       };
     });
+}
+
+function messageCanvas(message: StudioMessage): StudioCanvas | null {
+  const canvas = message.metadata?.studioCanvas;
+  return isStudioCanvas(canvas) ? canvas : null;
 }
 
 export default function AIStudioWorkspace({
@@ -231,6 +251,8 @@ export default function AIStudioWorkspace({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [activeCanvasMessageId, setActiveCanvasMessageId] = useState<string | null>(null);
+  const [selectedCanvasBeatId, setSelectedCanvasBeatId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
@@ -897,6 +919,28 @@ export default function AIStudioWorkspace({
     onDetached?.();
   }, [documentId, onDetached]);
 
+  const canvasMessages = messages.filter(
+    (message) => message.role === "assistant" && messageCanvas(message),
+  );
+  const activeCanvasMessage = activeCanvasMessageId
+    ? messages.find((message) => message.id === activeCanvasMessageId) ?? null
+    : null;
+  const activeCanvas = activeCanvasMessage ? messageCanvas(activeCanvasMessage) : null;
+
+  const workOnCanvasBeat = useCallback((canvas: StudioCanvas, beatId: string) => {
+    const context = getCanvasBeatContext(activeCanvasMessageId ?? "canvas", canvas, beatId);
+    if (!context) return;
+    const causes = context.causes.map((item) => item.label).join("; ") || "none shown";
+    const effects = context.effects.map((item) => item.label).join("; ") || "none shown";
+    const setupPayoffs = context.setupPayoffs.map((item) => item.label).join("; ") || "none shown";
+    setInput(
+      `Work on beat: ${context.label}\nBeat: ${context.body}\nCauses: ${causes}\nEffects: ${effects}\nSetup/payoff: ${setupPayoffs}\nHelp me strengthen this beat without changing the story's intent.`,
+    );
+    setActiveCanvasMessageId(null);
+    setSelectedCanvasBeatId(null);
+    queueMicrotask(() => inputRef.current?.focus());
+  }, [activeCanvasMessageId]);
+
   return (
     <section className="relative flex min-h-0 min-w-0 flex-1 bg-background" aria-label="Document Studio">
       <div ref={containerRef} className="flex min-w-0 flex-1 flex-col">
@@ -936,7 +980,22 @@ export default function AIStudioWorkspace({
           </div>
         </header>
 
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-muted/25">
+        {canvasMessages.length > 0 && (
+          <nav className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-4 sm:px-6" aria-label="Studio view">
+            <button type="button" onClick={() => { setActiveCanvasMessageId(null); setSelectedCanvasBeatId(null); }} aria-pressed={!activeCanvas} className={`min-h-9 rounded-md px-3 text-xs font-semibold ${!activeCanvas ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-200" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>Conversation</button>
+            <button type="button" onClick={() => { setActiveCanvasMessageId(canvasMessages[canvasMessages.length - 1].id); setSelectedCanvasBeatId(null); }} aria-pressed={Boolean(activeCanvas)} className={`min-h-9 rounded-md px-3 text-xs font-semibold ${activeCanvas ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-200" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>Canvas</button>
+          </nav>
+        )}
+
+        {activeCanvas ? (
+          <StudioCanvasView
+            canvas={activeCanvas}
+            selectedBeatId={selectedCanvasBeatId}
+            onBack={() => { setActiveCanvasMessageId(null); setSelectedCanvasBeatId(null); }}
+            onSelectBeat={setSelectedCanvasBeatId}
+            onAskBeat={(beatId) => workOnCanvasBeat(activeCanvas, beatId)}
+          />
+        ) : <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-muted/25">
           <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8 sm:px-8">
             {!historyLoaded && <p className="text-center text-sm text-muted-foreground">Loading Studio conversation…</p>}
             {messages.map((message) => {
@@ -1014,7 +1073,7 @@ export default function AIStudioWorkspace({
                         )}
                         {message.receipt.promptProvenance && (
                           <p>
-                            System prompt · {message.receipt.promptProvenance.version} · {message.receipt.promptProvenance.source} · {message.receipt.promptProvenance.hash.slice(0, 10)}
+                            System prompt · {message.receipt.promptProvenance.version} · {message.receipt.promptProvenance.source}{message.receipt.promptProvenance.hash ? ` · ${message.receipt.promptProvenance.hash.slice(0, 10)}` : ""}
                           </p>
                         )}
                         {message.receipt.requestHash && <p>Request · {message.receipt.requestHash.slice(0, 10)}</p>}
@@ -1048,18 +1107,18 @@ export default function AIStudioWorkspace({
             )}
             {error && <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">{error}</div>}
           </div>
-        </div>
+        </div>}
 
         <div
           onMouseDown={handleResizeStart}
-          className="group flex h-2.5 shrink-0 cursor-ns-resize select-none items-center justify-center bg-muted transition-colors hover:bg-indigo-100 dark:hover:bg-indigo-900/40"
+          className={activeCanvas ? "hidden" : "group flex h-2.5 shrink-0 cursor-ns-resize select-none items-center justify-center bg-muted transition-colors hover:bg-indigo-100 dark:hover:bg-indigo-900/40"}
           title="Drag to resize"
           aria-label="Resize Studio message box"
         >
           <div className="h-0.5 w-8 rounded-full bg-border transition-colors group-hover:bg-indigo-400" />
         </div>
 
-        <footer style={{ height: inputPanelHeight }} className="shrink-0 border-t border-border bg-background px-4 py-3 sm:px-6">
+        <footer style={{ height: inputPanelHeight }} className={activeCanvas ? "hidden" : "shrink-0 border-t border-border bg-background px-4 py-3 sm:px-6"}>
           <div className="mx-auto flex h-full max-w-4xl flex-col rounded-xl border border-border bg-card shadow-sm focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100 dark:focus-within:ring-indigo-950">
             <textarea
               ref={inputRef}
@@ -1097,7 +1156,7 @@ export default function AIStudioWorkspace({
         </footer>
       </div>
 
-      <aside className={`${panelOpen ? "flex" : "hidden"} absolute inset-y-0 right-0 z-20 w-80 shrink-0 flex-col border-l border-border bg-card shadow-xl xl:static xl:flex xl:shadow-none`} aria-label="Agent configuration">
+      <aside className={activeCanvas ? "hidden" : `${panelOpen ? "flex" : "hidden"} absolute inset-y-0 right-0 z-20 w-80 shrink-0 flex-col border-l border-border bg-card shadow-xl xl:static xl:flex xl:shadow-none`} aria-label="Agent configuration">
         <div className="flex min-h-16 items-center justify-between border-b border-border px-4">
           <div>
             <h2 className="text-sm font-semibold text-foreground">Studio setup</h2>

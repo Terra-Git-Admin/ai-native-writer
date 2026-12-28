@@ -10,24 +10,43 @@ import { renderStudioWriterRequest, type StudioContextSourceSnapshot, type Studi
 import { studioCanvasGenerationSchema, validateStudioCanvasGeneration } from "../src/lib/ai/studio-canvas";
 
 type ModelId = "gemini-3.1-pro-preview" | "gpt-5.2";
-type Fixture = { id: string; request: string; sources: Array<{ id: string; title: string; type: "document_tab" | "attachment"; content: string }>; truth: string[]; forbidden: string[] };
+type Fixture = {
+  id: string;
+  request: string;
+  sources: Array<{
+    id: string;
+    title: string;
+    type: "document_tab" | "attachment";
+    content: string;
+  }>;
+  truth: string[];
+  forbidden: string[];
+  audit?: {
+    requiredCharacters?: string[];
+    requiredThreads?: string[];
+    requiredLinkTypes?: string[];
+    forbiddenThreadClaims?: string[];
+  };
+};
 type EvalRun = { id: string; modelId: ModelId; fixture: Fixture; prompt: string; promptName: string };
 
 const MODELS: ModelId[] = ["gemini-3.1-pro-preview", "gpt-5.2"];
 const FIXTURE_DIR = path.resolve("scripts", "fixtures", "studio-canvas");
 const OUTPUT_ROOT = path.resolve(process.env.STUDIO_CANVAS_EVAL_OUTPUT_DIR || ".studio-canvas-eval");
 
-// Visual Architect evaluation prompt v0.1
+// Visual Architect evaluation prompt v0.2
 // Changelog:
+// - 2026-12-28: Evaluate material thread movement and causal readability against the v2 contract.
 // - 2026-12-24: Add a readability-biased challenger to the source-locked production candidate.
 const VISUAL_ARCHITECT_PROMPT = `${AI_STUDIO_CANVAS_SYSTEM_PROMPT}
 
-<visual_architect_eval_v0_1>
+<visual_architect_eval_v0_2>
 Optimize for first-glance comprehension without relaxing the source contract.
 Choose lanes that remain meaningful across at least two stages. Prefer 3 to 5 stages and balanced lane density.
 Avoid one-card lanes unless the writer explicitly requested that subject. Use but_then beats to make reversals obvious.
+Classify a story thread only when the beat materially moves it. Prefer fewer accurate links over a dense speculative graph.
 The summary identifies the strongest causal pattern instead of listing the lanes.
-</visual_architect_eval_v0_1>`;
+</visual_architect_eval_v0_2>`;
 
 function argument(name: string): string | null {
   const index = process.argv.indexOf(name);
@@ -73,7 +92,11 @@ async function execute(run: EvalRun) {
     latencyMs: Date.now() - startedAt,
     finishReason: result.finishReason,
     usage: result.usage,
-    truthSheet: { expected: run.fixture.truth, forbidden: run.fixture.forbidden },
+    truthSheet: {
+      expected: run.fixture.truth,
+      forbidden: run.fixture.forbidden,
+      audit: run.fixture.audit ?? null,
+    },
     canvas: validateStudioCanvasGeneration(result.output, { sourceFingerprint: state.fingerprint, sources }),
   };
 }
@@ -82,18 +105,33 @@ async function main() {
   const round = argument("--round");
   const paid = process.argv.includes("--execute");
   const winner = argument("--winner") as ModelId | null;
-  const [causality, relationships, mixed] = await Promise.all([fixture("episode-causality"), fixture("character-relationships"), fixture("mixed-global-context")]);
+  const [causality, relationships, threadMovement, setupPayoff, mixed] =
+    await Promise.all([
+      fixture("episode-causality"),
+      fixture("character-relationships"),
+      fixture("thread-movement"),
+      fixture("setup-payoff"),
+      fixture("mixed-global-context"),
+    ]);
   const runs: EvalRun[] = round === "1"
-    ? MODELS.flatMap((modelId) => [causality, relationships].map((item) => ({ id: `r1-${modelId}-${item.id}`, modelId, fixture: item, prompt: AI_STUDIO_CANVAS_SYSTEM_PROMPT, promptName: "source-locked-baseline-v1.0" })))
+    ? MODELS.flatMap((modelId) =>
+        [causality, relationships, threadMovement, setupPayoff].map((item) => ({
+          id: `r1-${modelId}-${item.id}`,
+          modelId,
+          fixture: item,
+          prompt: AI_STUDIO_CANVAS_SYSTEM_PROMPT,
+          promptName: "scriptwriter-analysis-v2.0",
+        })),
+      )
     : round === "2" && winner && MODELS.includes(winner)
       ? [
-          { id: `r2-${winner}-source-locked`, modelId: winner, fixture: mixed, prompt: AI_STUDIO_CANVAS_SYSTEM_PROMPT, promptName: "source-locked-mapper-v1.0" },
-          { id: `r2-${winner}-visual-architect`, modelId: winner, fixture: mixed, prompt: VISUAL_ARCHITECT_PROMPT, promptName: "visual-architect-v0.1" },
+          { id: `r2-${winner}-source-locked`, modelId: winner, fixture: mixed, prompt: AI_STUDIO_CANVAS_SYSTEM_PROMPT, promptName: "scriptwriter-analysis-v2.0" },
+          { id: `r2-${winner}-visual-architect`, modelId: winner, fixture: mixed, prompt: VISUAL_ARCHITECT_PROMPT, promptName: "visual-architect-v0.2" },
         ]
       : [];
 
   if (!paid) {
-    console.log(JSON.stringify({ mode: "dry-run", round1Generations: 4, round2Generations: 2, totalApprovedGenerations: 6, models: MODELS, commands: ["npm run eval:studio-canvas -- --round 1 --execute", "npm run eval:studio-canvas -- --round 2 --winner <winner> --execute"] }, null, 2));
+    console.log(JSON.stringify({ mode: "dry-run", round1Generations: 8, round2Generations: 2, totalApprovedGenerations: 10, models: MODELS, commands: ["npm run eval:studio-canvas -- --round 1 --execute", "npm run eval:studio-canvas -- --round 2 --winner <winner> --execute"] }, null, 2));
     return;
   }
   if (process.env.CONFIRM_PAID_AI_STUDIO_CANVAS_EVAL !== "YES") throw new Error("Set CONFIRM_PAID_AI_STUDIO_CANVAS_EVAL=YES only after current-message paid-evaluation approval.");
