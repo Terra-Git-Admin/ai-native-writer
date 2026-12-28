@@ -100,7 +100,7 @@ const mixedEpisodeFormatting = JSON.stringify({
 assert.deepEqual(extractEpisodeSections(mixedEpisodeFormatting).map((section) => section.number), [1, 10]);
 assert.equal(draft.mode, "guided");
 assert.equal(draft.status, "idle");
-assert.equal(draft.schemaVersion, 10);
+assert.equal(draft.schemaVersion, 11);
 assert.equal(draft.activePhase, "story_spine");
 assert.deepEqual(draft.phaseVersions, []);
 assert.deepEqual(draft.checkpoints, []);
@@ -125,7 +125,7 @@ const hydratedV3 = hydrateSeasonPlanDraft({
   ideas: [v3Idea],
   ideaPages: [{ id: "v3-page", title: "Saved beats", lens: "roles", ideas: [v3Idea], generatedAt: draft.updatedAt }],
 });
-assert.equal(hydratedV3.schemaVersion, 10);
+assert.equal(hydratedV3.schemaVersion, 11);
 assert.equal(hydratedV3.migratedFromSchemaVersion, 3);
 assert.deepEqual(hydratedV3.characterThreads, []);
 assert.deepEqual(hydratedV3.writerDirectives, []);
@@ -186,7 +186,7 @@ assert.match(storyBeatSelectionMessage(4), /Maximum/);
 assert.match(formatWriterDirectives([{ id: "one", instruction: "Make Episode 8 expose the betrayal.", sourcePhase: "story_beats", targetEpisode: 8, scope: "target", persistsDownstream: true, createdAt: draft.updatedAt }]), /story_beats -> Episode 8, carry downstream/);
 assert.match(formatWriterDirectives([{ id: "many", instruction: "Change Episodes 4 and 5.", sourcePhase: "episode_plan", targetEpisodes: [4, 5], targetTransitions: [{ fromEpisode: 4, toEpisode: 5 }], directiveKind: "transition", scope: "target", persistsDownstream: false, createdAt: draft.updatedAt }]), /Episodes 4, 5; transitions 4->5; transition/);
 const hydratedV4 = hydrateSeasonPlanDraft({ ...draft, schemaVersion: 4, episodes: [{ number: 5, arcId: "arc", plot: "Plot", ideaIds: [], incomingCause: "Cause", characterChoice: "Choice", changedState: "State", outgoingPressure: "Pressure", artifactVersion: 1 }] });
-assert.equal(hydratedV4.schemaVersion, 10);
+assert.equal(hydratedV4.schemaVersion, 11);
 assert.equal(hydratedV4.episodes[0].openingResponse, "Cause");
 assert.equal(hydratedV4.episodes[0].outgoingHandoffType, "consequence");
 assert.equal(hydratedV4.episodes[0].episodeFunction, "State");

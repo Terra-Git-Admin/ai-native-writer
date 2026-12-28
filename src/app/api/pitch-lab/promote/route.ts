@@ -11,6 +11,7 @@ import { requirePitchLabAccess } from "@/lib/pitch-lab-access";
 import { ensurePitchLabOwner } from "@/lib/pitch-lab-owner";
 import { cleanPitchLabTitle, isValidPitchLabTitle } from "@/lib/ai/pitch-lab-prompts";
 import { isDocumentOrientation } from "@/lib/document-orientation";
+import { normalizePlotTimelineContentJson } from "@/lib/plot-timeline";
 
 function paragraphDoc(title: string, ideaText: string) {
   return JSON.stringify({
@@ -89,7 +90,7 @@ export async function POST(req: Request) {
       const { rows, firstTabId } = buildCanonicalTabRows(id, now);
       const plotTab = rows.find((row) => row.type === "microdrama_plots");
       if (!plotTab) throw new Error("The canonical Microdrama Plots tab was not created.");
-      plotTab.content = paragraphDoc(title, currentText);
+      plotTab.content = normalizePlotTimelineContentJson(paragraphDoc(title, currentText)).contentJson;
       tx.insert(documents).values({
         id, title, orientation, content: null, ownerId: session.user.id, activeTabId: firstTabId,
         createdAt: now, updatedAt: now, canonicalTabsVersion: CURRENT_CANONICAL_TABS_VERSION,

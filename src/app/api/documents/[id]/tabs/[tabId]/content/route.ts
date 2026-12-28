@@ -20,6 +20,7 @@ import {
   contentHash,
 } from "@/lib/saveTrace";
 import { isRecoveryOnlyTabType } from "@/lib/feature-lifecycle";
+import { normalizePlotTimelineContentJson } from "@/lib/plot-timeline";
 
 // Per-tab version snapshot.
 //
@@ -460,6 +461,15 @@ export async function PUT(
   let lineagePreparedMicrodrama = 0;
   if (isOwner && !commentMarkOnly && body.content && tab.type === "microdrama_plots") {
     try {
+      const timelinePrepared = normalizePlotTimelineContentJson(body.content, tab.content);
+      contentToSave = timelinePrepared.contentJson;
+      if (timelinePrepared.diagnostics.length) {
+        logEvent("plot.timeline.normalized", {
+          docId: id,
+          tabId,
+          diagnostics: timelinePrepared.diagnostics,
+        });
+      }
       const rawLineageMetadata = body.lineageMetadata;
       const requestedMetadata = rawLineageMetadata && typeof rawLineageMetadata === "object" && !Array.isArray(rawLineageMetadata)
         ? rawLineageMetadata as Record<string, unknown>
@@ -484,13 +494,13 @@ export async function PUT(
       const prepared = await captureMicrodramaPlotSpines({
         documentId: id,
         tabId,
-        contentJson: body.content,
+        contentJson: contentToSave,
         createdBy: session.user.id,
         revisionMetadata: lineageMetadata,
         captureFinalSnapshots: true,
         sourceId: versionReason ?? "manual_save",
       });
-      contentToSave = prepared.contentJson ?? body.content;
+      contentToSave = prepared.contentJson ?? contentToSave;
       lineagePreparedMicrodrama = prepared.sectionsSeen;
     } catch (err) {
       warnTrace("content.lineage.microdrama_plot_capture.failed", {

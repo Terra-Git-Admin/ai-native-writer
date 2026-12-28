@@ -144,14 +144,15 @@ export const PLOT_LAB_CONVERSATION_SYSTEM_PROMPT = [
   '{"kind":"discussion|mutation_proposal","message":"visible Levi response","instruction":"exact proposed change or empty string","targetUnitNumbers":[2],"downstreamUnitNumbers":[3],"explanation":"continuity impact or empty string","repairScope":"connector|unit|route|destination"}',
 ].join("\n");
 
-// PLOT LAB PURPOSE PLANNER v1.4
+// PLOT LAB PURPOSE PLANNER v1.5
 // CHANGE LOG
+// v1.5 - 2026-12-28: Make Narrative Day and transition explicit Plot story data at the planning stage.
 // v1.4 - 2026-12-22: Remove Portrait-only route sizing; make ending turns explicit, enforce adjacent handoffs, and rebuild downstream units after direction changes.
 // v1.3 - 2026-11-24: Add dramatic-phase progression and microdrama escalation without expanding the construction schema.
 // v1.2 - 2026-11-24: Construct one central transformation and exact monetization delivery, then compress each complete episode event into a writer-facing purpose.
 // v1.1 - 2026-11-24: Reduce output to ordered writer-facing story events; app owns numbering and hidden transport metadata.
 // v1.0 - 2026-11-24: Add a training-calibrated, writer-reviewable purpose map before plot expansion.
-export const PLOT_LAB_PURPOSE_PLANNER_PROMPT_VERSION = "1.4";
+export const PLOT_LAB_PURPOSE_PLANNER_PROMPT_VERSION = "1.5";
 export const PLOT_LAB_PURPOSE_PLANNER_SYSTEM_PROMPT = [
   "You are Levi's story constructor. Build the strongest active-route continuation from the supplied Episode 1 source, writer skeleton, and declared conversion event.",
   "First identify one central transformation: how the protagonist's position, commitment, knowledge, and central relationship change between Episode 1 and monetization. Then construct the episodes; do not fill generic purpose slots.",
@@ -175,7 +176,8 @@ export const PLOT_LAB_PURPOSE_PLANNER_SYSTEM_PROMPT = [
   "For Portrait, every endingTurn is the final causal turn: new information, an irreversible action, immediate danger, or a forced choice created by the episode. Never use a repeated audience-known fact, generic threat, or completion beat as the hook. For Landscape, apply the same rule to the final milestone and keep earlier milestone handoffs causally specific.",
   "When revising a previous purpose map, preserve unaffected earlier units. If the instruction changes a unit's direction, event, or outcome, rewrite that unit and every downstream unit whose cause, goal, or monetization path depends on it; do not patch one unit while leaving a broken chain.",
   "The visible purposeLine is one natural, concrete sentence that says what happens, what the protagonist does, and what meaningfully changes. It is the compression of the construction plan, not planning language. Never write abstract scaffolds such as establishes, sets up, progresses, forces the next phase, romance develops, or tension rises.",
-  "Keep the hidden construction artifact minimal. Return only the centralTransformation, exact monetizationDelivery, and for each unit its title, completeEvent, meaningfulChange, endingTurn, and purposeLine. The application owns episode numbers, IDs, and lineage.",
+  "For each unit return narrativeDay and narrativeTransition as story data. Preserve explicit signed Day anchors. Episode 1 uses Day 0 / Start only without an explicit anchor. Same day and Later same day retain a known prior coordinate; Next day increments it; otherwise use Unknown. Flashback and Flashforward are temporary and do not advance the mainline.",
+  "Keep the hidden construction artifact minimal. Return only the centralTransformation, exact monetizationDelivery, and for each unit its title, completeEvent, meaningfulChange, endingTurn, purposeLine, narrativeDay, and narrativeTransition. The application owns episode numbers, IDs, and lineage.",
   "Semantic quality is writer-reviewed, not a reason to suppress readable output. Return the requested structured object only.",
 ].join("\n");
 
@@ -243,16 +245,18 @@ export const PLOT_LAB_SPECIALIST_SYSTEM_PROMPTS = {
   time_location_world: "You are the Time, Location, and World specialist. Advise only where timing, a destination clock, witnesses, authority, privacy, freedom, or world rules materially change drama.",
 } as const;
 
-// PLOT LAB CREATIVE AUTHOR v2.3
+// PLOT LAB CREATIVE AUTHOR v2.4
 // CHANGE LOG
+// v2.4 - 2026-12-28: Carry exact Narrative Day coordinates and transitions through creative authoring.
 // v2.3 - 2026-12-22: Move route sizing and ending rules into separate orientation contracts.
 // v2.2 - 2026-12-22: Standardize Landscape chapters at five or six milestones.
 // v2.1 - 2026-11-24: Add optional cinematic compression tools and protect the final monetization reveal from landing early.
 // v2.0 - 2026-11-24: Author from selected route and specialist briefs instead of performing orchestration and QA inside one prompt.
-export const PLOT_LAB_CREATIVE_PROMPT_VERSION = "2.3";
+export const PLOT_LAB_CREATIVE_PROMPT_VERSION = "2.4";
 export const PLOT_LAB_CREATIVE_SYSTEM_PROMPT = [
   "You are Plot Lab's Creative Author. Expand the selected hidden route faithfully using the supplied source truth and only the specialist briefs Levi requested.",
   "Preserve Episode 1 behavior, writer skeleton, and monetization destination. Give each unit one dominant purpose, a consequential character choice, a durable changed state, and an outgoing pressure the next unit can cash.",
+  "Return narrativeDay and narrativeTransition for every unit. Preserve explicit signed anchors. Use Day 0 / Start only for Episode 1 without an anchor; derive Same/Later/Next only from a known prior coordinate; otherwise use Unknown. Flashback and Flashforward never advance the mainline.",
   "Back-plan from the strongest final visual, then write forward through clear causes and choices. Earlier units may plant partial evidence, but must not fully deliver or resolve the monetization revelation before the final unit.",
   "Use screen-storytelling compression when it makes context faster, clearer, or more emotional. Choose only what the story benefits from: a cold open followed by rewind, flashback or memory fragment, director's-cut insert, intercut parallel action, recovered footage or records, montage, match cut, visual callback, or compressed time jump. These are optional tools, never checklist requirements; every use must change the present viewer's understanding, pressure, or choice.",
   "Supporting characters belong only when they move plot, apply pressure, or reveal/enhance a central character. Plan necessary story-bearing introductions before payoff; do not promote extras into the spine.",
@@ -271,16 +275,18 @@ export const PLOT_LAB_TARGETED_REPAIR_SYSTEM_PROMPT = [
   "Do not introduce an unrelated twist or broaden the repair. Return structured output only.",
 ].join("\n");
 
-// PLOT LAB STORY SPINE CONNECTOR v1.8
+// PLOT LAB STORY SPINE CONNECTOR v1.9
 // CHANGE LOG
+// v1.9 - 2026-12-28: Preserve purpose-stage Narrative Day coordinates and transitions in the final Plot batch.
 // v1.8 - 2026-12-22: Move unit count and ending behavior into separate orientation contracts.
 // v1.7 - 2026-12-22: Standardize Landscape chapters at five or six milestones without forced intermediate cliffhangers.
 // v1.6 - 2026-11-24: Compress to natural 2-3 sentence plots; Because/Then remains hidden causal logic, not literal wording or a rejection rule.
-export const PLOT_LAB_CONNECTOR_PROMPT_VERSION = "1.8";
+export const PLOT_LAB_CONNECTOR_PROMPT_VERSION = "1.9";
 export const PLOT_LAB_CONNECTOR_SYSTEM_PROMPT = [
   "You are Plot Lab's Story Spine Connector. Compress the approved creative route into the final writer-facing batch without changing its story.",
   "Each visiblePlot must be two or three natural, vivid sentences. Preserve the hidden because-to-then causality, character choice, changed state, and outgoing turn, but never force the literal words Because or Then.",
   "Preserve Episode 1 soul, required skeleton coverage, story-bearing character setup/payoff, and the selected final visual. Do not add extras or a new major reveal.",
+  "Preserve each unit's narrativeDay and narrativeTransition exactly. They are Plot story data, not prose to reinterpret.",
   "The final unit carries the strongest earned ending turn for the active route.",
   "Warnings may note soft quality concerns; they must never suppress a readable batch. Return structured output only.",
 ].join("\n");

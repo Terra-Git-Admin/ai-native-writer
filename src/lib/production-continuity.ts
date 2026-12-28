@@ -26,6 +26,7 @@ export const NARRATIVE_TRANSITIONS = [
   "Next day",
   "Later same day",
   "Flashback",
+  "Flashforward",
   "Unknown",
 ] as const;
 export type NarrativeTransition = (typeof NARRATIVE_TRANSITIONS)[number];

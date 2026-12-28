@@ -18,8 +18,18 @@ const INTENTION_LINE_RE = /^\s*\(Intention:\s*\S.*\)\s*$/;
 const PRODUCTION_FACT_LINE_RE = /^\s*\((?:Narrative Day|Appearance Requirement|Continuity Fact|Appearance Effect|Group Requirement):\s*\S.*\)\s*$/;
 const CONCRETE_TOKEN_RE = /(?:[$€£¥₹]\s*\d[\d.,]*|\b\d[\d.,]*(?:%|:\d\d|\/[\d/]+|-\d+)?\b)/g;
 
-const NARRATIVE_DAY_RE = /^\s*\(Narrative Day:\s*(?:Day\s+[+-]?\d+|Unknown)\s*\|\s*Transition:\s*(?:Start|Same\s+day|Next\s+day|Later\s+same\s+day|Flashback|Unknown)\s*\)\s*$/i;
-const NARRATIVE_DAY_CAPTURE_RE = /^(\s*)\(Narrative Day:\s*(Day\s+[+-]?\d+|Unknown)\s*\|\s*Transition:\s*(Start|Same\s+day|Next\s+day|Later\s+same\s+day|Flashback|Unknown)\s*\)(\s*)$/i;
+const NARRATIVE_DAY_RE = /^\s*\(Narrative Day:\s*(?:Day\s+[+-]?\d+|Unknown)\s*\|\s*Transition:\s*(?:Start|Same\s+day|Next\s+day|Later\s+same\s+day|Flashback|Flashforward|Unknown)\s*\)\s*$/i;
+const NARRATIVE_DAY_CAPTURE_RE = /^(\s*)\(Narrative Day:\s*(Day\s+[+-]?\d+|[+-]?\d+|Unknown)\s*\|\s*Transition:\s*(Start|Same\s+day|Next\s+day|Later\s+same\s+day|Flashback|Flashforward|Unknown)\s*\)(\s*)$/i;
+
+function authoritativePlotTimelineMarker(line: string): { day: string; transition: string } | null {
+  const match = line.match(/^\s*(?:\[P\]\s*)?\(Narrative Day:\s*(Day\s+[+-]?\d+|[+-]?\d+|Unknown)\s*\|\s*Transition:\s*(Start|Same\s+day|Next\s+day|Later\s+same\s+day|Flashback|Flashforward|Unknown)\s*\)\s*$/i);
+  if (!match) return null;
+  const rawDay = match[1].trim();
+  const day = /^Unknown$/i.test(rawDay) ? "Unknown" : `Day ${Number(rawDay.replace(/^Day\s+/i, ""))}`;
+  const transition = ["Start", "Same day", "Next day", "Later same day", "Flashback", "Flashforward", "Unknown"]
+    .find((value) => value.toLowerCase() === match[2].trim().toLowerCase()) ?? "Unknown";
+  return { day, transition };
+}
 
 function narrativeTransitionSupported(transition: string, evidence: string, episodeNumber: number | null): boolean {
   if (/^Unknown$/i.test(transition)) return true;
@@ -32,6 +42,7 @@ function narrativeTransitionSupported(transition: string, evidence: string, epis
     return /\b(?:same day|continuous|continuation|picking\s+up\s+right|immediately\s+(?:after|following)|right\s+where\s+.+\s+left\s+off|still\s+(?:that|the|same)?\s*(?:morning|afternoon|evening|night))\b/i.test(evidence);
   }
   if (/^Flashback$/i.test(transition)) return /\b(?:flashback|years? earlier|months? earlier|days? earlier)\b/i.test(evidence);
+  if (/^Flashforward$/i.test(transition)) return /\b(?:flashforward|flash-forward|years? later|months? later|days? later)\b/i.test(evidence);
   return false;
 }
 
@@ -62,7 +73,7 @@ function lastMainlineDay(context: string): number | null {
   let result: number | null = null;
   for (const match of context.matchAll(/\(Narrative Day:\s*(Day\s+[+-]?\d+|Unknown)\s*\|\s*Transition:\s*([^)|]+)\)/gi)) {
     const transition = match[2].trim();
-    if (/^Flashback$/i.test(transition)) continue;
+    if (/^(?:Flashback|Flashforward)$/i.test(transition)) continue;
     const day = match[1].match(/^Day\s+([+-]?\d+)$/i);
     result = day ? Number(day[1]) : null;
   }
@@ -89,6 +100,10 @@ export function normalizeNarrativeDayAgainstEvidence(
   priorEpisodeContext = ""
 ): string {
   const episodeNumber = Number(script.match(/^\s*Episode\s+(\d+)\b/im)?.[1] ?? NaN);
+  const authoritativePlotMarker = targetEpisodeEvidence
+    .split(/\r?\n/)
+    .map(authoritativePlotTimelineMarker)
+    .find((value) => value !== null) ?? null;
   const openingTransitionEvidence = targetEpisodeEvidence.match(/^[\s\S]*?[.!?](?:\s|$)/)?.[0]
     ?? targetEpisodeEvidence.slice(0, 500);
   let mainlineDay = lastMainlineDay(priorEpisodeContext);
@@ -103,10 +118,10 @@ export function normalizeNarrativeDayAgainstEvidence(
     const match = line.match(NARRATIVE_DAY_CAPTURE_RE);
     if (!match) return [line];
     const evidence = markerIndex === 0 ? openingTransitionEvidence : targetEpisodeEvidence;
-    const requestedDay = match[2];
-    const requestedTransition = match[3];
+    const requestedDay = markerIndex === 0 && authoritativePlotMarker ? authoritativePlotMarker.day : match[2];
+    const requestedTransition = markerIndex === 0 && authoritativePlotMarker ? authoritativePlotMarker.transition : match[3];
     const explicitTransition = explicitTransitionFromEvidence(evidence);
-    let transition = narrativeTransitionSupported(
+    let transition = markerIndex === 0 && authoritativePlotMarker ? authoritativePlotMarker.transition : narrativeTransitionSupported(
       requestedTransition,
       evidence,
       Number.isInteger(episodeNumber) ? episodeNumber : null
@@ -116,13 +131,13 @@ export function normalizeNarrativeDayAgainstEvidence(
         ? requestedTransition
         : "Unknown"
     );
-    const explicitMatch = requestedDay.match(/^Day\s+([+-]?\d+)$/i);
+    const explicitMatch = requestedDay.match(/^(?:Day\s+)?([+-]?\d+)$/i);
     const explicitIndex = explicitMatch ? Number(explicitMatch[1]) : null;
-    const explicitInSource = explicitIndex !== null
+    const explicitInSource = Boolean(markerIndex === 0 && authoritativePlotMarker && explicitIndex !== null) || explicitIndex !== null
       && new RegExp(`\\bDay\\s+${explicitIndex < 0 ? "-" : "\\+?"}${Math.abs(explicitIndex)}\\b`, "i").test(targetEpisodeEvidence);
     let dayIndex: number | null = explicitInSource ? explicitIndex : null;
 
-    if (dayIndex === null && transition !== "Flashback") {
+    if (dayIndex === null && transition !== "Flashback" && transition !== "Flashforward") {
       if (transition === "Same day" || transition === "Later same day") dayIndex = mainlineDay;
       else if (transition === "Next day" && mainlineDay !== null) dayIndex = mainlineDay + 1;
       else if (transition === "Start" && mainlineDay === null) dayIndex = 0;
@@ -132,7 +147,7 @@ export function normalizeNarrativeDayAgainstEvidence(
       }
     }
 
-    if (dayIndex !== null && transition !== "Flashback") mainlineDay = dayIndex;
+    if (dayIndex !== null && transition !== "Flashback" && transition !== "Flashforward") mainlineDay = dayIndex;
     markerIndex += 1;
     const day = dayIndex === null ? "Unknown" : `Day ${dayIndex}`;
     return [`${match[1]}(Narrative Day: ${day} | Transition: ${transition})${match[4]}`];

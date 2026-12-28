@@ -9,6 +9,7 @@ import {
   type ProductionFactEvent,
   type SequenceProductionFacts,
 } from "@/lib/production-continuity";
+import { parsePlotTimelineMarker } from "@/lib/plot-timeline";
 import { contentHash, logEvent } from "@/lib/saveTrace";
 import { deriveProductionTimeline } from "@/lib/production-timeline";
 import { parsePredefinedEpisodes, parsePredefinedProductionFacts } from "./tiptap-parser";
@@ -196,6 +197,7 @@ function narrativeCandidateAllowed(
   if (candidate.transition === "Later same day" && !/\b(?:hours? later|a few hours later|later\s+(?:that|the|same)?\s*(?:day|morning|afternoon|evening|night)|jumping\s+ahead\s+(?:a\s+)?few\s+hours)\b/i.test(evidence) && !adjacentSourceSupportsDayCarry(candidate, source, sources)) return false;
   if (candidate.transition === "Same day" && !/\b(?:same day|continuous|continuation|picking\s+up\s+(?:right|the exact second)|immediately\s+(?:after|following)|right\s+where\s+.+\s+left\s+off|still\s+(?:that|the|same)?\s*(?:morning|afternoon|evening|night))\b/i.test(evidence) && !adjacentSourceSupportsDayCarry(candidate, source, sources)) return false;
   if (candidate.transition === "Flashback" && !/\b(?:flashback|years? earlier|months? earlier|days? earlier)\b/i.test(evidence)) return false;
+  if (candidate.transition === "Flashforward" && !/\b(?:flashforward|flash-forward|years? later|months? later|days? later)\b/i.test(evidence)) return false;
   return true;
 }
 
@@ -304,6 +306,7 @@ function explicitNarrativeDay(text: string): SequenceProductionFacts["narrativeD
   const dayMatch = text.match(/\bDay\s+([+-]?\d+)\b/i);
   const day = dayMatch ? `Day ${Number(dayMatch[1])}` : "Unknown";
   if (/\b(?:flashback|years? earlier|months? earlier|days? earlier)\b/i.test(text)) return { day, transition: "Flashback" };
+  if (/\b(?:flashforward|flash-forward|years? later|months? later|days? later)\b/i.test(text)) return { day, transition: "Flashforward" };
   if (/\b(?:next|following)\s+(?:day|morning|afternoon|evening|night)\b/i.test(text)) return { day, transition: "Next day" };
   if (/\b(?:hours? later|later\s+(?:that|the|same)?\s*(?:day|morning|afternoon|evening|night))\b/i.test(text)) return { day, transition: "Later same day" };
   if (/\b(?:same day|continuous|continuation|picking\s+up\s+(?:right|the exact second)|immediately\s+(?:after|following)|right\s+where\s+.+\s+left\s+off|still\s+(?:that|the|same)?\s*(?:morning|afternoon|evening|night))\b/i.test(text)) return { day, transition: "Same day" };
@@ -318,11 +321,23 @@ function applyExplicitNarrativeDays(
     const episode = repaired.find((value) => value.episodeNumber === source.episodeNumber);
     if (!episode) continue;
     const sections = sequenceSections(source.predefined);
+    const firstSequenceNumber = [...sections.keys()][0] ?? episode.sequences[0]?.sequenceNumber ?? 1;
+    const plotMarker = source.plot
+      .split(/\r?\n/)
+      .map(parsePlotTimelineMarker)
+      .find((value) => value !== null) ?? null;
     for (const [sequenceNumber, text] of sections) {
       const narrativeDay = explicitNarrativeDay(text);
       if (narrativeDay) sequenceFor(episode, sequenceNumber).narrativeDay = narrativeDay;
     }
-    const firstSequenceNumber = [...sections.keys()][0];
+    if (plotMarker) {
+      sequenceFor(episode, firstSequenceNumber).narrativeDay = {
+        day: plotMarker.day,
+        transition: plotMarker.transition,
+        evidence: "formal Microdrama Plot marker",
+      };
+      continue;
+    }
     const plotOpening = source.plot.match(/^[\s\S]*?[.!?](?:\s|$)/)?.[0] ?? source.plot.slice(0, 500);
     const plotNarrativeDay = explicitNarrativeDay(plotOpening);
     if (firstSequenceNumber && plotNarrativeDay?.transition === "Same day") {

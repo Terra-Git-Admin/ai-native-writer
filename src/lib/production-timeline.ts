@@ -56,7 +56,7 @@ export function deriveProductionTimeline(
       const evidence = marker?.evidence ?? null;
       let derived: NarrativeDayCoordinate;
 
-      if (!hasSeenMainline && transition !== "Flashback") {
+      if (!hasSeenMainline && transition !== "Flashback" && transition !== "Flashforward") {
         if (explicitIndex !== null) {
           derived = coordinate({
             index: explicitIndex,
@@ -81,11 +81,15 @@ export function deriveProductionTimeline(
       }
 
       if (explicitIndex !== null) {
-        const temporary = transition === "Flashback";
+        const temporary = transition === "Flashback" || transition === "Flashforward";
         derived = coordinate({
           index: explicitIndex,
           transition,
-          basis: temporary ? "temporary_flashback" : "explicit_marker",
+          basis: transition === "Flashback"
+            ? "temporary_flashback"
+            : transition === "Flashforward"
+              ? "temporary_flashforward"
+              : "explicit_marker",
           evidence: evidence ?? marker?.day ?? null,
           advancesMainline: !temporary,
         });
@@ -120,6 +124,14 @@ export function deriveProductionTimeline(
           index: null,
           transition,
           basis: "temporary_flashback",
+          evidence,
+          advancesMainline: false,
+        });
+      } else if (transition === "Flashforward") {
+        derived = coordinate({
+          index: null,
+          transition,
+          basis: "temporary_flashforward",
           evidence,
           advancesMainline: false,
         });

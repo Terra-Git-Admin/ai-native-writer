@@ -182,6 +182,34 @@ const explicitPlotContinuation = await resolveProductionFactsForExport({
 });
 assert.deepEqual(dayView(explicitPlotContinuation[1].sequences[0].narrativeDay), { day: "Day 0", transition: "Same day", basis: "same_day_carry" }, "explicit Plot-opening continuation evidence must repair a missing saved marker without an analyzer");
 
+const formalPlotAuthority = await resolveProductionFactsForExport({
+  predefinedContentJson: JSON.stringify({ type: "doc", content: [
+    episodeHeading("Episode 1: Anchor"),
+    textNode("(Narrative Day: Day 2 | Transition: Start)"),
+    textNode("Seq 1 - Room | afternoon | Mia"),
+    episodeHeading("Episode 2: Future"),
+    textNode("Seq 1 - Tower | night | Mia"),
+    episodeHeading("Episode 3: Mainline"),
+    textNode("Seq 1 - Room | afternoon | Mia"),
+  ] }),
+  plotContentJson: JSON.stringify({ type: "doc", content: [
+    episodeHeading("Episode 1: Anchor"),
+    textNode("(Narrative Day: Day 8 | Transition: Start)"),
+    textNode("Mia begins the mainline."),
+    episodeHeading("Episode 2: Future"),
+    textNode("(Narrative Day: Day 100 | Transition: Flashforward)"),
+    textNode("Mia sees a possible future."),
+    episodeHeading("Episode 3: Mainline"),
+    textNode("(Narrative Day: Unknown | Transition: Same day)"),
+    textNode("Mia returns to the mainline room."),
+  ] }),
+  enabled: true,
+  analyzer: async () => { throw new Error("provider unavailable"); },
+});
+assert.deepEqual(dayView(formalPlotAuthority[0].sequences[0].narrativeDay), { day: "Day 8", transition: "Start", basis: "explicit_marker" }, "formal Plot markers must override conflicting saved Predefined markers");
+assert.deepEqual(dayView(formalPlotAuthority[1].sequences[0].narrativeDay), { day: "Day 100", transition: "Flashforward", basis: "temporary_flashforward" });
+assert.deepEqual(dayView(formalPlotAuthority[2].sequences[0].narrativeDay), { day: "Day 8", transition: "Same day", basis: "same_day_carry" }, "temporary flashforwards must not move the mainline cursor");
+
 console.log("Predefined production-fact export repair checks passed.");
 }
 

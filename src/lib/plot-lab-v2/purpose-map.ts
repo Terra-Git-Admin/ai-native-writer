@@ -39,6 +39,8 @@ export function normalizePurposeMap(
       completeEvent?: string;
       meaningfulChange?: string;
       endingTurn?: string;
+      narrativeDay?: string;
+      narrativeTransition?: PlotLabPurposeUnit["narrativeTransition"];
     }>;
   },
   orientation: PlotLabSessionState["orientation"],
@@ -86,6 +88,12 @@ export function normalizePurposeMap(
       dominantFunction: index === units.length - 1 ? "monetization_turn" : "story_progression",
       changedDimensions: [],
       scenePhase: "",
+      narrativeDay: /^(?:Day\s+)?[+-]?\d+$/i.test(unit.narrativeDay?.trim() ?? "")
+        ? `Day ${Number(unit.narrativeDay?.trim().replace(/^Day\s+/i, ""))}`
+        : expected[index] === 1 ? "Day 0" : "Unknown",
+      narrativeTransition: ["Start", "Same day", "Later same day", "Next day", "Flashback", "Flashforward", "Unknown"].includes(unit.narrativeTransition ?? "")
+        ? unit.narrativeTransition!
+        : expected[index] === 1 ? "Start" : "Unknown",
       characterFunctions: [],
       skeletonElementsUsed: index === units.length - 1 ? context?.requiredSkeletonElements ?? [] : [],
       completeEvent: unit.completeEvent?.trim() || lines[index],
@@ -111,6 +119,8 @@ export function fallbackBatchFromPurposeMap(
       soulConnection: unit.purposeLine,
       episodeFunction: unit.dominantFunction,
       timePhase: unit.scenePhase,
+      narrativeDay: unit.number === 1 ? "Day 0" : "Unknown",
+      narrativeTransition: unit.number === 1 ? "Start" : "Unknown",
       locationFunction: unit.scenePhase,
       characterChoice: unit.decisiveMove,
       consequence: unit.stateDelta,
