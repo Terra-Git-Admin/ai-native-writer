@@ -7,7 +7,6 @@ import {
   filterTiptapEpisodesByRange,
   parseCharacterEntities,
   parseH2Entities,
-  parsePredefinedProductionFacts,
   parseSeriesOverview,
   parsePredefinedEpisodes,
   ensureEntitySectionUids,
@@ -19,6 +18,7 @@ import type { EpisodeProductionFacts, ProductionClassification } from "@/lib/pro
 import { capturePredefinedTiptapSnapshots, captureTextSnapshot, ensureEpisodeSectionUids } from "@/lib/lineage/content-lineage";
 import { contentHash, logEvent } from "@/lib/saveTrace";
 import { parseWriterDocument } from "@/lib/comic-dash-sync/sections";
+import { resolveProductionFactsForExport } from "./production-facts-repair";
 
 export interface WriterExportBaseSnapshot {
   contentJson: string | null;
@@ -195,10 +195,15 @@ export async function buildExport(
   if (existingBindings.length) {
     throw new EpisodeAlreadyHandedOffError(existingBindings.map((binding) => binding.episodeNumber).sort((a, b) => a - b));
   }
+  const productionFacts = await resolveProductionFactsForExport({
+    predefinedContentJson: episodesTab?.content ?? null,
+    plotContentJson: plotsTab?.content ?? null,
+    episodeNumbers: selectedEpisodes.map((episode) => episode.episodeNumber),
+  });
   const predefinedEpisodes: WriterExportPredefinedSnapshot = {
     contentJson: selectedEpisodesContent,
     contentTagged: tiptapJsonToTagged(selectedEpisodesContent ?? null),
-    productionFacts: parsePredefinedProductionFacts(selectedEpisodesContent),
+    productionFacts,
     updatedAt: episodesTab?.updatedAt.toISOString() ?? null,
     items: predefinedItems,
   };

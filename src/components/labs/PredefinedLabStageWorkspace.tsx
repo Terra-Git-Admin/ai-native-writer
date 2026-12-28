@@ -18,6 +18,7 @@ import {
 import PredefinedBulkWorkspace, { type PredefinedBulkRunSummary } from "@/components/labs/PredefinedBulkWorkspace";
 import {
   intentionCoverageWarnings,
+  normalizeNarrativeDayAgainstEvidence,
   normalizePredefinedLabReadableOutput,
   p1AnnotationCoverage,
   validateDialogueEnhancement,
@@ -949,7 +950,11 @@ export default function PredefinedLabStageWorkspace({
             if (done) break;
             repairedDraft += repairDecoder.decode(value, { stream: true });
           }
-          let normalizedRepairedDraft = normalizePredefinedLabReadableOutput(repairedDraft);
+          let normalizedRepairedDraft = normalizeNarrativeDayAgainstEvidence(
+            normalizePredefinedLabReadableOutput(repairedDraft),
+            runSource.effectiveTargetEpisode,
+            context
+          );
           let repairedValidation = validateNewPredefinedDraft(normalizedRepairedDraft);
           const firstCoverage = p1AnnotationCoverage(normalizedRepairedDraft);
           if (normalizedRepairedDraft && (!repairedValidation.ok || !firstCoverage.complete)) {
@@ -969,7 +974,7 @@ export default function PredefinedLabStageWorkspace({
                 thinking,
                 messages: [{
                   role: "user",
-                  content: `${context}\n\n## Newly Generated Draft To Audit And Repair\n${normalizedRepairedDraft}\n\n## Required Correction\nThe previous annotation pass covered ${firstCoverage.dramaCoveredSequenceCount}/${firstCoverage.sequenceCount} sequences with Drama and ${firstCoverage.intentionCoveredSequenceCount}/${firstCoverage.sequenceCount} with an adjacent key-Visual Intention. Regenerate the complete episode with exactly one Drama and one key-Visual Intention per sequence, no more than 3 of either per episode. Preserve all other useful Visual beats; Visual count is not capped.\n\n## Final Source Authority Recheck\n### Effective Target Episode\n${runSource.effectiveTargetEpisode}\n\n### Generation Instruction\n${runSource.writerGuidance || "(none)"}\n\n### Episode Source Contract\n${finalSourceContract}`,
+                  content: `${context}\n\n## Newly Generated Draft To Audit And Repair\n${normalizedRepairedDraft}\n\n## Required Correction\nThe previous pass failed these output-contract checks:\n- ${repairedValidation.errors.join("\n- ")}\n\nThe annotation pass covered ${firstCoverage.dramaCoveredSequenceCount}/${firstCoverage.sequenceCount} sequences with Drama and ${firstCoverage.intentionCoveredSequenceCount}/${firstCoverage.sequenceCount} with an adjacent key-Visual Intention. Regenerate the complete episode with exactly one Drama and one key-Visual Intention per sequence, no more than 3 of either per episode. Preserve all other useful Visual beats; Visual count is not capped.\n\n## Final Source Authority Recheck\n### Effective Target Episode\n${runSource.effectiveTargetEpisode}\n\n### Generation Instruction\n${runSource.writerGuidance || "(none)"}\n\n### Episode Source Contract\n${finalSourceContract}`,
                 }],
               }),
             });
@@ -982,7 +987,11 @@ export default function PredefinedLabStageWorkspace({
                 if (done) break;
                 retriedDraft += retryDecoder.decode(value, { stream: true });
               }
-              const normalizedRetriedDraft = normalizePredefinedLabReadableOutput(retriedDraft);
+              const normalizedRetriedDraft = normalizeNarrativeDayAgainstEvidence(
+                normalizePredefinedLabReadableOutput(retriedDraft),
+                runSource.effectiveTargetEpisode,
+                context
+              );
               const retriedValidation = validateNewPredefinedDraft(normalizedRetriedDraft);
               if (normalizedRetriedDraft && retriedValidation.ok) {
                 normalizedRepairedDraft = normalizedRetriedDraft;

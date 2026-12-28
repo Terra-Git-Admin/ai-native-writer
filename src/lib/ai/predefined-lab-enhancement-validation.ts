@@ -18,6 +18,161 @@ const INTENTION_LINE_RE = /^\s*\(Intention:\s*\S.*\)\s*$/;
 const PRODUCTION_FACT_LINE_RE = /^\s*\((?:Narrative Day|Appearance Requirement|Continuity Fact|Appearance Effect|Group Requirement):\s*\S.*\)\s*$/;
 const CONCRETE_TOKEN_RE = /(?:[$€£¥₹]\s*\d[\d.,]*|\b\d[\d.,]*(?:%|:\d\d|\/[\d/]+|-\d+)?\b)/g;
 
+const NARRATIVE_DAY_RE = /^\s*\(Narrative Day:\s*(?:Day\s+[+-]?\d+|Unknown)\s*\|\s*Transition:\s*(?:Start|Same\s+day|Next\s+day|Later\s+same\s+day|Flashback|Unknown)\s*\)\s*$/i;
+const NARRATIVE_DAY_CAPTURE_RE = /^(\s*)\(Narrative Day:\s*(Day\s+[+-]?\d+|Unknown)\s*\|\s*Transition:\s*(Start|Same\s+day|Next\s+day|Later\s+same\s+day|Flashback|Unknown)\s*\)(\s*)$/i;
+
+function narrativeTransitionSupported(transition: string, evidence: string, episodeNumber: number | null): boolean {
+  if (/^Unknown$/i.test(transition)) return true;
+  if (/^Start$/i.test(transition)) return episodeNumber === 1;
+  if (/^Next\s+day$/i.test(transition)) return /\b(?:next|following)\s+(?:day|morning|afternoon|evening|night)\b/i.test(evidence);
+  if (/^Later\s+same\s+day$/i.test(transition)) {
+    return /\b(?:hours? later|later\s+(?:that|the|same)?\s*(?:day|morning|afternoon|evening|night)|jumping\s+ahead\s+(?:a\s+)?few\s+hours|moments? later)\b/i.test(evidence);
+  }
+  if (/^Same\s+day$/i.test(transition)) {
+    return /\b(?:same day|continuous|continuation|picking\s+up\s+right|immediately\s+(?:after|following)|right\s+where\s+.+\s+left\s+off|still\s+(?:that|the|same)?\s*(?:morning|afternoon|evening|night))\b/i.test(evidence);
+  }
+  if (/^Flashback$/i.test(transition)) return /\b(?:flashback|years? earlier|months? earlier|days? earlier)\b/i.test(evidence);
+  return false;
+}
+
+function explicitTransitionFromEvidence(evidence: string): "Same day" | "Next day" | "Later same day" | "Flashback" | null {
+  if (/\b(?:next|following)\s+(?:day|morning|afternoon|evening|night)\b/i.test(evidence)) return "Next day";
+  if (/\b(?:hours? later|a few hours later|later\s+(?:that|the|same)?\s*(?:day|morning|afternoon|evening|night)|jumping\s+ahead\s+(?:a\s+)?few\s+hours)\b/i.test(evidence)) return "Later same day";
+  if (/\b(?:same day|continuous|continuation|picking\s+up\s+(?:right|the exact second)|immediately\s+(?:after|following)|right\s+where\s+.+\s+left\s+off|still\s+(?:that|the|same)?\s*(?:morning|afternoon|evening|night))\b/i.test(evidence)) return "Same day";
+  if (/\b(?:flashback|years? earlier|months? earlier|days? earlier)\b/i.test(evidence)) return "Flashback";
+  return null;
+}
+
+function adjacentContextSupportsDayCarry(context: string, script: string, episodeNumber: number): boolean {
+  if (!Number.isInteger(episodeNumber) || episodeNumber <= 1) return false;
+  const headings = [...context.matchAll(/^\s*Episode\s+(\d+)\b/gim)];
+  const prior = headings.filter((match) => Number(match[1]) === episodeNumber - 1).at(-1);
+  if (prior?.index === undefined) return false;
+  const nextHeading = headings.find((match) => (match.index ?? 0) > (prior.index ?? 0));
+  const priorSection = context.slice(prior.index, nextHeading?.index ?? context.length);
+  const priorTimes = [...priorSection.matchAll(/^\s*Seq\s+\d+\s*[-\u2013\u2014][^|]*\|\s*([^|\n]+)\|/gim)];
+  const currentTime = script.match(/^\s*Seq\s+\d+\s*[-\u2013\u2014][^|]*\|\s*([^|\n]+)\|/im)?.[1] ?? "";
+  const priorTime = priorTimes.at(-1)?.[1] ?? "";
+  const tokens = (value: string) => new Set(value.toLocaleLowerCase().match(/morning|afternoon|evening|night|dawn|dusk/g) ?? []);
+  const priorTokens = tokens(priorTime);
+  return priorTokens.size > 0 && [...tokens(currentTime)].some((token) => priorTokens.has(token));
+}
+
+function lastMainlineDay(context: string): number | null {
+  let result: number | null = null;
+  for (const match of context.matchAll(/\(Narrative Day:\s*(Day\s+[+-]?\d+|Unknown)\s*\|\s*Transition:\s*([^)|]+)\)/gi)) {
+    const transition = match[2].trim();
+    if (/^Flashback$/i.test(transition)) continue;
+    const day = match[1].match(/^Day\s+([+-]?\d+)$/i);
+    result = day ? Number(day[1]) : null;
+  }
+  return result;
+}
+
+function optionalProductionFactAllowed(line: string, sequenceSubjects: Set<string>): boolean {
+  const match = line.match(/^\s*\((Appearance Requirement|Continuity Fact|Appearance Effect|Group Requirement):\s*([^|)]+)\s*\|([\s\S]+)\)\s*$/i);
+  if (!match) return true;
+  const subjectParts = match[2].split(/\s+(?:and|&)\s+/i)
+    .map((value) => value.trim().toLocaleLowerCase())
+    .filter(Boolean);
+  if (!subjectParts.length || subjectParts.some((subject) => !sequenceSubjects.has(subject))) return false;
+  if (/^Continuity Fact$/i.test(match[1])) {
+    const fact = match[3].match(/(?:^|\|)\s*Fact:\s*([^|]+)/i)?.[1] ?? "";
+    return /\b(?:is|are|has|have|wears?|carries|holds|keeps|remains|continues|changed|missing|injured|knows|owns|possesses)\b/i.test(fact);
+  }
+  return true;
+}
+
+export function normalizeNarrativeDayAgainstEvidence(
+  script: string,
+  targetEpisodeEvidence: string,
+  priorEpisodeContext = ""
+): string {
+  const episodeNumber = Number(script.match(/^\s*Episode\s+(\d+)\b/im)?.[1] ?? NaN);
+  const openingTransitionEvidence = targetEpisodeEvidence.match(/^[\s\S]*?[.!?](?:\s|$)/)?.[0]
+    ?? targetEpisodeEvidence.slice(0, 500);
+  let mainlineDay = lastMainlineDay(priorEpisodeContext);
+  let markerIndex = 0;
+  let sequenceSubjects = new Set<string>();
+  return script.split(/\r?\n/).flatMap((line) => {
+    const sequence = line.match(/^\s*Seq\s+\d+\s*[-\u2013\u2014].*\|\s*([^|]+)\s*$/i);
+    if (sequence) {
+      sequenceSubjects = new Set(sequence[1].split(/,|\s+&\s+/).map((value) => value.replace(/\([^)]*\)/g, "").trim().toLocaleLowerCase()).filter(Boolean));
+    }
+    if (!optionalProductionFactAllowed(line, sequenceSubjects)) return [];
+    const match = line.match(NARRATIVE_DAY_CAPTURE_RE);
+    if (!match) return [line];
+    const evidence = markerIndex === 0 ? openingTransitionEvidence : targetEpisodeEvidence;
+    const requestedDay = match[2];
+    const requestedTransition = match[3];
+    const explicitTransition = explicitTransitionFromEvidence(evidence);
+    let transition = narrativeTransitionSupported(
+      requestedTransition,
+      evidence,
+      Number.isInteger(episodeNumber) ? episodeNumber : null
+    ) ? requestedTransition : explicitTransition ?? (
+      (requestedTransition === "Same day" || requestedTransition === "Later same day")
+        && adjacentContextSupportsDayCarry(priorEpisodeContext, script, episodeNumber)
+        ? requestedTransition
+        : "Unknown"
+    );
+    const explicitMatch = requestedDay.match(/^Day\s+([+-]?\d+)$/i);
+    const explicitIndex = explicitMatch ? Number(explicitMatch[1]) : null;
+    const explicitInSource = explicitIndex !== null
+      && new RegExp(`\\bDay\\s+${explicitIndex < 0 ? "-" : "\\+?"}${Math.abs(explicitIndex)}\\b`, "i").test(targetEpisodeEvidence);
+    let dayIndex: number | null = explicitInSource ? explicitIndex : null;
+
+    if (dayIndex === null && transition !== "Flashback") {
+      if (transition === "Same day" || transition === "Later same day") dayIndex = mainlineDay;
+      else if (transition === "Next day" && mainlineDay !== null) dayIndex = mainlineDay + 1;
+      else if (transition === "Start" && mainlineDay === null) dayIndex = 0;
+      else if (markerIndex === 0 && episodeNumber === 1 && mainlineDay === null) {
+        dayIndex = 0;
+        transition = "Start";
+      }
+    }
+
+    if (dayIndex !== null && transition !== "Flashback") mainlineDay = dayIndex;
+    markerIndex += 1;
+    const day = dayIndex === null ? "Unknown" : `Day ${dayIndex}`;
+    return [`${match[1]}(Narrative Day: ${day} | Transition: ${transition})${match[4]}`];
+  }).join("\n");
+}
+
+function narrativeDayContractErrors(script: string): string[] {
+  const lines = script.split(/\r?\n/);
+  const errors: string[] = [];
+  const firstSequenceIndex = lines.findIndex((line) => /^\s*Seq\s+\d+\s*[-\u2013\u2014]/i.test(line));
+  const narrativeIndexes = lines.flatMap((line, index) => /^\s*\(Narrative Day:/i.test(line) ? [index] : []);
+  if (firstSequenceIndex < 0) return errors;
+
+  const openingMarkers = narrativeIndexes.filter((index) => index < firstSequenceIndex);
+  if (openingMarkers.length !== 1) {
+    errors.push("Every complete episode must contain exactly one Narrative Day marker immediately before its first sequence.");
+  } else {
+    const previousNonEmpty = lines
+      .slice(0, firstSequenceIndex)
+      .map((line, index) => ({ line, index }))
+      .filter((entry) => entry.line.trim())
+      .at(-1);
+    if (previousNonEmpty?.index !== openingMarkers[0]) {
+      errors.push("The opening Narrative Day marker must be the final non-empty line before the first sequence.");
+    }
+  }
+  for (const index of narrativeIndexes) {
+    if (!NARRATIVE_DAY_RE.test(lines[index])) {
+      errors.push(`Narrative Day line ${index + 1} must use a signed Day N coordinate or Unknown and an allowed transition.`);
+    }
+  }
+  const optionalMarkerBeforeSequence = lines
+    .slice(0, firstSequenceIndex)
+    .some((line) => /^\s*\((?:Appearance Requirement|Continuity Fact|Appearance Effect|Group Requirement):/i.test(line));
+  if (optionalMarkerBeforeSequence) {
+    errors.push("Optional production-fact markers must appear after the relevant sequence heading, never before the first sequence.");
+  }
+  return errors;
+}
+
 export function normalizePredefinedLabReadableOutput(script: string): string {
   return script
     .replace(/^[ \t]*\[(?:H[1-6]|P|UL|OL)\][ \t]*/gm, "")
@@ -293,6 +448,6 @@ export function validateVisualEnhancement(before: string, after: string): Enhanc
 }
 
 export function validateNewPredefinedDraft(script: string): EnhancementValidation {
-  const errors = baseErrors(script);
+  const errors = [...baseErrors(script), ...narrativeDayContractErrors(script)];
   return { ok: errors.length === 0, errors };
 }

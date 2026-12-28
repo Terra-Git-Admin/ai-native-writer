@@ -48,6 +48,7 @@ type ContextReceiptSource = {
   id: string;
   title: string;
   type: "document_tab" | "attachment";
+  sourceKind?: string;
   contentVersion: string;
 };
 
@@ -504,7 +505,7 @@ export default function AIStudioWorkspace({
         const content = tabText(tab);
         if (!content) return null;
         const contentVersion = await sha256(content);
-        return { id: tab.id, title: tab.title, type: "document_tab" as const, contentVersion, content };
+        return { id: tab.id, title: tab.title, type: "document_tab" as const, sourceKind: tab.type, contentVersion, content };
       }));
     const attachmentSnapshots = await Promise.all(contextAttachments.map(async (attachment) => {
       const contentVersion = await sha256(attachment.content);
@@ -528,7 +529,7 @@ export default function AIStudioWorkspace({
     const receipt: ContextReceipt = {
       conversationInstructionVersion: instructionVersion,
       conversationInstructionsLocked,
-      sources: snapshots.map(({ id, title, type, contentVersion }) => ({ id, title, type, contentVersion })),
+      sources: snapshots.map(({ id, title, type, sourceKind, contentVersion }) => ({ id, title, type, sourceKind, contentVersion })),
     };
     const fingerprint = await sha256(studioContextFingerprintPayload(receipt));
     const state: StudioContextState = {

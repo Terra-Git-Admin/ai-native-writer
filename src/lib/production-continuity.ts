@@ -30,6 +30,26 @@ export const NARRATIVE_TRANSITIONS = [
 ] as const;
 export type NarrativeTransition = (typeof NARRATIVE_TRANSITIONS)[number];
 
+export type NarrativeDayBasis =
+  | "explicit_marker"
+  | "explicit_source"
+  | "series_origin"
+  | "same_day_carry"
+  | "next_day_increment"
+  | "explicit_day_offset"
+  | "temporary_flashback"
+  | "temporary_flashforward"
+  | "unknown";
+
+export interface NarrativeDayCoordinate {
+  day: string;
+  transition: NarrativeTransition;
+  dayIndex?: number | null;
+  basis?: NarrativeDayBasis;
+  evidence?: string | null;
+  advancesMainline?: boolean;
+}
+
 export type AppearanceEffectStatus = "Starts" | "Ongoing" | "Resolved";
 
 export type ProductionFactEvent =
@@ -62,10 +82,7 @@ export type ProductionFactEvent =
 
 export interface SequenceProductionFacts {
   sequenceNumber: number;
-  narrativeDay: {
-    day: string;
-    transition: NarrativeTransition;
-  } | null;
+  narrativeDay: NarrativeDayCoordinate | null;
   events: ProductionFactEvent[];
 }
 
