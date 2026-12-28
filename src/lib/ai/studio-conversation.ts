@@ -1,4 +1,5 @@
 import { PREDEFINED_PRODUCTION_FACTS_CONTRACT } from "@/lib/ai/predefined-production-facts-contract";
+import { PLOT_TIMELINE_CONTRACT } from "@/lib/plot-timeline";
 
 export type StudioContextSourceType = "document_tab" | "attachment";
 
@@ -159,11 +160,16 @@ export function renderStudioContextUpdate(state: StudioContextState): string {
         `<source id="${xmlAttribute(source.id)}" title="${xmlAttribute(source.title)}" type="${source.type}"${source.sourceKind ? ` source_kind="${xmlAttribute(source.sourceKind)}"` : ""} version="${source.contentVersion}">\n${cdata(source.content)}\n</source>`
       )).join("\n\n")}\n</selected_context>`
     : "<selected_context empty=\"true\" />";
-  const artifactContract = state.sources.some((source) => source.sourceKind === "predefined_episodes")
-    ? `<artifact_contract kind="predefined_episode">\n${cdata(PREDEFINED_PRODUCTION_FACTS_CONTRACT)}\n</artifact_contract>`
-    : "";
+  const artifactContracts = [
+    state.sources.some((source) => source.sourceKind === "microdrama_plots")
+      ? `<artifact_contract kind="microdrama_plot">\n${cdata(PLOT_TIMELINE_CONTRACT)}\n</artifact_contract>`
+      : "",
+    state.sources.some((source) => source.sourceKind === "predefined_episodes")
+      ? `<artifact_contract kind="predefined_episode">\n${cdata(PREDEFINED_PRODUCTION_FACTS_CONTRACT)}\n</artifact_contract>`
+      : "",
+  ].filter(Boolean).join("\n\n");
 
-  return `<context_update fingerprint="${state.fingerprint}" replaces_prior_context="true">\n${instructions}\n\n${selectedContext}${artifactContract ? `\n\n${artifactContract}` : ""}\n</context_update>`;
+  return `<context_update fingerprint="${state.fingerprint}" replaces_prior_context="true">\n${instructions}\n\n${selectedContext}${artifactContracts ? `\n\n${artifactContracts}` : ""}\n</context_update>`;
 }
 
 export function renderStudioWriterRequest(

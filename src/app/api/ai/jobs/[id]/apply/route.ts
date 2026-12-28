@@ -12,6 +12,7 @@ import {
 import { tiptapJsonToTagged } from "@/lib/ai/context-engine";
 import { taggedTextToTiptapDoc } from "@/lib/editor/tagged-parser";
 import { contentHash, logEvent } from "@/lib/saveTrace";
+import { normalizePlotTimelineContentJson } from "@/lib/plot-timeline";
 
 async function snapshotVersion(
   documentId: string,
@@ -239,6 +240,9 @@ export async function POST(
         : result.content.trim();
     }
     jsonString = JSON.stringify(taggedTextToTiptapDoc(outgoing));
+    if (target.type === "microdrama_plots") {
+      jsonString = normalizePlotTimelineContentJson(jsonString, target.content).contentJson;
+    }
 
     await db
       .update(tabs)

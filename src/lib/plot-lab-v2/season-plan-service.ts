@@ -306,6 +306,7 @@ function episodeTagged(sessionId: string, episode: PlotLabSeasonPlanDraft["episo
   void sessionId;
   return [
     `[H3] Episode ${episode.number}${monetizationTurn ? " · Monetization turn" : ""}${episode.title ? `: ${episode.title}` : ""}`,
+    `[P] (Narrative Day: ${episode.narrativeDay} | Transition: ${episode.narrativeTransition})`,
     `[P] ${episode.plot}`,
   ].join("\n");
 }

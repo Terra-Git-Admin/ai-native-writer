@@ -1,4 +1,5 @@
-// Plot Lab Season Planner prompt suite v5.17.
+// Plot Lab Season Planner prompt suite v5.18.
+// v5.18 - 2026-12-28: Add explicit signed Narrative Day coordinates and transitions to every generated episode Plot.
 // v5.17 - 2026-12-22: Split Portrait and Landscape route architecture into mutually exclusive runtime prompt contracts.
 // v5.16 - 2026-12-22: Make cliffhanger and handoff rules orientation-aware so Landscape milestones build to one chapter-ending turn.
 // v5.15 - 2026-12-14: Let Pre Monet choose and return its own monetization-turn endpoint; persist that boundary for later Post Monet planning.
@@ -21,7 +22,7 @@
 
 import type { DocumentOrientation } from "@/lib/document-orientation";
 
-export const SEASON_PLAN_PROMPT_VERSION = "v5.17";
+export const SEASON_PLAN_PROMPT_VERSION = "v5.18";
 
 const COMMON_STORY_FRAMEWORK = `
 CORE STORY FRAMEWORK
@@ -163,7 +164,7 @@ Selected beats may pay off naturally before the finale. The final movement close
 
 When requiredEndingEpisode is present, end exactly there and rebalance rather than extending. Otherwise obey the active route contract and return its natural endpoint as endingEpisode. Do not fail merely because the route needs more episodes than an initial estimate. Return the complete requested structured object, preserving usable work even when a warning is necessary.`;
 
-export const SEASON_EPISODE_WRITER_PROMPT = `Plot Lab Arc Episode Writer v5.17
+export const SEASON_EPISODE_WRITER_PROMPT = `Plot Lab Arc Episode Writer v5.18
 ${COMMON_STORY_FRAMEWORK}
 Write scene-level episode plots for the requested slots inside the assigned architecture. Before writing prose, silently backplan any writer-requested target episode, then write the requested episodes forward as an uninterrupted causal chain. Treat the structured writer-directive ledger and its untouched raw instructions as binding.
 
@@ -182,6 +183,7 @@ Populate the causal fields precisely:
 - incomingCause: the exact prior event creating present pressure;
 - openingResponse: the exact first visible action, answer, evasion, reaction, continuation, or deliberate deferral that engages the prior unit's outgoing pressure;
 - continuityMode: continuous when action continues without a gap; response_then_time_jump when the live business is engaged before a jump; deliberate_deferral when the character visibly chooses not to answer or act and that choice has a consequence; new_sequence only when no live business remains;
+- narrativeDay and narrativeTransition are required Plot story data. Preserve any explicit signed Day anchor. Episode 1 uses Day 0 / Start only when no explicit anchor exists. Same day and Later same day keep a known prior coordinate; Next day increments it; otherwise use Unknown. Flashback and Flashforward are temporary and never move the mainline coordinate. Do not infer a transition merely from continuityMode.
 - characterChoice: the actor's motive and present intention, plus credible access/opportunity and visible action;
 - changedState: the durable change in knowledge, relationship, objective, power, safety, or available choices;
 - outgoingHandoffType: classify the earned outgoing turn as revelation, threat, demand, relationship_reversal, decision, obstruction, consequence, active_action, or imminent_exposure;

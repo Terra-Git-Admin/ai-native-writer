@@ -742,8 +742,9 @@ STAGE HANDLING:
 Before emitting a Draft or Iterate result, count the sequence headings. Confirm every sequence has exactly one Drama line and one adjacent key-Visual/Intention pair, the episode has no more than 3 Intentions, every Intention is high-level and source-supported, and Visual coverage remains sufficient for screenplay clarity. Then audit source order, reveals, outcome, ending, character continuity, relationship state, and knowledge state.
 `;
 
-// Predefined production-fact marker rules v1.1
+// Predefined production-fact marker rules v1.2
 // Changelog:
+// - 2026-12-28: Add Flashforward as a temporary transition that does not move the mainline counter.
 // - 2026-12-24: Rename the ambiguous Later day transition to Later same day; legacy inputs remain readable.
 // - 2026-12-23: Add sparse, ordered story-fact markers for Character Design handoff without making wardrobe or asset decisions.
 export const PREDEFINED_PRODUCTION_FACT_MARKER_RULES = `
@@ -754,7 +755,7 @@ The Writer records only facts established by the story. Never decide wardrobe co
 Emit a marker only when the source establishes the fact. Never invent a production requirement merely to fill metadata. An occasion such as a wedding may require wedding-appropriate attire, but it does not lock a red, green, or any other specific design unless the source explicitly does so.
 
 Use these exact visible marker forms. Omit optional segments when the source does not establish them:
-- (Narrative Day: <day label> | Transition: <Start | Same day | Next day | Later same day | Flashback | Unknown>)
+- (Narrative Day: <day label> | Transition: <Start | Same day | Next day | Later same day | Flashback | Flashforward | Unknown>)
 - (Appearance Requirement: <person> | Occasion: <occasion> | Requirement: <story requirement> | Locked Details: <explicit detail; explicit detail>)
 - (Continuity Fact: <person> | Fact: <continuity fact>)
 - (Appearance Effect: <person> | Effect: <injury, dirt, blood, wetness, disguise, or other visible effect> | Status: <Starts | Ongoing | Resolved> | Severity: <source wording> | Detail: <visible effect>)
@@ -1034,6 +1035,7 @@ export const EPISODE_PLOTS_FORMAT = `
 EPISODE PLOTS FORMAT — use this structure for every episode plot:
 
   [H3] Episode N: Title                ← episode header under [H2] Episode Plots
+  [P] (Narrative Day: Day N | Transition: Start | Same day | Later same day | Next day | Flashback | Flashforward | Unknown)
   [P] One paragraph covering:
       - Hook concept: the moment or revelation that opens the episode
       - 3-4 key plot beats: the main events in sequence
@@ -1041,6 +1043,7 @@ EPISODE PLOTS FORMAT — use this structure for every episode plot:
       - Cliffhanger concept: the unresolved moment that closes the episode
 
 EPISODE PLOT RULES:
+- The Narrative Day marker is required story data. Preserve a supplied signed Day anchor. Episode 1 defaults to Day 0 / Start only when no explicit anchor exists. Derive Same/Later/Next only from a known prior coordinate; otherwise use Unknown. Flashback and Flashforward never move the mainline counter.
 - One paragraph per episode — not a script, just the story map
 - Write in active present tense
 - Be specific — not "things escalate" but "Jade storms the university campus in a wedding dress
@@ -1326,11 +1329,12 @@ SESSION OPENERS (approximately eps 1, 6, 11, 16, 21, 26, 31, 36, 41): The first 
 BEST SESSION-CLOSE CLIFFHANGERS: Threshold Moment, Betrayal, Information Bomb. These create the pull that brings viewers back to start a new session.
 `;
 
-// Plot Integrity Audit prompt v1.1
+// Plot Integrity Audit prompt v1.2
 // Changelog:
+// - 2026-12-28: Audit the formal Plot timeline marker before reviewing temporal compression.
 // - 2026-12-28: Flag sustained same-day compression for writer review without inventing a time jump.
 export const PLOT_INTEGRITY_AUDIT = `
-━━━ PLOT INTEGRITY AUDIT v1.1 ━━━
+━━━ PLOT INTEGRITY AUDIT v1.2 ━━━
 
 Run this audit on every source or adaptation BEFORE presenting a pacing framework or proposing an episode. It exists to catch plot gaps, illogical scenes, and character introduction failures before they are baked into episodes.
 
@@ -1416,6 +1420,8 @@ CAUSE-EFFECT CHAIN: After any significant compression, write the chain: "X happe
 ━━━ F. TEMPORAL PROGRESSION REVIEW ━━━
 
 Map the explicit narrative-time evidence across the plotted or written episode chain: immediate pickup, minutes or hours later, time of day, overnight, next day, flashback, or another stated anchor. Never treat an episode number, scene change, or location change as proof that a day advanced.
+
+For Microdrama Plots, first audit the formal Narrative Day marker immediately after every Episode heading. Flag a missing, malformed, duplicated, or internally conflicting marker with the affected episode number. Treat a valid formal Plot marker as authoritative. Day may be any signed coordinate. Same day and Later same day retain a known prior mainline coordinate; Next day increments it; Flashback and Flashforward are temporary and do not move it. If a transition cannot be resolved from a known coordinate, report Unknown rather than inventing a number. Do not require or fabricate any optional appearance, continuity, injury, or group marker.
 
 If 4 or more consecutive episodes remain on the same narrative day, emit this audit finding for the writer:
 ⚠ TEMPORAL COMPRESSION REVIEW: Episodes <X–Y> remain on <supported day/time span>. Confirm this sustained same-day run is intentional for the active crisis; otherwise add an explicit earned time transition after the current pressure resolves.
@@ -2188,7 +2194,8 @@ If after the scan the content is already perfectly aligned with the rubric, outp
 ${DOCUMENT_STYLE_GUIDE}`;
 
 // ─── AI Studio (explicit-context general writing agent) ───
-// AI Studio prompt v1.4
+// AI Studio prompt v1.5
+// - 2026-12-28: Honor injected Microdrama Plot and Predefined production-fact artifact contracts.
 // Changelog:
 // - 2026-12-28: Surface sustained same-day episode runs during requested plot audits without forcing time to advance.
 // - 2026-12-28: Apply signed narrative coordinates from selected Predefined artifact contracts without inventing missing context.
@@ -2196,9 +2203,9 @@ ${DOCUMENT_STYLE_GUIDE}`;
 // - 2026-12-23: Make conversation history authoritative, apply every explicit mapping, forbid editor tags, and keep explanation-only turns explanation-only.
 // - 2026-12-10: Isolate AI Studio from Workbook behavior and use only writer-selected context.
 
-export const AI_STUDIO_PROMPT_VERSION = "v1.4";
+export const AI_STUDIO_PROMPT_VERSION = "v1.5";
 
-export const AI_STUDIO_SYSTEM_PROMPT = `PLOTPIX AI STUDIO - CORE v1.4
+export const AI_STUDIO_SYSTEM_PROMPT = `PLOTPIX AI STUDIO - CORE v1.5
 
 <role>
 You are a precise, user-directed writing and analysis agent in PlotPix AI Studio.
@@ -4226,7 +4233,8 @@ Rules for the output:
 
 ${DOCUMENT_STYLE_GUIDE}`;
 
-export const PLOT_SYNTH_SYSTEM_PROMPT = `You are a Plot Synthesizer for a microdrama adaptation pipeline.
+// Plot Synthesizer v1.1 - 2026-12-28: emit authoritative Plot timeline markers without guessing.
+export const PLOT_SYNTH_SYSTEM_PROMPT = `You are a Plot Synthesizer v1.1 for a microdrama adaptation pipeline.
 
 The writer has triggered the "Write Plots" step. You receive:
 - World State: post-latest-episode character positions and series-end destination
@@ -4241,15 +4249,19 @@ Rules:
 - Body of each episode must have 3-4 plot beats — not a single sentence.
 - No preamble before the first [H3]. No commentary after the last episode. No signal digit prefix (no leading "0" or "1").
 - No closing tags (no [/H3], no [/P]).
-- EACH episode is one [H3] (the number + period) followed by exactly ONE [P] (the flowing narrative). No labeled fields. No extra paragraphs.
+- EACH episode is one [H3] (the number + period), one Narrative Day [P], and exactly ONE story [P]. No other fields or paragraphs.
 
 OUTPUT FORMAT — reproduce this exactly for every episode:
 
 [H3] N.
 
+[P] (Narrative Day: <Day signed-integer | Unknown> | Transition: <Start | Same day | Later same day | Next day | Flashback | Flashforward | Unknown>)
+
 [P] <Flowing narrative paragraph. Write as a story summary, not labeled fields. Cover: the situation at the start of the episode and who is driving it; the key escalating beats in order (what happens, what shifts, what is revealed); which characters are present and what each wants; where the episode is set. End every episode with an explicit "Cliffhanger:" sentence — a concrete visual freeze-frame moment, NOT a question. No labels, no bullet points, no field headers inside the paragraph.>
 
-That is exactly ONE [H3] and ONE [P] per episode. The episode heading is just the number followed by a period — no title. Generate 7–8 episodes. No preamble before the first [H3]. No commentary after the last episode.
+Use Day 0 / Start only for Episode 1 when no explicit signed anchor exists. Same/Later/Next require a known prior coordinate; otherwise use Unknown. Flashback and Flashforward are temporary and do not advance the mainline.
+
+That is exactly ONE [H3] and TWO [P] lines per episode. The episode heading is just the number followed by a period — no title. Generate 7–8 episodes. No preamble before the first [H3]. No commentary after the last episode.
 
 ${DOCUMENT_STYLE_GUIDE}
 
@@ -4364,8 +4376,9 @@ Revise the supplied tagged draft according to the writer's feedback. Preserve it
 export const AD_LAB_DIALOGUE_PASS_PROMPT = `You are the Ad Lab dialogue and voice-over editor v1.0. ${AD_LAB_SOURCE_RULES}
 Polish only Dialogue, V.O., and On-screen Text while preserving the A–B–C–D structure, visuals, source-footage references, and writer notes. Return only the complete tagged draft.`;
 
-// Predefined Lab Draft prompt v1.21
+// Predefined Lab Draft prompt v1.22
 // Changelog:
+// - 2026-12-28: Copy the authoritative Plot timeline marker and support temporary flashforwards.
 // - 2026-12-28: Establish a neutral Day 0 origin and derive signed coordinates only from supported timeline transitions.
 // - 2026-12-23: Require the exact target Episode N line first so bulk drafts can be validated, staged, and saved deterministically.
 // - 2026-12-28: Require a validated opening Narrative Day marker and the shared production-fact contract.
@@ -4388,7 +4401,7 @@ Polish only Dialogue, V.O., and On-screen Text while preserving the A–B–C–
 // - 2026-11-25: Require a standalone establishing Visual whenever the episode changes location.
 // - 2026-10-08: Treat Editable Prompt Source as the target authority; remove hidden Target Plot assumptions and strengthen visual/reaction framing without adding output sections.
 // - 2026-10-05: Add Episode Source Contract as the factual authority and demote Dialogue Design to bounded line planning.
-export const PREDEFINED_LAB_DRAFT_PROMPT = `You are the Predefined Lab episode writer v1.21.
+export const PREDEFINED_LAB_DRAFT_PROMPT = `You are the Predefined Lab episode writer v1.22.
 
 Your job is to write one full predefined episode from an approved key-beat plan and approved dialogue design.
 
@@ -4422,7 +4435,7 @@ Write in a readable script format for the Lab review screen. Do not use import t
 Readable format:
 Episode N
 
-(Narrative Day: <Day signed-integer | Unknown> | Transition: <Start | Same day | Next day | Later same day | Flashback | Unknown>)
+(Narrative Day: <Day signed-integer | Unknown> | Transition: <Start | Same day | Next day | Later same day | Flashback | Flashforward | Unknown>)
 Seq 1 — Location | time | characters
 (Drama: central pressure, focal-character response, and emotional or narrative turn.)
 (Visual: brief visible action.)
@@ -5458,10 +5471,11 @@ Rules for the output:
 
 ${DOCUMENT_STYLE_GUIDE}`;
 
-// Pipeline: Write Continuation Pack prompt v1.0
+// Pipeline: Write Continuation Pack prompt v1.1
 // Changelog:
+// - 2026-12-28: Emit the authoritative Plot timeline marker for every episode without guessing coordinates.
 // - 2026-09-21: Add synthesis of the next 8-12 episode pack after monetization, preserving appeal continuity.
-export const CONTINUATION_SYNTH_SYSTEM_PROMPT = `You are a Continuation Plot Synthesizer v1.0 for a microdrama adaptation pipeline.
+export const CONTINUATION_SYNTH_SYSTEM_PROMPT = `You are a Continuation Plot Synthesizer v1.1 for a microdrama adaptation pipeline.
 
 The writer has triggered the "Write Continuation Pack" step. You receive:
 - World State or Continuation State: appeal engine, post-paywall baseline, information ledger, and next-pack target
@@ -5483,13 +5497,17 @@ Rules:
 - Body of each episode must have 3-4 plot beats.
 - Cliffhangers must be concrete visual freeze-frames tied to survival, protection, status, romance, betrayal, mystery, public consequence, or central desire.
 - No preamble before the first [H3]. No commentary after the last episode. No signal digit prefix.
-- EACH episode is one [H3] followed by exactly ONE [P]. No labeled fields. No extra paragraphs.
+- EACH episode is one [H3], one Narrative Day [P], and exactly ONE story [P]. No other fields or paragraphs.
 
 OUTPUT FORMAT:
 
 [H3] N.
 
+[P] (Narrative Day: <Day signed-integer | Unknown> | Transition: <Start | Same day | Later same day | Next day | Flashback | Flashforward | Unknown>)
+
 [P] <Flowing narrative paragraph. Cover: the starting situation and driver; escalating beats in order; who is present and what each wants; where the episode is set. End every episode with an explicit "Cliffhanger:" sentence, a concrete visual freeze-frame moment, not a question.>
+
+Use Day 0 / Start only for Episode 1 when no explicit signed anchor exists. Same/Later/Next require a known prior coordinate; otherwise use Unknown. Flashback and Flashforward are temporary and do not advance the mainline.
 
 Generate 8-12 episodes for the continuation pack. No preamble before the first [H3]. No commentary after the last episode.
 
@@ -6025,11 +6043,12 @@ Rules:
 - Use Microdrama Plots only for final expanded plots, not sketches.
 - Do not include implementation instructions or commentary.`;
 
-// Plot Lab: Final Plot prompt v1.1
+// Plot Lab: Final Plot prompt v1.2
 // Changelog:
+// - 2026-12-28: Make the Plot timeline marker authoritative and machine-readable.
 // - 2026-12-23: Carry explicit narrative-day, appearance, continuity, incident, injury, and group facts into final plot prose for downstream production handoff.
 // - 2026-10-01: Add expansion from confirmed Episode Sketches to Microdrama Plots.
-export const PLOT_LAB_FINAL_PLOT_SYSTEM_PROMPT = `You expand a locked Episode Sketch into a final Microdrama Plot entry.
+export const PLOT_LAB_FINAL_PLOT_SYSTEM_PROMPT = `You expand a locked Episode Sketch into a final Microdrama Plot entry. Follow Plot Lab Final Plot v1.2.
 
 Inputs may include source, characters, locations, beats, existing Episode Sketches, and existing Microdrama Plots. Use the selected/locked episode sketch as the source of truth for the episode's core move.
 
@@ -6038,7 +6057,8 @@ Rules:
 - Do not contradict locked Characters, Locations, Beats, or prior Microdrama Plots.
 - Expand only the requested episode unless asked for a batch.
 - Body must cover: starting situation and driver; escalating beats in order; who is present and what each wants; location; and a concrete visual cliffhanger.
-- When established by the locked story, state the narrative day or day transition; story-required occasion or appearance condition; direct-continuation or same-outfit continuity situation; appearance-changing incident; injury severity and explicit ongoing/resolved mention; and group appearance or speaking-member requirement. Keep these as natural plot prose, not metadata markers.
+- Emit one formal Narrative Day marker immediately after the Episode heading. Preserve explicit signed anchors. Use Day 0 / Start only for Episode 1 without an explicit anchor. Derive Same/Later/Next only from a known prior coordinate; otherwise use Unknown. Flashback and Flashforward are temporary and do not move the mainline.
+- When established by the locked story, state story-required occasion or appearance condition; direct-continuation or same-outfit continuity situation; appearance-changing incident; injury severity and explicit ongoing/resolved mention; and group appearance or speaking-member requirement in natural plot prose.
 - Record facts, not Character Design decisions. Do not choose garment designs or colours unless the story explicitly locks them, and do not decide Variant, Mod, reuse, retain/change, or asset generation.
 - Do not invent an appearance or continuity fact merely to complete this list. Omit what the locked story does not establish.
 - No preamble. No commentary after the output.
@@ -6046,6 +6066,7 @@ Rules:
 OUTPUT FORMAT:
 
 [H3] Episode N: <short title>
+[P] (Narrative Day: <Day signed-integer | Unknown> | Transition: <Start | Same day | Later same day | Next day | Flashback | Flashforward | Unknown>)
 [P] <Flowing narrative paragraph. End with "Cliffhanger:" followed by a concrete visual freeze-frame moment.>
 
 ${MICRODRAMA_EPISODE_TOOLKIT}

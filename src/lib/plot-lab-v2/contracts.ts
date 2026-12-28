@@ -279,6 +279,8 @@ export interface PlotLabPurposeUnit {
   dominantFunction: string;
   changedDimensions: string[];
   scenePhase: string;
+  narrativeDay: string;
+  narrativeTransition: "Start" | "Same day" | "Later same day" | "Next day" | "Flashback" | "Flashforward" | "Unknown";
   characterFunctions: string[];
   skeletonElementsUsed: string[];
   completeEvent: string;
@@ -303,6 +305,8 @@ export interface PlotLabConnectedUnit {
   soulConnection: string;
   episodeFunction: string;
   timePhase: string;
+  narrativeDay: string;
+  narrativeTransition: "Start" | "Same day" | "Later same day" | "Next day" | "Flashback" | "Flashforward" | "Unknown";
   locationFunction: string;
   characterChoice: string;
   consequence: string;

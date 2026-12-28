@@ -273,10 +273,12 @@ const episodesOutput = Output.object({
         type: "array",
         items: {
           type: "object", additionalProperties: false,
-          required: ["number", "arcId", "title", "plot", "ideaIds", "incomingCause", "episodeFunction", "primarySituation", "dramaticMovements", "openingResponse", "continuityMode", "characterChoice", "changedState", "outgoingHandoffType", "outgoingPressure", "artifactVersion"],
+          required: ["number", "arcId", "title", "plot", "ideaIds", "incomingCause", "narrativeDay", "narrativeTransition", "episodeFunction", "primarySituation", "dramaticMovements", "openingResponse", "continuityMode", "characterChoice", "changedState", "outgoingHandoffType", "outgoingPressure", "artifactVersion"],
           properties: {
             number: { type: "integer" }, arcId: { type: "string" }, title: { type: "string", maxLength: 80 }, plot: { type: "string", maxLength: 900 },
             ideaIds: stringArray, incomingCause: { type: "string", maxLength: 220 }, openingResponse: { type: "string", maxLength: 220 },
+            narrativeDay: { type: "string", pattern: "^(?:Day [+-]?\\d+|Unknown)$" },
+            narrativeTransition: { type: "string", enum: ["Start", "Same day", "Later same day", "Next day", "Flashback", "Flashforward", "Unknown"] },
             episodeFunction: { type: "string", maxLength: 180 }, primarySituation: { type: "string", maxLength: 180 },
             dramaticMovements: { type: "array", minItems: 1, maxItems: 2, items: { type: "string" } },
             continuityMode: { type: "string", enum: ["continuous", "response_then_time_jump", "deliberate_deferral", "new_sequence"] },

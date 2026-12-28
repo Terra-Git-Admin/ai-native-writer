@@ -168,6 +168,8 @@ export function presetEpisodes(arcs: SeasonArc[], requestedEpisodeNumbers: numbe
       plot: `Episode ${number} responds to the previous cliffhanger, forces a concrete choice, and ends with preset pressure for Episode ${number + 1}.`,
       ideaIds: arc.ideaIds.filter((id) => selected.has(id)),
       incomingCause: number === requestedEpisodeNumbers[0] ? "The latest canonical episode creates immediate pressure." : `Episode ${number - 1} creates an unresolved consequence.`,
+      narrativeDay: number === 1 ? "Day 0" : "Unknown",
+      narrativeTransition: number === 1 ? "Start" as const : "Unknown" as const,
       episodeFunction: `Advance ${arc.title}.`,
       primarySituation: `The protagonist faces preset escalation ${number}.`,
       dramaticMovements: ["The prior pressure receives an immediate response.", "A new complication changes the available choice."],

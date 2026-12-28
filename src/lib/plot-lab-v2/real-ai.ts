@@ -93,6 +93,8 @@ interface PurposePlannerOutput {
     completeEvent: string;
     meaningfulChange: string;
     endingTurn: string;
+    narrativeDay: string;
+    narrativeTransition: "Start" | "Same day" | "Later same day" | "Next day" | "Flashback" | "Flashforward" | "Unknown";
   }>;
 }
 
@@ -151,13 +153,15 @@ function purposeMapOutput(unitCount: number) {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["title", "completeEvent", "meaningfulChange", "endingTurn", "purposeLine"],
+          required: ["title", "completeEvent", "meaningfulChange", "endingTurn", "purposeLine", "narrativeDay", "narrativeTransition"],
           properties: {
             title: { type: "string" },
             completeEvent: { type: "string" },
             meaningfulChange: { type: "string" },
             endingTurn: { type: "string" },
             purposeLine: { type: "string" },
+            narrativeDay: { type: "string", pattern: "^(?:Day [+-]?\\d+|Unknown)$" },
+            narrativeTransition: { type: "string", enum: ["Start", "Same day", "Later same day", "Next day", "Flashback", "Flashforward", "Unknown"] },
           },
         },
       },
@@ -363,6 +367,8 @@ const creativeOutput = Output.object({
             "soulConnection",
             "episodeFunction",
             "timePhase",
+            "narrativeDay",
+            "narrativeTransition",
             "locationFunction",
             "dramaticMove",
             "characterChoice",
@@ -382,6 +388,8 @@ const creativeOutput = Output.object({
             soulConnection: { type: "string" },
             episodeFunction: { type: "string" },
             timePhase: { type: "string" },
+            narrativeDay: { type: "string", pattern: "^(?:Day [+-]?\\d+|Unknown)$" },
+            narrativeTransition: { type: "string", enum: ["Start", "Same day", "Later same day", "Next day", "Flashback", "Flashforward", "Unknown"] },
             locationFunction: { type: "string" },
             dramaticMove: { type: "string" },
             characterChoice: { type: "string" },
@@ -422,6 +430,8 @@ const connectedOutput = Output.object({
             "soulConnection",
             "episodeFunction",
             "timePhase",
+            "narrativeDay",
+            "narrativeTransition",
             "locationFunction",
             "characterChoice",
             "consequence",
@@ -443,6 +453,8 @@ const connectedOutput = Output.object({
             soulConnection: { type: "string" },
             episodeFunction: { type: "string" },
             timePhase: { type: "string" },
+            narrativeDay: { type: "string", pattern: "^(?:Day [+-]?\\d+|Unknown)$" },
+            narrativeTransition: { type: "string", enum: ["Start", "Same day", "Later same day", "Next day", "Flashback", "Flashforward", "Unknown"] },
             locationFunction: { type: "string" },
             characterChoice: { type: "string" },
             consequence: { type: "string" },
@@ -624,6 +636,8 @@ export interface CreativeUnit {
   soulConnection: string;
   episodeFunction: string;
   timePhase: string;
+  narrativeDay: string;
+  narrativeTransition: "Start" | "Same day" | "Later same day" | "Next day" | "Flashback" | "Flashforward" | "Unknown";
   locationFunction: string;
   dramaticMove: string;
   characterChoice: string;
@@ -643,6 +657,19 @@ function stringArray(value: unknown, maxItems = 50): string[] {
     .slice(0, maxItems)
     .map((item) => stringValue(item, 500))
     .filter(Boolean);
+}
+
+function narrativeDayValue(value: unknown, episodeNumber: number): string {
+  const raw = stringValue(value).trim();
+  const match = raw.match(/^(?:Day\s+)?([+-]?\d+)$/i);
+  if (match) return `Day ${Number(match[1])}`;
+  return episodeNumber === 1 ? "Day 0" : "Unknown";
+}
+
+function narrativeTransitionValue(value: unknown, episodeNumber: number): PlotLabConnectedBatch["units"][number]["narrativeTransition"] {
+  const raw = stringValue(value).trim();
+  const allowed = ["Start", "Same day", "Later same day", "Next day", "Flashback", "Flashforward", "Unknown"] as const;
+  return allowed.find((candidate) => candidate === raw) ?? (episodeNumber === 1 ? "Start" : "Unknown");
 }
 
 function expectedNumbers(orientation: PlotLabSessionState["orientation"], length: number): number[] {
@@ -687,6 +714,8 @@ export function parsePlotLabCreativeResponse(
       soulConnection: stringValue(row.soulConnection) || "Continues the established Episode 1 story engine.",
       episodeFunction: stringValue(row.episodeFunction) || "Advance the dominant story pressure through a distinct dramatic job.",
       timePhase: stringValue(row.timePhase) || "Continue from the incoming event, then advance only when the changed state permits it.",
+      narrativeDay: narrativeDayValue(row.narrativeDay, Number(row.number)),
+      narrativeTransition: narrativeTransitionValue(row.narrativeTransition, Number(row.number)),
       locationFunction: stringValue(row.locationFunction) || "Use the established location to change pressure, privacy, authority, or available choices.",
       dramaticMove,
       characterChoice,
@@ -740,6 +769,8 @@ export function parsePlotLabConnectedResponse(
       soulConnection: stringValue(row.soulConnection) || "Continues the established Episode 1 story engine.",
       episodeFunction: stringValue(row.episodeFunction) || "Advance the episode through a distinct dramatic job.",
       timePhase: stringValue(row.timePhase) || "Resolve the incoming event before any justified time advance.",
+      narrativeDay: narrativeDayValue(row.narrativeDay, Number(row.number)),
+      narrativeTransition: narrativeTransitionValue(row.narrativeTransition, Number(row.number)),
       locationFunction: stringValue(row.locationFunction) || "Use place to change pressure, privacy, authority, or available choices.",
       characterChoice,
       consequence,
@@ -826,6 +857,8 @@ export async function generatePurposeMap(input: {
               meaningfulChange: unit.meaningfulChange ?? unit.stateDelta,
               endingTurn: unit.outgoingHook,
               purposeLine: unit.purposeLine,
+              narrativeDay: unit.narrativeDay,
+              narrativeTransition: unit.narrativeTransition,
             })),
           }
         : null,
@@ -864,6 +897,8 @@ export async function writePlotsFromPurposeMap(input: {
         meaningfulChange: unit.meaningfulChange ?? unit.stateDelta,
         endingTurn: unit.outgoingHook,
         purposeLine: unit.purposeLine,
+        narrativeDay: unit.narrativeDay,
+        narrativeTransition: unit.narrativeTransition,
       })),
       destination: input.purposeMap.destination,
       centralTransformation: input.purposeMap.centralTransformation ?? "",
@@ -884,6 +919,8 @@ export async function writePlotsFromPurposeMap(input: {
       soulConnection: purpose.purposeLine,
       episodeFunction: purpose.dominantFunction,
       timePhase: purpose.scenePhase,
+      narrativeDay: purpose.narrativeDay,
+      narrativeTransition: purpose.narrativeTransition,
       locationFunction: purpose.scenePhase,
       characterChoice: purpose.decisiveMove,
       consequence: purpose.stateDelta,
