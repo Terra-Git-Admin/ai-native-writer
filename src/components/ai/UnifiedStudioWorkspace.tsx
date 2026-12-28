@@ -474,6 +474,7 @@ export default function UnifiedStudioWorkspace({
         id: ref.tabId,
         title: scope === "global" ? `${ref.documentTitle} / ${ref.tabTitle}` : ref.tabTitle,
         type: "document_tab",
+        sourceKind: ref.tabType,
         content: text,
         contentVersion: await sha256(`${ref.updatedAt}:${text}`),
       });

@@ -41,6 +41,7 @@ import { logEvent, warnTrace } from "@/lib/saveTrace";
 import { buildBulkPreview, parseEpisodeSections, type BulkPreview } from "@/lib/predefined-bulk/catalog";
 import {
   intentionCoverageWarnings,
+  normalizeNarrativeDayAgainstEvidence,
   normalizePredefinedLabReadableOutput,
   p1AnnotationCoverage,
   validateDialogueEnhancement,
@@ -666,7 +667,11 @@ async function repairGeneratedDraft(input: {
       signal: input.signal,
       context: repairContext,
     });
-    let normalizedRepaired = normalizePredefinedLabReadableOutput(repaired);
+    let normalizedRepaired = normalizeNarrativeDayAgainstEvidence(
+      normalizePredefinedLabReadableOutput(repaired),
+      input.item.plotText,
+      input.sourceContext
+    );
     let formatError = validateDraft(normalizedRepaired);
     let contract = validateNewPredefinedDraft(normalizedRepaired);
     const firstCoverage = p1AnnotationCoverage(normalizedRepaired);
@@ -683,9 +688,13 @@ async function repairGeneratedDraft(input: {
         modelId: input.run.modelId,
         orientation: input.orientation,
         signal: input.signal,
-        context: `${input.sourceContext}\n\n## Newly Generated Draft To Audit And Repair\n${normalizedRepaired}\n\n## Required Correction\nThe previous annotation pass covered ${firstCoverage.dramaCoveredSequenceCount}/${firstCoverage.sequenceCount} sequences with Drama and ${firstCoverage.intentionCoveredSequenceCount}/${firstCoverage.sequenceCount} with an adjacent key-Visual Intention. Regenerate the complete episode with exactly one Drama and one key-Visual Intention per sequence, no more than 3 of either per episode. Preserve all other useful Visual beats; Visual count is not capped.\n\n## Final Source Authority Recheck\n${input.finalAuthority}`,
+        context: `${input.sourceContext}\n\n## Newly Generated Draft To Audit And Repair\n${normalizedRepaired}\n\n## Required Correction\nThe previous pass failed these output-contract checks:\n- ${contract.errors.join("\n- ")}\n\nThe annotation pass covered ${firstCoverage.dramaCoveredSequenceCount}/${firstCoverage.sequenceCount} sequences with Drama and ${firstCoverage.intentionCoveredSequenceCount}/${firstCoverage.sequenceCount} with an adjacent key-Visual Intention. Regenerate the complete episode with exactly one Drama and one key-Visual Intention per sequence, no more than 3 of either per episode. Preserve all other useful Visual beats; Visual count is not capped.\n\n## Final Source Authority Recheck\n${input.finalAuthority}`,
       });
-      const normalizedRetried = normalizePredefinedLabReadableOutput(retried);
+      const normalizedRetried = normalizeNarrativeDayAgainstEvidence(
+        normalizePredefinedLabReadableOutput(retried),
+        input.item.plotText,
+        input.sourceContext
+      );
       const retriedFormatError = validateDraft(normalizedRetried);
       const retriedContract = validateNewPredefinedDraft(normalizedRetried);
       if (!retriedFormatError && retriedContract.ok) {
@@ -700,7 +709,7 @@ async function repairGeneratedDraft(input: {
         episodeNumber: input.item.episodeNumber,
         errors: [formatError, ...contract.errors].filter(Boolean),
       });
-      return input.draft;
+      return normalizeNarrativeDayAgainstEvidence(input.draft, input.item.plotText, input.sourceContext);
     }
     return normalizedRepaired;
   } catch (error) {
@@ -710,7 +719,7 @@ async function repairGeneratedDraft(input: {
       episodeNumber: input.item.episodeNumber,
       error: error instanceof Error ? error.message : String(error),
     });
-    return input.draft;
+    return normalizeNarrativeDayAgainstEvidence(input.draft, input.item.plotText, input.sourceContext);
   }
 }
 

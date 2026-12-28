@@ -1,3 +1,5 @@
+import { PREDEFINED_PRODUCTION_FACTS_CONTRACT } from "@/lib/ai/predefined-production-facts-contract";
+
 export type StudioContextSourceType = "document_tab" | "attachment";
 
 export interface StudioContextSourceSnapshot {
@@ -6,6 +8,7 @@ export interface StudioContextSourceSnapshot {
   type: StudioContextSourceType;
   contentVersion: string;
   content: string;
+  sourceKind?: string;
   size?: number;
 }
 
@@ -85,7 +88,7 @@ function xmlAttribute(value: string): string {
 export function studioContextFingerprintPayload(input: {
   conversationInstructionVersion: string | null;
   conversationInstructionsLocked: boolean;
-  sources: Array<Pick<StudioContextSourceSnapshot, "id" | "type" | "contentVersion">>;
+  sources: Array<Pick<StudioContextSourceSnapshot, "id" | "type" | "contentVersion" | "sourceKind">>;
 }): string {
   return JSON.stringify({
     conversationInstructionVersion: input.conversationInstructionVersion,
@@ -95,6 +98,7 @@ export function studioContextFingerprintPayload(input: {
         id: source.id,
         type: source.type,
         contentVersion: source.contentVersion,
+        sourceKind: source.sourceKind ?? null,
       }))
       .sort((left, right) => `${left.type}:${left.id}`.localeCompare(`${right.type}:${right.id}`)),
   });
@@ -104,18 +108,18 @@ export function sameStudioContextSelection(
   left: {
     conversationInstructionVersion: string | null;
     conversationInstructionsLocked: boolean;
-    sources: Array<Pick<StudioContextSourceSnapshot, "id" | "type">>;
+    sources: Array<Pick<StudioContextSourceSnapshot, "id" | "type" | "sourceKind">>;
   },
   right: {
     conversationInstructionVersion: string | null;
     conversationInstructionsLocked: boolean;
-    sources: Array<Pick<StudioContextSourceSnapshot, "id" | "type">>;
+    sources: Array<Pick<StudioContextSourceSnapshot, "id" | "type" | "sourceKind">>;
   }
 ): boolean {
   if (left.conversationInstructionVersion !== right.conversationInstructionVersion) return false;
   if (left.conversationInstructionsLocked !== right.conversationInstructionsLocked) return false;
   const keys = (receipt: typeof left) => receipt.sources
-    .map((source) => `${source.type}:${source.id}`)
+    .map((source) => `${source.type}:${source.id}:${source.sourceKind ?? ""}`)
     .sort()
     .join("|");
   return keys(left) === keys(right);
@@ -127,11 +131,14 @@ export function renderStudioContextUpdate(state: StudioContextState): string {
     : "<conversation_instructions empty=\"true\" />";
   const selectedContext = state.sources.length
     ? `<selected_context>\n${state.sources.map((source) => (
-        `<source id="${xmlAttribute(source.id)}" title="${xmlAttribute(source.title)}" type="${source.type}" version="${source.contentVersion}">\n${cdata(source.content)}\n</source>`
+        `<source id="${xmlAttribute(source.id)}" title="${xmlAttribute(source.title)}" type="${source.type}"${source.sourceKind ? ` source_kind="${xmlAttribute(source.sourceKind)}"` : ""} version="${source.contentVersion}">\n${cdata(source.content)}\n</source>`
       )).join("\n\n")}\n</selected_context>`
     : "<selected_context empty=\"true\" />";
+  const artifactContract = state.sources.some((source) => source.sourceKind === "predefined_episodes")
+    ? `<artifact_contract kind="predefined_episode">\n${cdata(PREDEFINED_PRODUCTION_FACTS_CONTRACT)}\n</artifact_contract>`
+    : "";
 
-  return `<context_update fingerprint="${state.fingerprint}" replaces_prior_context="true">\n${instructions}\n\n${selectedContext}\n</context_update>`;
+  return `<context_update fingerprint="${state.fingerprint}" replaces_prior_context="true">\n${instructions}\n\n${selectedContext}${artifactContract ? `\n\n${artifactContract}` : ""}\n</context_update>`;
 }
 
 export function renderStudioWriterRequest(content: string, contextState?: StudioContextState): string {

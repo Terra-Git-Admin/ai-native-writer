@@ -15,6 +15,7 @@ import {
 
 const base = `Episode 9
 
+(Narrative Day: Unknown | Transition: Unknown)
 Seq 1 — Cafe | night | A, B
 (Drama: A pressures B to admit the truth; B moves from avoidance to reluctant disclosure when denial is no longer possible.)
 (Visual: A sets the cleaning cloth across B's folded receipt.)
@@ -24,6 +25,7 @@ B (looking away): "Yes." [quiet]`;
 
 const dialogueEnhanced = `Episode 9
 
+(Narrative Day: Unknown | Transition: Unknown)
 Seq 1 — Cafe | night | A, B
 (Drama: A pressures B to admit the truth; B moves from avoidance to reluctant disclosure when denial is no longer possible.)
 (Visual: A sets the cleaning cloth across B's folded receipt.)
@@ -34,6 +36,7 @@ A: "That wasn't my question." [controlled]`;
 
 const visualEnhanced = `Episode 9
 
+(Narrative Day: Unknown | Transition: Unknown)
 Seq 1 — Cafe | night | A, B
 (Drama: A pressures B to admit the truth; B moves from avoidance to reluctant disclosure when denial is no longer possible.)
 (Visual: A pins B's folded receipt beneath the cleaning cloth and leaves his palm there.)
@@ -172,6 +175,7 @@ const categoryFixtures = [
 for (const [category, visual, intention] of categoryFixtures) {
   const fixture = `Episode 1
 
+(Narrative Day: Unknown | Transition: Unknown)
 Seq 1 — Test space | night | Lead
 (Drama: Immediate pressure forces the lead to choose a tactic; the choice changes the balance before the sequence ends.)
 ${visual}
@@ -182,6 +186,7 @@ ${intention}`;
 
 const diverseSequences = `Episode 12
 
+(Narrative Day: Unknown | Transition: Unknown)
 Seq 1 — Office | morning | Ava, Ben
 (Drama: Ben challenges Ava's authority; she moves from controlled restraint to open resistance when he threatens her team.)
 AVA: "Leave them out of this." [controlled]

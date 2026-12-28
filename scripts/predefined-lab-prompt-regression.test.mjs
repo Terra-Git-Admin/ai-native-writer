@@ -45,7 +45,7 @@ assert.match(prompts, /character named in Intention must drive the paired Visual
 assert.match(prompts, /Every sequence gets one Drama line and one Intention attached to its strongest key Visual/);
 assert.match(prompts, /Other Visual lines remain unpaired/);
 assert.match(prompts, /choose a better-supported key Visual rather than inventing a motive/);
-assert.match(prompts, /Predefined Lab Sequence Annotation \+ Fidelity Finisher prompt v2\.4/);
+assert.match(prompts, /Predefined Lab Sequence Annotation \+ Fidelity Finisher prompt v2\.5/);
 assert.match(prompts, /Do not use Visual count as the annotation count/);
 assert.match(prompts, /one Drama and one adjacent key-Visual\/Intention pair in every sequence/);
 assert.match(prompts, /Never emit an unlabeled standalone action in parentheses/);
@@ -88,7 +88,8 @@ assert.match(dialogue, /Do not manufacture a surveillance cue, suspicious vehicl
 assert.doesNotMatch(dialogue, /Source Speech Ledger/);
 assert.doesNotMatch(dialogue, /Communication Intent/);
 
-assert.match(draft, /episode writer v1\.19/);
+assert.match(draft, /episode writer v1\.21/);
+assert.match(draft, /\$\{PREDEFINED_PRODUCTION_FACTS_CONTRACT\}/);
 assert.match(draft, /first non-empty output line must be exactly Episode N/i);
 assert.match(draft, /\$\{PREDEFINED_REVEAL_MARKER_RULES\}/);
 assert.match(draft, /\$\{PREDEFINED_DRAMA_LINE_RULES\}/);
@@ -230,9 +231,9 @@ assert.match(route, /PREDEFINED_LAB_FORCED_GEMINI_31_MODES[\s\S]*"predef_lab_int
 
 assert.match(seeds, /Predefined Lab: Build Key Beats v1\.13/);
 assert.match(seeds, /Predefined Lab: Dialogue Design v1\.12/);
-assert.match(seeds, /Predefined Lab: Write Episode Draft v1\.19/);
+assert.match(seeds, /Predefined Lab: Write Episode Draft v1\.21/);
 assert.match(seeds, /Predefined Lab: Iterate Draft v1\.17/);
-assert.match(seeds, /Predefined Lab: Sequence Annotation \+ Fidelity Finisher v2\.4/);
+assert.match(seeds, /Predefined Lab: Sequence Annotation \+ Fidelity Finisher v2\.5/);
 assert.match(seeds, /Predefined Lab: Dialogue Enhancer v1\.17/);
 assert.match(seeds, /Predefined Lab: Visual Enhancer v1\.13/);
 

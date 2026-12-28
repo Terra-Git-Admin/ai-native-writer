@@ -1,5 +1,5 @@
 import { tiptapJsonToTagged } from "@/lib/ai/context-engine";
-import { filterTiptapEpisodesByExcludedUids, parsePredefinedProductionFacts } from "./tiptap-parser";
+import { filterTiptapEpisodesByExcludedUids } from "./tiptap-parser";
 import type { WriterExport } from "./writer-export";
 
 export function projectReleasedEpisodesFromExport(
@@ -19,7 +19,7 @@ export function projectReleasedEpisodesFromExport(
       items: remainingItems,
       contentJson: filteredContent,
       contentTagged: tiptapJsonToTagged(filteredContent),
-      productionFacts: parsePredefinedProductionFacts(filteredContent),
+      productionFacts: source.predefinedEpisodes.productionFacts.filter((episode) => remainingNumbers.has(episode.episodeNumber)),
     },
     episodeRange: source.episodeRange ? {
       ...source.episodeRange,

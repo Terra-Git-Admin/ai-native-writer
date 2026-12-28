@@ -195,7 +195,7 @@ export function parseWriterEntityItems(
 export function parseEpisodeHeading(
   text: string
 ): { episodeNumber: number; title: string } | null {
-  const match = text.match(/^Episode\s+(\d+)(?:\s*[:\u2014\u2013-]\s*(.*))?$/i);
+  const match = text.match(/^Episode\s+(\d+)(?:\s*(?:[:\u2014\u2013-]|\/{2,})\s*(.*))?$/i);
   if (!match) return null;
   const episodeNumber = Number(match[1]);
   if (!Number.isInteger(episodeNumber)) return null;
@@ -667,7 +667,10 @@ function narrativeDayFromMarker(
     ?? (/next\s+(?:day|morning|evening)|following\s+day/.test(normalizedTransition) ? "Next day" : null)
     ?? (/later(?:\s+(?:that|the|same))?\s+(?:day|morning|afternoon|evening|night)|^later$/.test(normalizedTransition) ? "Later same day" : null)
     ?? "Unknown";
-  return { day: first[1].trim(), transition: transition as NarrativeTransition };
+  const rawDay = first[1].trim();
+  const signedDay = rawDay.match(/^Day\s+([+-]?\d+)$/i);
+  const day = signedDay ? `Day ${Number(signedDay[1])}` : "Unknown";
+  return { day, transition: transition as NarrativeTransition };
 }
 
 function productionEventFromMarker(marker: string): ProductionFactEvent | null {
@@ -782,7 +785,7 @@ export function parsePredefinedProductionFacts(
       }
     }
 
-    const sequenceMatch = stripTaggedLine(line).match(/^Seq\s+(\d+)\s*[\u2014\u2013-]/i);
+    const sequenceMatch = stripTaggedLine(line).match(/^Seq\s+(\d+)\s*[\u2014\u2013?\uFFFD-]/i);
     if (sequenceMatch) {
       flushSequence();
       sequence = {

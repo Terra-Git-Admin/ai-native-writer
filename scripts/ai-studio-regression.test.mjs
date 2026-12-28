@@ -34,7 +34,9 @@ assert.ok(!studio.includes("STORY_THREAD_PROMPTS"), "Agent-specific Story Thread
 assert.ok(!studio.includes('id: "research_agent"'), "Unavailable agents must remain hidden in the MVP.");
 assert.ok(!studio.includes('id: "outsiders_perspective"'), "Unavailable agents must remain hidden in the MVP.");
 assert.ok(!studio.includes('id="studio-agent"'), "The MVP must not show a selector for unavailable agents.");
-includes(prompts, "PLOTPIX AI STUDIO - CORE v1.1", "Studio must use the current dedicated core prompt.");
+includes(prompts, "PLOTPIX AI STUDIO - CORE v1.4", "Studio must use the current dedicated core prompt.");
+includes(prompts, "⚠ TEMPORAL COMPRESSION REVIEW", "The shared plot audit must visibly flag sustained same-day episode runs.");
+includes(prompts, "If 4 or more consecutive episodes remain on one narrative day", "Studio plot audits must review sustained same-day compression without forcing a jump.");
 includes(studio, "Document Studio", "The document-scoped surface must use the Document Studio name.");
 assert.ok(!studio.includes("No models available"), "The Studio header must not expose model configuration.");
 includes(studio, 'DEFAULT_STUDIO_MODEL_ID = "gemini-3.1-pro-preview"', "Studio must default to Gemini 3.1 without exposing a model picker.");
@@ -66,6 +68,8 @@ includes(prompts, "An unqualified follow-up transformation", "The Studio prompt 
 includes(prompts, "return only the explanation", "Explanation-only requests must not include an unsolicited corrected draft.");
 includes(prompts, "apply every item", "Explicit writer mappings must be applied completely.");
 includes(seedPrompts, '{ id: "studio"', "The production prompt seed must register and refresh the Studio prompt.");
+includes(seedPrompts, 'label: "PlotPix AI Studio Core v1.4"', "The production Studio seed label must match the prompt version.");
+includes(seedPrompts, 'label: "Plot Integrity Audit v1.1"', "The production plot-audit seed label must match the prompt version.");
 includes(contentProfile, 'if (promptId === "studio") return basePrompt;', "Studio must not receive an implicit orientation contract.");
 includes(historyRoute, "export async function PATCH", "Persisted Studio messages must be editable.");
 includes(historyRoute, "afterId", "Rerun must be able to truncate later Studio messages.");

@@ -44,10 +44,25 @@ const contextState: StudioContextState = {
     id: "predefined-tab",
     title: "Predefined Episodes",
     type: "document_tab",
+    sourceKind: "predefined_episodes",
     contentVersion: "source-v1",
     content: "OLD VERSION: Ray checks Satsuki's wrist and asks her to marry him by noon.",
   }],
 };
+
+const predefinedUpdate = renderStudioContextUpdate(contextState);
+assert.match(predefinedUpdate, /<artifact_contract kind="predefined_episode">/);
+assert.match(predefinedUpdate, /Narrative Day/);
+assert.match(predefinedUpdate, /Appearance Requirement/);
+assert.match(predefinedUpdate, /Continuity Fact/);
+assert.match(predefinedUpdate, /Appearance Effect/);
+assert.match(predefinedUpdate, /Group Requirement/);
+
+const nonPredefinedUpdate = renderStudioContextUpdate({
+  ...contextState,
+  sources: contextState.sources.map((source) => ({ ...source, sourceKind: "characters" })),
+});
+assert.ok(!nonPredefinedUpdate.includes("<artifact_contract"));
 
 const revisedEpisode = `SEQ 2 — CITY MARRIAGE REGISTRY STEPS
 SATSUKI: "Let me go!" [panicked, furious]
@@ -128,6 +143,18 @@ const fingerprintB = studioContextFingerprintPayload({
   ],
 });
 assert.equal(fingerprintA, fingerprintB, "context fingerprints must not depend on selection order");
+assert.notEqual(
+  fingerprintA,
+  studioContextFingerprintPayload({
+    conversationInstructionVersion: null,
+    conversationInstructionsLocked: false,
+    sources: [
+      { id: "a", type: "document_tab", sourceKind: "predefined_episodes", contentVersion: "1" },
+      { id: "b", type: "attachment", contentVersion: "2" },
+    ],
+  }),
+  "the selected tab kind must participate in the context fingerprint"
+);
 
 assert.equal(
   sameStudioContextSelection(
