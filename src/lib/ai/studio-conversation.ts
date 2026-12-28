@@ -24,9 +24,31 @@ export interface StudioConversationMessage {
   role: "user" | "assistant";
   content: string;
   contextState?: StudioContextState;
+  canvasBeatContext?: {
+    canvasMessageId: string;
+    beatId: string;
+    label: string;
+    body: string;
+    relation: string;
+    laneLabel: string;
+    stageLabel: string;
+    sourceRefs: Array<{ id: string; title: string; type: string }>;
+    causes: Array<{ id: string; label: string; relation: string }>;
+    effects: Array<{ id: string; label: string; relation: string }>;
+    setupPayoffs: Array<{
+      id: string;
+      label: string;
+      direction: "setup" | "payoff";
+    }>;
+    diagnostics: string[];
+  };
 }
 
-export type StudioRequestIntent = "explain" | "transform" | "general";
+export type StudioRequestIntent =
+  | "explain"
+  | "transform"
+  | "visualize"
+  | "general";
 
 interface TiptapNode {
   type?: string;
@@ -63,7 +85,8 @@ export function tiptapJsonToStudioText(contentJson: string | null): string {
     }
     if (node.type === "listItem") {
       const text = textOf(node).trim();
-      if (text) lines.push(`${parent?.type === "orderedList" ? "1." : "-"} ${text}`);
+      if (text)
+        lines.push(`${parent?.type === "orderedList" ? "1." : "-"} ${text}`);
       return;
     }
     node.content?.forEach((child) => walk(child, node));
@@ -100,7 +123,9 @@ export function studioContextFingerprintPayload(input: {
         contentVersion: source.contentVersion,
         sourceKind: source.sourceKind ?? null,
       }))
-      .sort((left, right) => `${left.type}:${left.id}`.localeCompare(`${right.type}:${right.id}`)),
+      .sort((left, right) =>
+        `${left.type}:${left.id}`.localeCompare(`${right.type}:${right.id}`),
+      ),
   });
 }
 
@@ -128,7 +153,7 @@ export function sameStudioContextSelection(
 export function renderStudioContextUpdate(state: StudioContextState): string {
   const instructions = state.conversationInstructions.trim()
     ? `<conversation_instructions>\n<instruction locked="${state.conversationInstructionsLocked}">\n${cdata(state.conversationInstructions.trim())}\n</instruction>\n</conversation_instructions>`
-    : "<conversation_instructions empty=\"true\" />";
+    : '<conversation_instructions empty="true" />';
   const selectedContext = state.sources.length
     ? `<selected_context>\n${state.sources.map((source) => (
         `<source id="${xmlAttribute(source.id)}" title="${xmlAttribute(source.title)}" type="${source.type}"${source.sourceKind ? ` source_kind="${xmlAttribute(source.sourceKind)}"` : ""} version="${source.contentVersion}">\n${cdata(source.content)}\n</source>`
@@ -141,28 +166,83 @@ export function renderStudioContextUpdate(state: StudioContextState): string {
   return `<context_update fingerprint="${state.fingerprint}" replaces_prior_context="true">\n${instructions}\n\n${selectedContext}${artifactContract ? `\n\n${artifactContract}` : ""}\n</context_update>`;
 }
 
-export function renderStudioWriterRequest(content: string, contextState?: StudioContextState): string {
+export function renderStudioWriterRequest(
+  content: string,
+  contextState?: StudioContextState,
+  canvasBeatContext?: StudioConversationMessage["canvasBeatContext"],
+): string {
   const request = `<writer_request>\n${cdata(content)}\n</writer_request>`;
-  return contextState ? `${renderStudioContextUpdate(contextState)}\n\n${request}` : request;
+  const selectedBeat = canvasBeatContext
+    ? `<selected_canvas_beat canvas_message_id="${xmlAttribute(canvasBeatContext.canvasMessageId)}" beat_id="${xmlAttribute(canvasBeatContext.beatId)}" relation="${xmlAttribute(canvasBeatContext.relation)}" lane="${xmlAttribute(canvasBeatContext.laneLabel)}" stage="${xmlAttribute(canvasBeatContext.stageLabel)}">\n<label>${cdata(canvasBeatContext.label)}</label>\n<body>${cdata(canvasBeatContext.body)}</body>\n<diagnostics>${canvasBeatContext.diagnostics.map(cdata).join(" | ")}</diagnostics>\n<causes>\n${canvasBeatContext.causes.map((beat) => `<beat id="${xmlAttribute(beat.id)}" relation="${xmlAttribute(beat.relation)}">${cdata(beat.label)}</beat>`).join("\n")}\n</causes>\n<effects>\n${canvasBeatContext.effects.map((beat) => `<beat id="${xmlAttribute(beat.id)}" relation="${xmlAttribute(beat.relation)}">${cdata(beat.label)}</beat>`).join("\n")}\n</effects>\n<setup_payoffs>\n${canvasBeatContext.setupPayoffs.map((beat) => `<beat id="${xmlAttribute(beat.id)}" direction="${beat.direction}">${cdata(beat.label)}</beat>`).join("\n")}\n</setup_payoffs>\n<sources>\n${canvasBeatContext.sourceRefs.map((source) => `<source id="${xmlAttribute(source.id)}" title="${xmlAttribute(source.title)}" type="${xmlAttribute(source.type)}" />`).join("\n")}\n</sources>\n</selected_canvas_beat>`
+    : "";
+  return [
+    contextState ? renderStudioContextUpdate(contextState) : "",
+    selectedBeat,
+    request,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
-export function buildStudioRequestMessages(messages: StudioConversationMessage[]): Array<{
+export function buildStudioRequestMessages(
+  messages: StudioConversationMessage[],
+): Array<{
   role: "user" | "assistant";
   content: string;
 }> {
   return messages.map((message) => ({
     role: message.role,
-    content: message.role === "user"
-      ? renderStudioWriterRequest(message.content, message.contextState)
-      : message.content,
+    content:
+      message.role === "user"
+        ? renderStudioWriterRequest(
+            message.content,
+            message.contextState,
+            message.canvasBeatContext,
+          )
+        : message.content,
   }));
 }
 
-export function classifyStudioRequestIntent(value: string): StudioRequestIntent {
+export function classifyStudioRequestIntent(
+  value: string,
+): StudioRequestIntent {
   const normalized = value.trim().toLowerCase();
-  const asksForTextChange = /\b(rewrite|revise|update|change|remove|replace|shorten|expand|fix|format|write|draft|create|generate)\b/.test(normalized);
+  const canvasReference =
+    /\b(canvas(?:\s+view)?|visuali[sz](?:e|ation)|causal\s+lanes?|story\s+map|view\s+mode)\b/;
+  const negatesCanvas =
+    /\b(?:do\s+not|don't|dont|without|no)\b[^.!?\n]{0,40}\b(?:canvas|visuali[sz](?:e|ation)|story\s+map|causal\s+lanes?)\b/.test(
+      normalized,
+    );
+  const asksAboutCanvas =
+    /^(?:what|why|how|when|where|who|can|could|would|is|are|do|does)\b[^.!?\n]{0,80}\b(?:canvas(?:\s+view)?|view\s+mode|story\s+map)\b/.test(
+      normalized,
+    );
+  const explicitCanvasAction =
+    /\b(?:show|open|switch|use|create|build|render|map|turn|put|lay\s+out|visuali[sz]e)\b[^.!?\n]{0,50}\b(?:canvas(?:\s+view)?|visuali[sz]ation|causal\s+lanes?|story\s+map|view\s+mode)\b/.test(
+      normalized,
+    ) ||
+    /\bvisuali[sz]e\b[^.!?\n]{0,40}\b(?:this|these|the|story|plot|episode|characters?|relationships?|beats?|threads?)\b/.test(
+      normalized,
+    ) ||
+    /^(?:please\s+)?(?:canvas(?:\s+view)?|causal\s+lanes?|story\s+map|view\s+mode)\b[^.!?\n]{0,30}\b(?:this|these|story|plot|episode|characters?|relationships?|beats?|threads?)\b/.test(
+      normalized,
+    );
+  if (
+    canvasReference.test(normalized) &&
+    explicitCanvasAction &&
+    !negatesCanvas &&
+    !asksAboutCanvas
+  )
+    return "visualize";
+  const asksForTextChange =
+    /\b(rewrite|revise|update|change|remove|replace|shorten|expand|fix|format|write|draft|create|generate)\b/.test(
+      normalized,
+    );
   if (asksForTextChange) return "transform";
-  const asksForExplanation = /^(why\b|explain\b|how did\b|how could\b|what (?:part|caused|made|else is wrong)\b|did i ask\b)/.test(normalized);
+  const asksForExplanation =
+    /^(why\b|explain\b|how did\b|how could\b|what (?:part|caused|made|else is wrong)\b|did i ask\b)/.test(
+      normalized,
+    );
   return asksForExplanation ? "explain" : "general";
 }
 
@@ -185,7 +265,9 @@ export function sanitizeStudioOutput(value: string): string {
 export function requireStudioOutput(value: string): string {
   const content = value.trim();
   if (!content) {
-    throw new Error("Studio received no text from the AI provider. Check the provider credentials and try again.");
+    throw new Error(
+      "Studio received no text from the AI provider. Check the provider credentials and try again.",
+    );
   }
   return content;
 }

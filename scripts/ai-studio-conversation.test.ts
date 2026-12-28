@@ -15,22 +15,42 @@ import {
 const tiptap = JSON.stringify({
   type: "doc",
   content: [
-    { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Predefined Episodes" }] },
-    { type: "heading", attrs: { level: 3 }, content: [{ type: "text", text: "Episode 1: The Stranger's Vow" }] },
-    { type: "paragraph", content: [{ type: "text", text: "Satsuki refuses Shin." }] },
+    {
+      type: "heading",
+      attrs: { level: 1 },
+      content: [{ type: "text", text: "Predefined Episodes" }],
+    },
+    {
+      type: "heading",
+      attrs: { level: 3 },
+      content: [{ type: "text", text: "Episode 1: The Stranger's Vow" }],
+    },
+    {
+      type: "paragraph",
+      content: [{ type: "text", text: "Satsuki refuses Shin." }],
+    },
     {
       type: "bulletList",
-      content: [{
-        type: "listItem",
-        content: [{ type: "paragraph", content: [{ type: "text", text: "Ray stops him. [composed, decisive]" }] }],
-      }],
+      content: [
+        {
+          type: "listItem",
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                { type: "text", text: "Ray stops him. [composed, decisive]" },
+              ],
+            },
+          ],
+        },
+      ],
     },
   ],
 });
 
 assert.equal(
   tiptapJsonToStudioText(tiptap),
-  "Predefined Episodes\nEpisode 1: The Stranger's Vow\nSatsuki refuses Shin.\n- Ray stops him. [composed, decisive]"
+  "Predefined Episodes\nEpisode 1: The Stranger's Vow\nSatsuki refuses Shin.\n- Ray stops him. [composed, decisive]",
 );
 assert.ok(!tiptapJsonToStudioText(tiptap).includes("[H3]"));
 assert.ok(!tiptapJsonToStudioText(tiptap).includes("[P]"));
@@ -84,21 +104,67 @@ const requestMessages = buildStudioRequestMessages([
 
 assert.equal(requestMessages.length, 3);
 assert.equal(
-  requestMessages.filter((message) => message.content.includes("OLD VERSION")).length,
+  requestMessages.filter((message) => message.content.includes("OLD VERSION"))
+    .length,
   1,
-  "unchanged source text must appear only at the turn that introduced it"
+  "unchanged source text must appear only at the turn that introduced it",
 );
-assert.ok(requestMessages[1].content.includes("I'll marry her."), "the revised assistant draft must remain in ordered history");
-assert.ok(!requestMessages[2].content.includes("OLD VERSION"), "a formatting follow-up must not receive a fresh old source snapshot");
-assert.match(requestMessages[2].content, /<writer_request>[\s\S]*Remove the \[P\]/);
+assert.ok(
+  requestMessages[1].content.includes("I'll marry her."),
+  "the revised assistant draft must remain in ordered history",
+);
+assert.ok(
+  !requestMessages[2].content.includes("OLD VERSION"),
+  "a formatting follow-up must not receive a fresh old source snapshot",
+);
+assert.match(
+  requestMessages[2].content,
+  /<writer_request>[\s\S]*Remove the \[P\]/,
+);
 
-assert.equal(classifyStudioRequestIntent("Why did you revert to the original text?"), "explain");
-assert.equal(classifyStudioRequestIntent("Explain the problem and rewrite sequence 3."), "transform");
-assert.equal(classifyStudioRequestIntent("Remove the formatting tags."), "transform");
+assert.equal(
+  classifyStudioRequestIntent("Why did you revert to the original text?"),
+  "explain",
+);
+assert.equal(
+  classifyStudioRequestIntent("Explain the problem and rewrite sequence 3."),
+  "transform",
+);
+assert.equal(
+  classifyStudioRequestIntent("Remove the formatting tags."),
+  "transform",
+);
+assert.equal(
+  classifyStudioRequestIntent("Show this episode in canvas view."),
+  "visualize",
+);
+assert.equal(
+  classifyStudioRequestIntent(
+    "Create a canvas for these character relationships.",
+  ),
+  "visualize",
+);
+assert.equal(
+  classifyStudioRequestIntent("Visualize this story as causal lanes."),
+  "visualize",
+);
+assert.equal(
+  classifyStudioRequestIntent("Open view mode for these plot threads."),
+  "visualize",
+);
+assert.equal(classifyStudioRequestIntent("What is canvas view?"), "general");
+assert.equal(
+  classifyStudioRequestIntent("Do not use canvas view. Rewrite the ending."),
+  "transform",
+);
+assert.equal(
+  classifyStudioRequestIntent("The painter stretches canvas in episode 2."),
+  "general",
+);
 assert.throws(
   () => requireStudioOutput("  \n"),
   /received no text from the AI provider/,
-  "provider failures that collapse to an empty text stream must surface as a visible Studio error"
+  "provider failures that collapse to an empty text stream must surface as a visible Studio error",
 );
 
 const taggedRevision = `[H3] Episode 1: The Stranger's Vow
@@ -112,9 +178,18 @@ const taggedRevision = `[H3] Episode 1: The Stranger's Vow
 const sanitized = sanitizeStudioOutput(taggedRevision);
 assert.ok(!sanitized.includes("[H3] Episode"));
 assert.ok(!sanitized.includes("[UL] SATSUKI"));
-assert.ok(sanitized.includes("[panicked, furious]"), "story-performance annotations must survive tag cleanup");
-assert.ok(sanitized.includes("[composed, decisive]"), "story-performance annotations must survive tag cleanup");
-assert.ok(sanitized.includes("[P] literal tag example"), "literal examples inside code fences must survive cleanup");
+assert.ok(
+  sanitized.includes("[panicked, furious]"),
+  "story-performance annotations must survive tag cleanup",
+);
+assert.ok(
+  sanitized.includes("[composed, decisive]"),
+  "story-performance annotations must survive tag cleanup",
+);
+assert.ok(
+  sanitized.includes("[P] literal tag example"),
+  "literal examples inside code fences must survive cleanup",
+);
 
 const emptyUpdate = renderStudioContextUpdate({
   ...contextState,
@@ -167,10 +242,10 @@ assert.equal(
       conversationInstructionVersion: "instructions",
       conversationInstructionsLocked: false,
       sources: [{ id: "predefined-tab", type: "document_tab" }],
-    }
+    },
   ),
   true,
-  "legacy receipts must be matched by active source identity because their tagged-content hashes are incompatible with plain-text hashes"
+  "legacy receipts must be matched by active source identity because their tagged-content hashes are incompatible with plain-text hashes",
 );
 
 console.log("AI Studio conversation behavior checks passed.");
