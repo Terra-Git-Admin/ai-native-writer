@@ -740,9 +740,10 @@ export default function AIStudioWorkspace({
     requestControllerRef.current?.abort();
   }, []);
 
-  const handleSubmit = useCallback(async () => {
-    const content = input.trim();
+  const handleSubmit = useCallback(async (overrideContent?: string) => {
+    const content = (overrideContent ?? input).trim();
     if (!content || isStreaming) return;
+    setCanvasOpen(false);
     setInput("");
     window.localStorage.setItem(draftStorageKey(documentId), "");
     try {
@@ -1032,7 +1033,7 @@ export default function AIStudioWorkspace({
               <h2 className="text-base font-semibold text-foreground">{defaultCanvasTab ? "Visualize your existing plots" : "Add story context to begin"}</h2>
               <p className="mt-2 text-sm text-muted-foreground">{defaultCanvasTab ? `Story Visualizer will use ${defaultCanvasTab.title} from this document.` : "Canvas needs Microdrama Plots, Predefined Episodes, or story context you select."}</p>
               {defaultCanvasTab ? (
-                <button type="button" onClick={() => { setCanvasOpen(false); setInput("Visualize the story spine, characters, and story threads."); queueMicrotask(() => inputRef.current?.focus()); }} className="mt-4 rounded-md bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">Prepare story map</button>
+                <button type="button" disabled={isStreaming} onClick={() => void handleSubmit("Visualize the story spine, characters, and story threads.")} className="mt-4 rounded-md bg-indigo-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{isStreaming ? "Creating story map…" : "Create story map"}</button>
               ) : (
                 <button type="button" onClick={() => { setPanelOpen(true); setPickerOpen(true); }} className="mt-4 rounded-md border border-border px-4 py-2 text-xs font-semibold">Add context</button>
               )}
