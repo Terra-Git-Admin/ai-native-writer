@@ -367,6 +367,13 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
   let lastPartialWrite = 0;
   const requestIntent = classifyStudioRequestIntent(request.userContent);
   try {
+    const canvasSources =
+      requestIntent === "visualize"
+        ? canvasContextSources(request.userMetadata?.sources)
+        : [];
+    if (requestIntent === "visualize" && canvasSources.length === 0) {
+      throw new Error("Canvas needs selected story context. Add Microdrama Plots or Predefined Episodes and try again.");
+    }
     const promptId = requestIntent === "visualize" ? "studio_canvas" : "studio";
     const promptRow = await db.query.prompts.findFirst({
       where: eq(prompts.id, promptId),
@@ -401,10 +408,6 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
     let studioCanvas: StudioCanvasV3 | null = null;
 
     if (requestIntent === "visualize") {
-      const sources = canvasContextSources(request.userMetadata?.sources);
-      if (!sources.length) {
-        throw new Error("Canvas requires at least one selected context source.");
-      }
       const result = await generateText({
         model,
         system: systemPrompt,
@@ -428,7 +431,7 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
             : createHash("sha256")
                 .update(JSON.stringify(request.messages))
                 .digest("hex"),
-        sources,
+        sources: canvasSources,
       });
       content = studioCanvas.summary;
       runner.buffer = content;

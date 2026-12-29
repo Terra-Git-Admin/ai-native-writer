@@ -27,6 +27,7 @@ import StudioCanvasView from "@/components/ai/StudioCanvasView";
 import {
   buildStudioRequestMessages,
   classifyStudioRequestIntent,
+  selectDefaultStudioCanvasTab,
   studioContextFingerprintPayload,
   tiptapJsonToStudioText,
   type StudioContextSourceSnapshot,
@@ -201,6 +202,7 @@ export default function UnifiedStudioWorkspace({
   const [activeCanvasMessageId, setActiveCanvasMessageId] = useState<
     string | null
   >(null);
+  const [canvasOpen, setCanvasOpen] = useState(false);
   const [selectedCanvasBeatId, setSelectedCanvasBeatId] = useState<
     string | null
   >(null);
@@ -258,9 +260,9 @@ export default function UnifiedStudioWorkspace({
     setWorkspace(payload.workspace);
     setMessages(payload.messages);
       const latestMessage = payload.messages[payload.messages.length - 1];
-      setActiveCanvasMessageId(
-        latestMessage && messageCanvas(latestMessage) ? latestMessage.id : null,
-      );
+      const latestCanvas = latestMessage ? messageCanvas(latestMessage) : null;
+      setActiveCanvasMessageId(latestCanvas ? latestMessage.id : null);
+      setCanvasOpen(Boolean(latestCanvas));
       setSelectedCanvasBeatId(null);
       setSelectedCanvasBeat(null);
     setContextRefs(payload.contextRefs);
@@ -619,6 +621,7 @@ export default function UnifiedStudioWorkspace({
     const content = (overrideContent ?? input).trim();
     if (!workspace || !content || activeRunId) return;
     setError(null);
+    const requestIntent = classifyStudioRequestIntent(content);
     const snapshots: StudioContextSourceSnapshot[] = [];
     for (const ref of contextRefs) {
       const text = tiptapJsonToStudioText(ref.content).trim();
@@ -644,6 +647,31 @@ export default function UnifiedStudioWorkspace({
         contentVersion: await sha256(attachment.content),
       });
     }
+    let autoSelectedCanvasSource = false;
+    if (
+      requestIntent === "visualize" &&
+      snapshots.length === 0 &&
+      scope === "document"
+    ) {
+      const tab = selectDefaultStudioCanvasTab(tabs);
+      const text = tab ? tiptapJsonToStudioText(tab.content).trim() : "";
+      if (tab && text) {
+        snapshots.push({
+          id: tab.id,
+          title: tab.title,
+          type: "document_tab",
+          sourceKind: tab.type,
+          content: text,
+          contentVersion: await sha256(`${String(tab.updatedAt ?? "")}:${text}`),
+        });
+        autoSelectedCanvasSource = true;
+      }
+    }
+    if (requestIntent === "visualize" && snapshots.length === 0) {
+      setError("Add Microdrama Plots, Predefined Episodes, or selected story context to create a story map.");
+      setCanvasOpen(true);
+      return;
+    }
     const trimmedInstructions = instructions.trim();
     const instructionVersion = trimmedInstructions
       ? await sha256(`${instructionsLocked}:${trimmedInstructions}`)
@@ -667,7 +695,11 @@ export default function UnifiedStudioWorkspace({
       conversationInstructionsLocked: instructionsLocked,
       sources: snapshots,
       contextFingerprint: fingerprint,
-      contextDisposition: forceContextRefresh ? "updated" : "reused",
+      contextDisposition: autoSelectedCanvasSource
+        ? "auto_selected_plot"
+        : forceContextRefresh
+          ? "updated"
+          : "reused",
       studioContext: contextState,
         ...(selectedCanvasBeat
           ? {
@@ -711,7 +743,7 @@ export default function UnifiedStudioWorkspace({
           messages: requestMessages,
           userContent: content,
           userMetadata,
-          requestIntent: classifyStudioRequestIntent(content),
+          requestIntent,
         },
       }),
     });
@@ -748,6 +780,7 @@ export default function UnifiedStudioWorkspace({
       scope,
       selectedCanvasBeat,
       subscribe,
+      tabs,
       thinkingEnabled,
       workspace,
     ],
@@ -899,6 +932,7 @@ export default function UnifiedStudioWorkspace({
   }, [loadWorkspace, scope, workspace]);
 
   const openCanvas = useCallback((messageId: string) => {
+    setCanvasOpen(true);
     setActiveCanvasMessageId(messageId);
     setSelectedCanvasBeatId(null);
     setSelectedCanvasBeat(null);
@@ -914,6 +948,7 @@ export default function UnifiedStudioWorkspace({
       setSelectedCanvasBeat(context);
       setSelectedCanvasBeatId(null);
       setActiveCanvasMessageId(null);
+      setCanvasOpen(false);
     },
     [messages],
   );
@@ -938,6 +973,8 @@ export default function UnifiedStudioWorkspace({
     scope === "document"
       ? tabs.filter((tab) => tab.type !== "ai_studio")
       : pickerTabs.filter((tab) => tab.type !== "ai_studio");
+  const defaultCanvasTab =
+    scope === "document" ? selectDefaultStudioCanvasTab(tabs) : null;
   const canvasMessages = messages.filter(
     (message) => message.role === "assistant" && messageCanvas(message),
   );
@@ -1066,40 +1103,46 @@ export default function UnifiedStudioWorkspace({
           </div>
         </header>
 
-        {canvasMessages.length > 0 && (
-          <nav
-            className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-4 sm:px-6"
-            aria-label="Studio view"
-          >
+        <nav
+          className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-4 sm:px-6"
+          aria-label="Studio view"
+        >
             <button
               type="button"
               onClick={() => {
+                setCanvasOpen(false);
                 setActiveCanvasMessageId(null);
                 setSelectedCanvasBeatId(null);
               }}
-              aria-pressed={!activeCanvas}
-              className={`min-h-9 cursor-pointer rounded-md px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${!activeCanvas ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-200" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+              aria-pressed={!canvasOpen}
+              className={`min-h-9 cursor-pointer rounded-md px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${!canvasOpen ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-200" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
             >
               Conversation
             </button>
             <button
               type="button"
-              onClick={() =>
-                openCanvas(canvasMessages[canvasMessages.length - 1].id)
-              }
-              aria-pressed={Boolean(activeCanvas)}
-              className={`min-h-9 cursor-pointer rounded-md px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${activeCanvas ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-200" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+              onClick={() => {
+                const latest = canvasMessages[canvasMessages.length - 1];
+                if (latest) openCanvas(latest.id);
+                else {
+                  setCanvasOpen(true);
+                  setActiveCanvasMessageId(null);
+                  setSelectedCanvasBeatId(null);
+                }
+              }}
+              aria-pressed={canvasOpen}
+              className={`min-h-9 cursor-pointer rounded-md px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${canvasOpen ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-200" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
             >
               Canvas
             </button>
-          </nav>
-        )}
+        </nav>
 
         {activeCanvas && activeCanvasMessage ? (
           <StudioCanvasView
             canvas={activeCanvas}
             selectedBeatId={selectedCanvasBeatId}
             onBack={() => {
+              setCanvasOpen(false);
               setActiveCanvasMessageId(null);
               setSelectedCanvasBeatId(null);
             }}
@@ -1108,6 +1151,62 @@ export default function UnifiedStudioWorkspace({
               askAboutCanvasBeat(activeCanvasMessage.id, beatId)
             }
           />
+        ) : canvasOpen ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center bg-muted/25 p-6">
+            <div className="w-full max-w-xl rounded-xl border border-border bg-card p-6 text-center shadow-sm">
+              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200">
+                <FileText className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <h2 className="mt-4 text-base font-semibold text-foreground">
+                {defaultCanvasTab
+                  ? "Visualize your existing plots"
+                  : "Add story context to begin"}
+              </h2>
+              <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
+                {defaultCanvasTab
+                  ? `Story Visualizer will use ${defaultCanvasTab.title} from this document to map the spine, characters, and story threads.`
+                  : "Canvas needs generated Microdrama Plots, Predefined Episodes, or story context you select."}
+              </p>
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                {defaultCanvasTab ? (
+                  <button
+                    type="button"
+                    disabled={Boolean(activeRunId)}
+                    onClick={() =>
+                      void submit(
+                        "Visualize the story spine, characters, and story threads.",
+                      )
+                    }
+                    className="inline-flex min-h-10 items-center gap-2 rounded-md bg-indigo-600 px-4 text-xs font-semibold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {activeRunId ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    {activeRunId ? "Creating story map…" : "Create story map"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSetupOpen(true);
+                      setContextOpen(true);
+                    }}
+                    className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border bg-background px-4 text-xs font-semibold text-foreground hover:bg-muted"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" /> Add context
+                  </button>
+                )}
+              </div>
+              {error && <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">{error}</p>}
+              {defaultCanvasTab && (
+                <p className="mt-3 text-[11px] text-muted-foreground">
+                  Source: {defaultCanvasTab.title} · Existing document content only
+                </p>
+              )}
+            </div>
+          </div>
         ) : (
           <div
             ref={scrollRef}

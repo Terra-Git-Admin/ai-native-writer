@@ -7,6 +7,7 @@ import {
   requireStudioOutput,
   sameStudioContextSelection,
   sanitizeStudioOutput,
+  selectDefaultStudioCanvasTab,
   studioContextFingerprintPayload,
   tiptapJsonToStudioText,
   type StudioContextState,
@@ -47,6 +48,29 @@ const tiptap = JSON.stringify({
     },
   ],
 });
+
+assert.equal(
+  selectDefaultStudioCanvasTab([
+    { type: "characters", content: tiptap },
+    { type: "predefined_episodes", content: tiptap },
+    { type: "microdrama_plots", content: tiptap },
+  ])?.type,
+  "microdrama_plots",
+  "Canvas must prefer existing generated plots",
+);
+assert.equal(
+  selectDefaultStudioCanvasTab([
+    { type: "microdrama_plots", content: null },
+    { type: "predefined_episodes", content: tiptap },
+  ])?.type,
+  "predefined_episodes",
+  "Canvas may fall back to generated episodes when plots are empty",
+);
+assert.equal(
+  selectDefaultStudioCanvasTab([{ type: "characters", content: tiptap }]),
+  null,
+  "Canvas must not silently substitute unrelated document tabs",
+);
 
 assert.equal(
   tiptapJsonToStudioText(tiptap),
@@ -152,6 +176,8 @@ assert.equal(
   classifyStudioRequestIntent("Open view mode for these plot threads."),
   "visualize",
 );
+assert.equal(classifyStudioRequestIntent("crewt a canvas"), "visualize");
+assert.equal(classifyStudioRequestIntent("canvas"), "visualize");
 assert.equal(classifyStudioRequestIntent("What is canvas view?"), "general");
 assert.equal(
   classifyStudioRequestIntent("Do not use canvas view. Rewrite the ending."),
@@ -160,6 +186,10 @@ assert.equal(
 assert.equal(
   classifyStudioRequestIntent("The painter stretches canvas in episode 2."),
   "general",
+);
+assert.equal(
+  classifyStudioRequestIntent("Create an HTML5 canvas."),
+  "transform",
 );
 assert.throws(
   () => requireStudioOutput("  \n"),

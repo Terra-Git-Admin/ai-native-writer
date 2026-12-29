@@ -25,6 +25,7 @@ import type { TabRow } from "@/components/editor/TabRail";
 import {
   buildStudioRequestMessages,
   classifyStudioRequestIntent,
+  selectDefaultStudioCanvasTab,
   requireStudioOutput,
   sameStudioContextSelection,
   sanitizeStudioOutput,
@@ -252,6 +253,7 @@ export default function AIStudioWorkspace({
   const [editingValue, setEditingValue] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeCanvasMessageId, setActiveCanvasMessageId] = useState<string | null>(null);
+  const [canvasOpen, setCanvasOpen] = useState(false);
   const [selectedCanvasBeatId, setSelectedCanvasBeatId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -519,8 +521,12 @@ export default function AIStudioWorkspace({
     if (attachmentInputRef.current) attachmentInputRef.current.value = "";
   }, [contextAttachments.length]);
 
-  const buildContextSnapshot = useCallback(async (): Promise<{ state: StudioContextState; receipt: ContextReceipt }> => {
+  const buildContextSnapshot = useCallback(async (forCanvas = false): Promise<{ state: StudioContextState; receipt: ContextReceipt }> => {
     const deduped = Array.from(new Map(contextRefs.map((ref) => [contextRefKey(ref), ref])).values());
+    if (forCanvas && deduped.length === 0 && contextAttachments.length === 0) {
+      const defaultTab = selectDefaultStudioCanvasTab(tabs);
+      if (defaultTab) deduped.push({ tabId: defaultTab.id });
+    }
     const sourceSnapshots = await Promise.all(deduped.map(async (ref) => {
         const tab = tabs.find((candidate) => candidate.id === ref.tabId);
         if (!tab) return null;
@@ -613,6 +619,26 @@ export default function AIStudioWorkspace({
           content: message.content,
           contextState: message.metadata?.studioContext,
         })));
+        if (requestIntent === "visualize") {
+          const sources = activeMetadata?.studioContext?.sources ?? [];
+          if (!sources.length) throw new Error("Add story context to create a story map.");
+          const canvasResponse = await fetch("/api/ai/studio-canvas", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ documentId, modelId: modelId || DEFAULT_STUDIO_MODEL_ID, messages: requestMessages, sources, contextFingerprint: activeMetadata?.contextFingerprint }),
+            signal: controller.signal,
+          });
+          const result = await canvasResponse.json() as { canvas?: StudioCanvas; modelId?: string; error?: string };
+          if (!canvasResponse.ok || !result.canvas) throw new Error(result.error || "Story map generation failed.");
+          const saved = await persistMessage("assistant", result.canvas.summary, {
+            ...receiptFor("completed"),
+            studioCanvas: result.canvas,
+          });
+          setMessages((current) => [...current, saved]);
+          setActiveCanvasMessageId(saved.id);
+          setCanvasOpen(true);
+          return;
+        }
         const response = await fetch("/api/ai/edit", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -720,7 +746,12 @@ export default function AIStudioWorkspace({
     setInput("");
     window.localStorage.setItem(draftStorageKey(documentId), "");
     try {
-      const snapshot = await buildContextSnapshot();
+      const requestIntent = classifyStudioRequestIntent(content);
+      const snapshot = await buildContextSnapshot(requestIntent === "visualize");
+      if (requestIntent === "visualize" && snapshot.state.sources.length === 0) {
+        setCanvasOpen(true);
+        throw new Error("Add Microdrama Plots, Predefined Episodes, or selected story context to create a story map.");
+      }
       const previousMetadata = [...messages].reverse().find((message) => message.metadata)?.metadata;
       const previousFingerprint = previousMetadata?.contextFingerprint
         ?? (previousMetadata
@@ -746,7 +777,7 @@ export default function AIStudioWorkspace({
       const userMetadata: StudioMessageMetadata = {
         ...snapshot.receipt,
         contextDisposition,
-        studioContext: contextDisposition === "initial" || contextDisposition === "updated"
+        studioContext: requestIntent === "visualize" || contextDisposition === "initial" || contextDisposition === "updated"
           ? snapshot.state
           : undefined,
         studioTurn: {
@@ -926,6 +957,7 @@ export default function AIStudioWorkspace({
     ? messages.find((message) => message.id === activeCanvasMessageId) ?? null
     : null;
   const activeCanvas = activeCanvasMessage ? messageCanvas(activeCanvasMessage) : null;
+  const defaultCanvasTab = selectDefaultStudioCanvasTab(tabs);
 
   const workOnCanvasBeat = useCallback((canvas: StudioCanvas, beatId: string) => {
     const context = getCanvasBeatContext(activeCanvasMessageId ?? "canvas", canvas, beatId);
@@ -937,6 +969,7 @@ export default function AIStudioWorkspace({
       `Work on beat: ${context.label}\nBeat: ${context.body}\nCauses: ${causes}\nEffects: ${effects}\nSetup/payoff: ${setupPayoffs}\nHelp me strengthen this beat without changing the story's intent.`,
     );
     setActiveCanvasMessageId(null);
+    setCanvasOpen(false);
     setSelectedCanvasBeatId(null);
     queueMicrotask(() => inputRef.current?.focus());
   }, [activeCanvasMessageId]);
@@ -980,21 +1013,32 @@ export default function AIStudioWorkspace({
           </div>
         </header>
 
-        {canvasMessages.length > 0 && (
-          <nav className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-4 sm:px-6" aria-label="Studio view">
-            <button type="button" onClick={() => { setActiveCanvasMessageId(null); setSelectedCanvasBeatId(null); }} aria-pressed={!activeCanvas} className={`min-h-9 rounded-md px-3 text-xs font-semibold ${!activeCanvas ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-200" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>Conversation</button>
-            <button type="button" onClick={() => { setActiveCanvasMessageId(canvasMessages[canvasMessages.length - 1].id); setSelectedCanvasBeatId(null); }} aria-pressed={Boolean(activeCanvas)} className={`min-h-9 rounded-md px-3 text-xs font-semibold ${activeCanvas ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-200" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>Canvas</button>
-          </nav>
-        )}
+        <nav className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-4 sm:px-6" aria-label="Studio view">
+          <button type="button" onClick={() => { setCanvasOpen(false); setActiveCanvasMessageId(null); setSelectedCanvasBeatId(null); }} aria-pressed={!canvasOpen} className={`min-h-9 rounded-md px-3 text-xs font-semibold ${!canvasOpen ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-200" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>Conversation</button>
+          <button type="button" onClick={() => { const latest = canvasMessages[canvasMessages.length - 1]; setCanvasOpen(true); setActiveCanvasMessageId(latest?.id ?? null); setSelectedCanvasBeatId(null); }} aria-pressed={canvasOpen} className={`min-h-9 rounded-md px-3 text-xs font-semibold ${canvasOpen ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-200" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>Canvas</button>
+        </nav>
 
         {activeCanvas ? (
           <StudioCanvasView
             canvas={activeCanvas}
             selectedBeatId={selectedCanvasBeatId}
-            onBack={() => { setActiveCanvasMessageId(null); setSelectedCanvasBeatId(null); }}
+            onBack={() => { setCanvasOpen(false); setActiveCanvasMessageId(null); setSelectedCanvasBeatId(null); }}
             onSelectBeat={setSelectedCanvasBeatId}
             onAskBeat={(beatId) => workOnCanvasBeat(activeCanvas, beatId)}
           />
+        ) : canvasOpen ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center bg-muted/25 p-6">
+            <div className="w-full max-w-xl rounded-xl border border-border bg-card p-6 text-center">
+              <h2 className="text-base font-semibold text-foreground">{defaultCanvasTab ? "Visualize your existing plots" : "Add story context to begin"}</h2>
+              <p className="mt-2 text-sm text-muted-foreground">{defaultCanvasTab ? `Story Visualizer will use ${defaultCanvasTab.title} from this document.` : "Canvas needs Microdrama Plots, Predefined Episodes, or story context you select."}</p>
+              {defaultCanvasTab ? (
+                <button type="button" onClick={() => { setCanvasOpen(false); setInput("Visualize the story spine, characters, and story threads."); queueMicrotask(() => inputRef.current?.focus()); }} className="mt-4 rounded-md bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">Prepare story map</button>
+              ) : (
+                <button type="button" onClick={() => { setPanelOpen(true); setPickerOpen(true); }} className="mt-4 rounded-md border border-border px-4 py-2 text-xs font-semibold">Add context</button>
+              )}
+              {error && <p role="alert" className="mt-3 text-xs text-red-500">{error}</p>}
+            </div>
+          </div>
         ) : <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-muted/25">
           <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8 sm:px-8">
             {!historyLoaded && <p className="text-center text-sm text-muted-foreground">Loading Studio conversation…</p>}
