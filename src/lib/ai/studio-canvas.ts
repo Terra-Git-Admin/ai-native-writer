@@ -231,11 +231,8 @@ const CANVAS_LINK_TYPES = new Set<StudioCanvasLinkType>(
 
 const identifier = {
   type: "string",
-  minLength: 1,
-  maxLength: 64,
-  pattern: "^[a-zA-Z0-9_-]+$",
 } as const;
-const shortLabel = { type: "string", minLength: 1, maxLength: 80 } as const;
+const shortLabel = { type: "string" } as const;
 
 export const studioCanvasGenerationSchema = jsonSchema<StudioCanvasGeneration>({
   type: "object",
@@ -263,13 +260,11 @@ export const studioCanvasGenerationSchema = jsonSchema<StudioCanvasGeneration>({
         "custom",
       ],
     },
-    title: { type: "string", minLength: 1, maxLength: 100 },
-    description: { type: "string", minLength: 1, maxLength: 240 },
-    summary: { type: "string", minLength: 1, maxLength: 600 },
+    title: { type: "string" },
+    description: { type: "string" },
+    summary: { type: "string" },
     stages: {
       type: "array",
-      minItems: 2,
-      maxItems: 12,
       items: {
         type: "object",
         additionalProperties: false,
@@ -277,14 +272,12 @@ export const studioCanvasGenerationSchema = jsonSchema<StudioCanvasGeneration>({
         properties: {
           id: identifier,
           label: shortLabel,
-          order: { type: "integer", minimum: 0, maximum: 20 },
+          order: { type: "integer" },
         },
       },
     },
     lanes: {
       type: "array",
-      minItems: 1,
-      maxItems: 12,
       items: {
         type: "object",
         additionalProperties: false,
@@ -292,13 +285,12 @@ export const studioCanvasGenerationSchema = jsonSchema<StudioCanvasGeneration>({
         properties: {
           id: identifier,
           label: shortLabel,
-          order: { type: "integer", minimum: 0, maximum: 40 },
+          order: { type: "integer" },
         },
       },
     },
     characters: {
       type: "array",
-      maxItems: 24,
       items: {
         type: "object",
         additionalProperties: false,
@@ -306,14 +298,12 @@ export const studioCanvasGenerationSchema = jsonSchema<StudioCanvasGeneration>({
         properties: {
           id: identifier,
           label: shortLabel,
-          order: { type: "integer", minimum: 0, maximum: 100 },
+          order: { type: "integer" },
         },
       },
     },
     beats: {
       type: "array",
-      minItems: 2,
-      maxItems: 40,
       items: {
         type: "object",
         additionalProperties: false,
@@ -348,26 +338,19 @@ export const studioCanvasGenerationSchema = jsonSchema<StudioCanvasGeneration>({
             ],
           },
           label: shortLabel,
-          body: { type: "string", maxLength: 320 },
+          body: { type: "string" },
           sourceIds: {
             type: "array",
-            minItems: 1,
-            maxItems: 8,
-            uniqueItems: true,
             items: identifier,
           },
           grounding: { type: "string", enum: ["source", "inference"] },
-          order: { type: "integer", minimum: 0, maximum: 100 },
+          order: { type: "integer" },
           characterIds: {
             type: "array",
-            maxItems: 8,
-            uniqueItems: true,
             items: identifier,
           },
           threadMovements: {
             type: "array",
-            minItems: 1,
-            maxItems: 2,
             items: {
               type: "object",
               additionalProperties: false,
@@ -396,7 +379,6 @@ export const studioCanvasGenerationSchema = jsonSchema<StudioCanvasGeneration>({
     },
     links: {
       type: "array",
-      maxItems: 80,
       items: {
         type: "object",
         additionalProperties: false,
@@ -422,9 +404,6 @@ export const studioCanvasGenerationSchema = jsonSchema<StudioCanvasGeneration>({
           },
           sourceIds: {
             type: "array",
-            minItems: 1,
-            maxItems: 8,
-            uniqueItems: true,
             items: identifier,
           },
           grounding: { type: "string", enum: ["source", "inference"] },
@@ -433,9 +412,6 @@ export const studioCanvasGenerationSchema = jsonSchema<StudioCanvasGeneration>({
     },
     spineBeatIds: {
       type: "array",
-      minItems: 2,
-      maxItems: 20,
-      uniqueItems: true,
       items: identifier,
     },
   },

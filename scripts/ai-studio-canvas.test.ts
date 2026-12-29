@@ -6,6 +6,7 @@ import {
   getStudioCanvasFocus,
   getStudioCanvasFrequency,
   getStudioCanvasVisibleBeats,
+  studioCanvasGenerationSchema,
   validateStudioCanvasGeneration,
   type StudioCanvasGeneration,
 } from "../src/lib/ai/studio-canvas";
@@ -20,6 +21,17 @@ const sources = [
       "The council names Arjun as the leak. Maya gives Veer a false route. Veer changes arrest to execution. Arjun reads Maya's action as betrayal.",
   },
 ];
+
+const providerSchema = JSON.stringify(studioCanvasGenerationSchema.jsonSchema);
+for (const unsupported of [
+  "uniqueItems", "minItems", "maxItems", "minLength", "maxLength",
+  "pattern", "minimum", "maximum",
+]) {
+  assert.ok(
+    !providerSchema.includes(`"${unsupported}"`),
+    `Provider schema must not include ${unsupported}; local validation enforces it.`,
+  );
+}
 
 const generation: StudioCanvasGeneration = {
   kind: "cause_effect",
