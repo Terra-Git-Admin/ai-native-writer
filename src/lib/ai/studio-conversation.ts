@@ -97,6 +97,19 @@ export function tiptapJsonToStudioText(contentJson: string | null): string {
   return lines.join("\n");
 }
 
+export function selectDefaultStudioCanvasTab<
+  T extends { type: string; content: string | null },
+>(tabs: T[]): T | null {
+  for (const type of ["microdrama_plots", "predefined_episodes"]) {
+    const match = tabs.find(
+      (tab) =>
+        tab.type === type && Boolean(tiptapJsonToStudioText(tab.content).trim()),
+    );
+    if (match) return match;
+  }
+  return null;
+}
+
 function cdata(value: string): string {
   return `<![CDATA[${value.replaceAll("]]>", "]]]]><![CDATA[>")}]]>`;
 }
@@ -233,11 +246,18 @@ export function classifyStudioRequestIntent(
     /^(?:please\s+)?(?:canvas(?:\s+view)?|causal\s+lanes?|story\s+map|view\s+mode)\b[^.!?\n]{0,30}\b(?:this|these|story|plot|episode|characters?|relationships?|beats?|threads?)\b/.test(
       normalized,
     );
+  const nonStoryCanvas =
+    /\b(?:paint(?:er|ing|s|ed)?|fabric|cloth|html5?|javascript|code)\b/.test(
+      normalized,
+    );
+  const defaultsToStoryCanvas =
+    /\bcanvas(?:\s+view)?\b/.test(normalized) && !nonStoryCanvas;
   if (
     canvasReference.test(normalized) &&
-    explicitCanvasAction &&
+    (explicitCanvasAction || defaultsToStoryCanvas) &&
     !negatesCanvas &&
-    !asksAboutCanvas
+    !asksAboutCanvas &&
+    !nonStoryCanvas
   )
     return "visualize";
   const asksForTextChange =
