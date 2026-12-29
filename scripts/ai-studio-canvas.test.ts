@@ -6,6 +6,7 @@ import {
   getStudioCanvasFocus,
   getStudioCanvasFrequency,
   getStudioCanvasVisibleBeats,
+  isStudioCanvas,
   studioCanvasGenerationSchema,
   validateStudioCanvasGeneration,
   type StudioCanvasGeneration,
@@ -177,6 +178,32 @@ assert.equal(canvas.schemaVersion, 3);
 assert.deepEqual(canvas.spineBeatIds, generation.spineBeatIds);
 assert.equal(canvas.beats.length, 4);
 assert.equal(canvas.links.length, 4);
+assert.equal(canvas.sources[0].contentVersion, "episode-4-v1");
+const savedV2 = {
+  ...canvas,
+  schemaVersion: 2,
+  spineBeatIds: undefined,
+  beats: canvas.beats.map(({ driverCharacterId: _driver, primaryThreadType: _thread, ...beat }) => {
+    void _driver;
+    void _thread;
+    return beat;
+  }),
+};
+const savedV1 = {
+  ...savedV2,
+  schemaVersion: 1,
+  characters: undefined,
+  links: undefined,
+  beats: savedV2.beats.map(({ characterIds: _characters, threadMovements: _movements, ...beat }) => {
+    void _characters;
+    void _movements;
+    return beat;
+  }),
+};
+assert.equal(isStudioCanvas(savedV2), true, "saved v2 Canvas metadata remains readable");
+assert.equal(isStudioCanvas(savedV1), true, "saved v1 Canvas metadata remains readable");
+assert.ok(isStudioCanvas(savedV1));
+assert.equal(getCanvasBeatContext("old-message", savedV1, "false-route")?.sourceRefs[0]?.id, "episode-4");
 
 const characterFrequency = getStudioCanvasFrequency(canvas, "characters");
 assert.deepEqual(

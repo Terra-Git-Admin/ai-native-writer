@@ -101,7 +101,7 @@ includes(editRoute, '"x-ai-request-sha256"', "Studio responses must expose the e
 includes(editRoute, '"x-ai-prompt-sha256"', "Studio responses must expose the resolved system prompt hash.");
 includes(historyRoute, "captureStudioPlotSnapshots", "Assistant messages must capture Studio plot lineage.");
 includes(historyRoute, 'turn.generationStatus !== "stopped"', "Stopped partial responses must not enter Studio lineage.");
-includes(historyRoute, 'turn.requestIntent !== "explain"', "Explanation-only responses must not enter Studio plot lineage.");
+includes(historyRoute, 'shouldCaptureStudioPlotLineage(turn.requestIntent)', "Explanation and Canvas responses must not enter Studio plot lineage.");
 includes(editRoute, "abortSignal: req.signal", "Client cancellation must propagate to the provider stream.");
 includes(historyRoute, 'snapshotStatus: status', "Discarded Studio messages must be excluded from active training lineage.");
 includes(schema, '"ai_studio", "microdrama_plots"', "Lineage source surfaces must distinguish Studio and Microdrama Plot saves.");

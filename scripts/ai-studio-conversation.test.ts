@@ -8,6 +8,8 @@ import {
   sameStudioContextSelection,
   sanitizeStudioOutput,
   selectDefaultStudioCanvasTab,
+  selectDefaultStudioCanvasTabs,
+  shouldCaptureStudioPlotLineage,
   studioContextFingerprintPayload,
   tiptapJsonToStudioText,
   type StudioContextState,
@@ -72,12 +74,38 @@ assert.equal(
   "Canvas must not silently substitute unrelated document tabs",
 );
 
+const emptyPlots = JSON.stringify({ type: "doc", content: [{ type: "heading", content: [{ type: "text", text: "Microdrama Plots" }] }] });
+assert.equal(selectDefaultStudioCanvasTab([
+  { type: "microdrama_plots", content: emptyPlots },
+  { type: "predefined_episodes", content: tiptap },
+])?.type, "predefined_episodes", "a newly seeded empty plot tab must not hide saved episodes");
+const legacyTabs = [
+  { id: "episode-2", type: "episode_plot", sequenceNumber: 2, content: tiptap },
+  { id: "episode-1", type: "episode_plot", sequenceNumber: 1, content: tiptap },
+];
+assert.deepEqual(selectDefaultStudioCanvasTabs(legacyTabs).map((tab) => tab.id), ["episode-1", "episode-2"]);
+assert.deepEqual(selectDefaultStudioCanvasTabs([
+  { id: "empty", type: "microdrama_plots", content: emptyPlots },
+  ...legacyTabs,
+]).map((tab) => tab.id), ["episode-1", "episode-2"]);
+assert.deepEqual(selectDefaultStudioCanvasTabs([
+  { id: "new-plots", type: "microdrama_plots", content: tiptap },
+  ...legacyTabs,
+]).map((tab) => tab.id), ["new-plots"], "current plots take precedence over legacy copies");
+assert.deepEqual(selectDefaultStudioCanvasTabs([
+  { id: "old-episode", type: "reference_episode", content: tiptap },
+]).map((tab) => tab.id), ["old-episode"]);
+assert.equal(shouldCaptureStudioPlotLineage("visualize"), false);
+assert.equal(shouldCaptureStudioPlotLineage("explain"), false);
+assert.equal(shouldCaptureStudioPlotLineage("transform"), true);
+
 assert.equal(
   tiptapJsonToStudioText(tiptap),
   "Predefined Episodes\nEpisode 1: The Stranger's Vow\nSatsuki refuses Shin.\n- Ray stops him. [composed, decisive]",
 );
 assert.ok(!tiptapJsonToStudioText(tiptap).includes("[H3]"));
 assert.ok(!tiptapJsonToStudioText(tiptap).includes("[P]"));
+assert.equal(tiptapJsonToStudioText(JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "First" }, { type: "hardBreak" }, { type: "text", text: "Second" }] }] })), "First\nSecond");
 
 const contextState: StudioContextState = {
   fingerprint: "context-v1",
@@ -101,6 +129,7 @@ assert.match(predefinedUpdate, /Appearance Requirement/);
 assert.match(predefinedUpdate, /Continuity Fact/);
 assert.match(predefinedUpdate, /Appearance Effect/);
 assert.match(predefinedUpdate, /Group Requirement/);
+assert.match(renderStudioContextUpdate({ ...contextState, sources: contextState.sources.map((source) => ({ ...source, sourceKind: "reference_episode" })) }), /<artifact_contract kind="predefined_episode">/);
 
 const nonPredefinedUpdate = renderStudioContextUpdate({
   ...contextState,

@@ -116,6 +116,8 @@ export interface StudioCanvasSourceRef {
   id: string;
   title: string;
   type: "document_tab" | "attachment";
+  sourceKind?: string;
+  contentVersion?: string;
 }
 
 export interface StudioCanvasV1 {
@@ -756,6 +758,8 @@ export function validateStudioCanvasGeneration(
       id: source.id,
       title: source.title,
       type: source.type,
+      ...(source.sourceKind ? { sourceKind: source.sourceKind } : {}),
+      contentVersion: source.contentVersion,
     })),
   };
 }

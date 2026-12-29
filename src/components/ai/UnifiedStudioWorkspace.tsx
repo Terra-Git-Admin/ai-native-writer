@@ -28,6 +28,7 @@ import {
   buildStudioRequestMessages,
   classifyStudioRequestIntent,
   selectDefaultStudioCanvasTab,
+  selectDefaultStudioCanvasTabs,
   studioContextFingerprintPayload,
   tiptapJsonToStudioText,
   type StudioContextSourceSnapshot,
@@ -60,6 +61,7 @@ type StudioTab = {
   title: string;
   type: string;
   content: string | null;
+  sequenceNumber?: number | null;
   updatedAt?: string | Date | null;
 };
 type StudioMessage = {
@@ -625,7 +627,7 @@ export default function UnifiedStudioWorkspace({
     const snapshots: StudioContextSourceSnapshot[] = [];
     for (const ref of contextRefs) {
       const text = tiptapJsonToStudioText(ref.content).trim();
-      if (!text) continue;
+      if (!text || (requestIntent === "visualize" && text === ref.tabTitle.trim())) continue;
       snapshots.push({
         id: ref.tabId,
           title:
@@ -635,7 +637,7 @@ export default function UnifiedStudioWorkspace({
         type: "document_tab",
         sourceKind: ref.tabType,
         content: text,
-        contentVersion: await sha256(`${ref.updatedAt}:${text}`),
+        contentVersion: await sha256(text),
       });
     }
     for (const attachment of contextAttachments) {
@@ -653,16 +655,15 @@ export default function UnifiedStudioWorkspace({
       snapshots.length === 0 &&
       scope === "document"
     ) {
-      const tab = selectDefaultStudioCanvasTab(tabs);
-      const text = tab ? tiptapJsonToStudioText(tab.content).trim() : "";
-      if (tab && text) {
+      for (const tab of selectDefaultStudioCanvasTabs(tabs)) {
+        const text = tiptapJsonToStudioText(tab.content).trim();
         snapshots.push({
           id: tab.id,
           title: tab.title,
           type: "document_tab",
           sourceKind: tab.type,
           content: text,
-          contentVersion: await sha256(`${String(tab.updatedAt ?? "")}:${text}`),
+          contentVersion: await sha256(text),
         });
         autoSelectedCanvasSource = true;
       }
@@ -1164,7 +1165,7 @@ export default function UnifiedStudioWorkspace({
               </h2>
               <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
                 {defaultCanvasTab
-                  ? `Story Visualizer will use ${defaultCanvasTab.title} from this document to map the spine, characters, and story threads.`
+                  ? `Story Visualizer will use ${selectDefaultStudioCanvasTabs(tabs).length > 1 ? "the existing episode tabs" : defaultCanvasTab.title} from this document to map the spine, characters, and story threads.`
                   : "Canvas needs generated Microdrama Plots, Predefined Episodes, or story context you select."}
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-2">
@@ -1202,7 +1203,7 @@ export default function UnifiedStudioWorkspace({
               {error && <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">{error}</p>}
               {defaultCanvasTab && (
                 <p className="mt-3 text-[11px] text-muted-foreground">
-                  Source: {defaultCanvasTab.title} · Existing document content only
+                  Source: {selectDefaultStudioCanvasTabs(tabs).length > 1 ? "Existing episode tabs" : defaultCanvasTab.title} · Existing document content only
                 </p>
               )}
             </div>

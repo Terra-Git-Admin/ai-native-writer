@@ -5,6 +5,7 @@ import { aiChatHistory, contentTextSnapshots, documents } from "@/lib/db/schema"
 import { and, eq, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { captureStudioPlotSnapshots } from "@/lib/lineage/content-lineage";
+import { shouldCaptureStudioPlotLineage, type StudioRequestIntent } from "@/lib/ai/studio-conversation";
 
 type StudioTurnMetadata = {
   studioTurn?: {
@@ -15,7 +16,7 @@ type StudioTurnMetadata = {
     promptTemplateId?: string | null;
     promptTemplateHash?: string | null;
     generationStatus?: "completed" | "stopped";
-    requestIntent?: "explain" | "transform" | "general";
+    requestIntent?: StudioRequestIntent;
   };
   [key: string]: unknown;
 };
@@ -138,7 +139,7 @@ export async function POST(req: Request) {
     turn?.conversationId &&
     turn.userMessageId &&
     turn.generationStatus !== "stopped" &&
-    turn.requestIntent !== "explain" &&
+    shouldCaptureStudioPlotLineage(turn.requestIntent) &&
     Number.isInteger(turn.turnIndex)
   ) {
     try {
@@ -215,7 +216,7 @@ export async function PATCH(req: Request) {
     turn?.conversationId &&
     turn.userMessageId &&
     turn.generationStatus !== "stopped" &&
-    turn.requestIntent !== "explain" &&
+    shouldCaptureStudioPlotLineage(turn.requestIntent) &&
     Number.isInteger(turn.turnIndex)
   ) {
     try {

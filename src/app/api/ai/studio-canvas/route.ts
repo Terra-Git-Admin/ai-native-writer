@@ -6,7 +6,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { documents } from "@/lib/db/schema";
 import { getAIModel, getReasoningProviderOptions } from "@/lib/ai/providers";
-import { AI_STUDIO_CANVAS_SYSTEM_PROMPT } from "@/lib/ai/prompts";
+import { AI_STUDIO_CANVAS_PROMPT_VERSION, AI_STUDIO_CANVAS_SYSTEM_PROMPT } from "@/lib/ai/prompts";
 import { studioCanvasGenerationSchema, validateStudioCanvasGeneration } from "@/lib/ai/studio-canvas";
 import type { StudioContextSourceSnapshot } from "@/lib/ai/studio-conversation";
 
@@ -43,6 +43,10 @@ export async function POST(req: Request) {
   const modelId = body.modelId && /^(?:gemini-|gpt-)/.test(body.modelId)
     ? body.modelId
     : "gemini-3.1-pro-preview";
+  const promptHash = createHash("sha256").update(AI_STUDIO_CANVAS_SYSTEM_PROMPT).digest("hex");
+  const requestHash = createHash("sha256")
+    .update(JSON.stringify({ system: AI_STUDIO_CANVAS_SYSTEM_PROMPT, messages: body.messages }))
+    .digest("hex");
   try {
     const result = await generateText({
       model: await getAIModel(modelId, true),
@@ -55,7 +59,17 @@ export async function POST(req: Request) {
       sourceFingerprint: body.contextFingerprint || createHash("sha256").update(JSON.stringify(sources)).digest("hex"),
       sources,
     });
-    return NextResponse.json({ canvas, modelId });
+    return NextResponse.json({
+      canvas,
+      modelId,
+      requestHash,
+      promptProvenance: {
+        id: "studio_canvas",
+        version: AI_STUDIO_CANVAS_PROMPT_VERSION,
+        source: "code",
+        hash: promptHash,
+      },
+    });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Story map generation failed." }, { status: 422 });
   }
