@@ -51,6 +51,10 @@ export type StudioRequestIntent =
   | "visualize"
   | "general";
 
+export function shouldCaptureStudioPlotLineage(intent?: StudioRequestIntent): boolean {
+  return intent !== "explain" && intent !== "visualize";
+}
+
 interface TiptapNode {
   type?: string;
   attrs?: { level?: number };
@@ -59,6 +63,7 @@ interface TiptapNode {
 }
 
 function textOf(node: TiptapNode): string {
+  if (node.type === "hardBreak") return "\n";
   if (typeof node.text === "string") return node.text;
   return node.content?.map(textOf).join("") ?? "";
 }
@@ -97,17 +102,36 @@ export function tiptapJsonToStudioText(contentJson: string | null): string {
   return lines.join("\n");
 }
 
-export function selectDefaultStudioCanvasTab<
-  T extends { type: string; content: string | null },
->(tabs: T[]): T | null {
-  for (const type of ["microdrama_plots", "predefined_episodes"]) {
-    const match = tabs.find(
-      (tab) =>
-        tab.type === type && Boolean(tiptapJsonToStudioText(tab.content).trim()),
-    );
-    if (match) return match;
+export function selectDefaultStudioCanvasTabs<
+  T extends { type: string; title?: string; content: string | null; sequenceNumber?: number | null },
+>(tabs: T[]): T[] {
+  // Legacy episode tabs still occupy the canonical slot after backfill. Keep
+  // their individual episodes together and in episode order.
+  for (const type of [
+    "microdrama_plots", "episode_plot", "predefined_episodes", "reference_episode",
+  ]) {
+    const matches = tabs.filter((tab) => {
+      if (tab.type !== type) return false;
+      const text = tiptapJsonToStudioText(tab.content).trim();
+      if (!text) return false;
+      // Newly seeded canonical tabs contain only their title heading.
+      return !(
+        text === tab.title?.trim() || text === "Microdrama Plots" || text === "Predefined Episodes"
+      );
+    });
+    if (matches.length) {
+      return type === "episode_plot" || type === "reference_episode"
+        ? matches.sort((a, b) => (a.sequenceNumber ?? Number.MAX_SAFE_INTEGER) - (b.sequenceNumber ?? Number.MAX_SAFE_INTEGER))
+        : matches.slice(0, 1);
+    }
   }
-  return null;
+  return [];
+}
+
+export function selectDefaultStudioCanvasTab<
+  T extends { type: string; title?: string; content: string | null; sequenceNumber?: number | null },
+>(tabs: T[]): T | null {
+  return selectDefaultStudioCanvasTabs(tabs)[0] ?? null;
 }
 
 function cdata(value: string): string {
@@ -174,10 +198,10 @@ export function renderStudioContextUpdate(state: StudioContextState): string {
       )).join("\n\n")}\n</selected_context>`
     : "<selected_context empty=\"true\" />";
   const artifactContracts = [
-    state.sources.some((source) => source.sourceKind === "microdrama_plots")
+    state.sources.some((source) => source.sourceKind === "microdrama_plots" || source.sourceKind === "episode_plot")
       ? `<artifact_contract kind="microdrama_plot">\n${cdata(PLOT_TIMELINE_CONTRACT)}\n</artifact_contract>`
       : "",
-    state.sources.some((source) => source.sourceKind === "predefined_episodes")
+    state.sources.some((source) => source.sourceKind === "predefined_episodes" || source.sourceKind === "reference_episode")
       ? `<artifact_contract kind="predefined_episode">\n${cdata(PREDEFINED_PRODUCTION_FACTS_CONTRACT)}\n</artifact_contract>`
       : "",
   ].filter(Boolean).join("\n\n");

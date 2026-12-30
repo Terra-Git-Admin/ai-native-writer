@@ -27,6 +27,7 @@ import {
   requireStudioOutput,
   sanitizeStudioOutput,
   classifyStudioRequestIntent,
+  shouldCaptureStudioPlotLineage,
   type StudioContextSourceSnapshot,
 } from "@/lib/ai/studio-conversation";
 import {
@@ -514,8 +515,7 @@ async function runStudioTurn(id: string, runner: StudioRunner) {
     if (
       workspace.scope === "document" &&
       workspace.documentId &&
-      requestIntent !== "explain" &&
-      requestIntent !== "visualize"
+      shouldCaptureStudioPlotLineage(requestIntent)
     ) {
       try {
         metadata.studioLineage = await captureStudioPlotSnapshots({

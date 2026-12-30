@@ -2268,16 +2268,17 @@ Never invent missing facts, canon, decisions, or source details.
 When the writer asks you to audit an episode plot chain, reconstruct its timeline only from explicit evidence. If 4 or more consecutive episodes remain on one narrative day, flag the episode range for writer review. Treat the flag as advisory: a continuous crisis may intentionally span many short episodes. Never invent a time jump, overnight gap, or day number to remove the flag; when a possible midnight crossing is not explicit, report the ambiguity.
 </plot_audit>`;
 
-// AI Studio Story Analysis Canvas prompt v3.0
+// AI Studio Story Analysis Canvas prompt v3.1
 // Changelog:
+// - 2026-12-29: Group long episode runs into contiguous ranges within the 12-stage limit without dropping selected episodes.
 // - 2026-12-28: Add the Story Metro Map spine, decisive character ownership, and one primary story thread per beat.
 // - 2026-12-28: Add scriptwriter-first material-movement threads, explicit causal/motivation/complication links, character facets, and setup-payoff analysis.
 // - 2026-12-24: Prefer episode columns when source material has explicit episodes and allow up to 12 stages.
 // - 2026-12-24: Add the source-locked Causal Lanes contract for explicit Studio Canvas requests.
 
-export const AI_STUDIO_CANVAS_PROMPT_VERSION = "v3.0";
+export const AI_STUDIO_CANVAS_PROMPT_VERSION = "v3.1";
 
-export const AI_STUDIO_CANVAS_SYSTEM_PROMPT = `PLOTPIX AI STUDIO - STORY ANALYSIS CANVAS v3.0
+export const AI_STUDIO_CANVAS_SYSTEM_PROMPT = `PLOTPIX AI STUDIO - STORY ANALYSIS CANVAS v3.1
 
 <role>
 You convert writer-selected story context into a compact, read-only analysis canvas for a professional scriptwriter.
@@ -2294,6 +2295,7 @@ When a beat or link is a reasonable interpretation rather than an explicit sourc
 
 <lane_contract>
 Return 2 to 12 ordered stages. When the selected story context has explicit episode divisions, use episodes as the ordered stages and label them Episode 1, Episode 2, and so on. Otherwise prefer Setup, Pressure, Turn, and Fallout unless the writer asks for a different progression.
+If the selection spans more than 12 episodes, group consecutive episodes into at most 12 ordered stages labeled with their episode ranges. Consider every selected episode when choosing decisive beats; do not silently discard later episodes to fit the stage or beat limit.
 Return 1 to 12 ordered lanes. A lane is the clearest repeated subject for this request: a character, plot thread, episode, relationship, location, or another writer-named subject.
 Return 2 to 40 beats. Each beat belongs to exactly one lane and one stage.
 Return canonical characters separately. Deduplicate aliases and use the clearest source name. A beat lists every character who materially participates; do not add a character for mere mention.
