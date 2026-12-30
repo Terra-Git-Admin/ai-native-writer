@@ -7,6 +7,7 @@ import {
   getStudioCanvasFrequency,
   getStudioCanvasVisibleBeats,
   isStudioCanvas,
+  removeInconsistentSetupPayoffLinks,
   studioCanvasGenerationSchema,
   validateStudioCanvasGeneration,
   type StudioCanvasGeneration,
@@ -179,6 +180,25 @@ assert.deepEqual(canvas.spineBeatIds, generation.spineBeatIds);
 assert.equal(canvas.beats.length, 4);
 assert.equal(canvas.links.length, 4);
 assert.equal(canvas.sources[0].contentVersion, "episode-4-v1");
+const wrongPayoff = {
+  ...generation,
+  links: generation.links.map((link) =>
+    link.type === "setup_payoff"
+      ? { ...link, toBeatId: "execution-order" }
+      : link,
+  ),
+};
+assert.throws(
+  () => validateStudioCanvasGeneration(wrongPayoff, { sourceFingerprint: "context-v2", sources }),
+  /does not end at a payoff/,
+);
+const repairedCanvas = validateStudioCanvasGeneration(
+  removeInconsistentSetupPayoffLinks(wrongPayoff),
+  { sourceFingerprint: "context-v2", sources },
+);
+assert.equal(repairedCanvas.links.length, 3);
+assert.equal(repairedCanvas.links.some((link) => link.type === "setup_payoff"), false);
+assert.equal(getStudioCanvasDiagnostics(repairedCanvas).open_setup.has("false-route"), true);
 const savedV2 = {
   ...canvas,
   schemaVersion: 2,

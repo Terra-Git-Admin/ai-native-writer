@@ -443,6 +443,30 @@ function uniqueIds(items: Array<{ id: string }>, name: string) {
   return ids;
 }
 
+export function removeInconsistentSetupPayoffLinks(
+  input: StudioCanvasGeneration,
+): StudioCanvasGeneration {
+  const beats = new Map(input.beats.map((beat) => [beat.id, beat]));
+  const links = input.links.filter((link) => {
+    if (link.type !== "setup_payoff" || !link.threadType) return true;
+    const fromBeat = beats.get(link.fromBeatId);
+    const toBeat = beats.get(link.toBeatId);
+    // Leave missing beat references to the validator. Only remove semantic mismatches.
+    if (!fromBeat || !toBeat) return true;
+    return (
+      fromBeat.threadMovements.some(
+        (movement) =>
+          movement.threadType === link.threadType && movement.movement === "setup",
+      ) &&
+      toBeat.threadMovements.some(
+        (movement) =>
+          movement.threadType === link.threadType && movement.movement === "payoff",
+      )
+    );
+  });
+  return links.length === input.links.length ? input : { ...input, links };
+}
+
 export function validateStudioCanvasGeneration(
   input: StudioCanvasGeneration,
   options: {
