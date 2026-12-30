@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { documents } from "@/lib/db/schema";
 import { getAIModel, getReasoningProviderOptions } from "@/lib/ai/providers";
 import { AI_STUDIO_CANVAS_PROMPT_VERSION, AI_STUDIO_CANVAS_SYSTEM_PROMPT } from "@/lib/ai/prompts";
-import { studioCanvasGenerationSchema, validateStudioCanvasGeneration } from "@/lib/ai/studio-canvas";
+import { removeInconsistentSetupPayoffLinks, studioCanvasGenerationSchema, validateStudioCanvasGeneration } from "@/lib/ai/studio-canvas";
 import type { StudioContextSourceSnapshot } from "@/lib/ai/studio-conversation";
 
 export async function POST(req: Request) {
@@ -55,7 +55,7 @@ export async function POST(req: Request) {
       output: Output.object({ schema: studioCanvasGenerationSchema, name: "studio_story_analysis_canvas" }),
       providerOptions: getReasoningProviderOptions(modelId, true),
     });
-    const canvas = validateStudioCanvasGeneration(result.output, {
+    const canvas = validateStudioCanvasGeneration(removeInconsistentSetupPayoffLinks(result.output), {
       sourceFingerprint: body.contextFingerprint || createHash("sha256").update(JSON.stringify(sources)).digest("hex"),
       sources,
     });
